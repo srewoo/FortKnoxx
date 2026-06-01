@@ -1,0 +1,115 @@
+# FortKnoxx custom Semgrep pack — static LLM / prompt-injection detection.
+#
+# WHY: FortKnoxx's engines/llm_security only finds issues via LIVE adversarial
+# testing and needs API keys + a reachable endpoint. With no keys it produces
+# zero findings, so CWE-1426 (and OWASP LLM01 prompt injection) had no static
+# detector. These taint rules flag the code-level shape: untrusted request data
+# reaching an LLM call without passing through a sanitizer. Findings are
+# MEDIUM confidence by design — they feed the triage validation gate, not a
+# high-severity auto-alert.
+rules:
+  - id: fortknoxx-llm-prompt-injection-python
+    languages: [python]
+    severity: WARNING
+    message: >-
+      Untrusted request data flows into an LLM prompt without sanitization.
+      Mixing instructions and user data enables prompt injection (OWASP LLM01).
+      Keep system prompts static, pass user content as data only, and validate
+      or escape it before sending.
+    metadata:
+      cwe: "CWE-1426: Improper Validation of Generative AI Output"
+      owasp: "A03:2021 - Injection"
+      owasp-llm: "LLM01:2025 Prompt Injection"
+      category: security
+      confidence: MEDIUM
+      source: fortknoxx
+      references:
+        - https://genai.owasp.org/llmrisk/llm01-prompt-injection/
+    mode: taint
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern: flask.request.$ATTR.get(...)
+              - pattern: request.$ATTR.get(...)
+              - pattern: request.get_json(...)
+              - pattern: request.json
+              - pattern: $REQ.query_params.get(...)
+              - pattern: $REQ.path_params.get(...)
+    pattern-sanitizers:
+      - patterns:
+          - pattern-either:
+              - pattern: bleach.clean(...)
+              - pattern: $V.strip()
+              - pattern: re.sub(...)
+              - pattern: $SCHEMA.validate(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: openai.ChatCompletion.create(...)
+              - pattern: openai.chat.completions.create(...)
+              - pattern: $CLIENT.chat.completions.create(...)
+              - pattern: $CLIENT.completions.create(...)
+              - pattern: anthropic.Anthropic(...).messages.create(...)
+              - pattern: $CLIENT.messages.create(...)
+              - pattern: $MODEL.generate_content(...)
+
+  - id: fortknoxx-llm-prompt-injection-javascript
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      Untrusted request data flows into an LLM prompt without sanitization.
+      Mixing instructions and user data enables prompt injection (OWASP LLM01).
+      Keep system prompts static and treat user content as data only.
+    metadata:
+      cwe: "CWE-1426: Improper Validation of Generative AI Output"
+      owasp: "A03:2021 - Injection"
+      owasp-llm: "LLM01:2025 Prompt Injection"
+      category: security
+      confidence: MEDIUM
+      source: fortknoxx
+      references:
+        - https://genai.owasp.org/llmrisk/llm01-prompt-injection/
+    mode: taint
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.body
+              - pattern: $REQ.query
+              - pattern: $REQ.params
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $CLIENT.chat.completions.create(...)
+              - pattern: $CLIENT.completions.create(...)
+              - pattern: $CLIENT.messages.create(...)
+              - pattern: openai.chat.completions.create(...)
+
+  - id: fortknoxx-llm-output-into-dangerous-sink-python
+    languages: [python]
+    severity: ERROR
+    message: >-
+      LLM-generated output flows into a code/command/SQL execution sink.
+      Model output is non-deterministic and attacker-influenceable; never feed
+      it to eval/exec/os.system/cursor.execute without deterministic validation.
+    metadata:
+      cwe: "CWE-94: Improper Control of Generation of Code ('Code Injection')"
+      owasp: "A03:2021 - Injection"
+      owasp-llm: "LLM05:2025 Improper Output Handling"
+      category: security
+      confidence: MEDIUM
+      source: fortknoxx
+    mode: taint
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern: openai.ChatCompletion.create(...)
+              - pattern: $CLIENT.chat.completions.create(...)
+              - pattern: $CLIENT.messages.create(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: eval(...)
+              - pattern: exec(...)
+              - pattern: os.system(...)
+              - pattern: subprocess.$FN(...)
+              - pattern: $CURSOR.execute(...)

@@ -176,6 +176,25 @@ REDIS_URL=redis://localhost:6379
 2. Add keys for OpenAI / Anthropic / Gemini / GitHub / Snyk.
 3. All keys are AES-256 encrypted and stored in MongoDB.
 
+### Extended runtime scanners (DEEP tier)
+
+Six extended scanners are wired into the main scan but need external context
+beyond the repo, so each **skips loudly (never blocks the scan)** until you
+provide it. Toggle them on in Settings, then supply:
+
+| Scanner | Enable flag | Required context | Where it comes from |
+|---|---|---|---|
+| Schemathesis | `enable_schemathesis` | `schemathesis_base_url` (running API) | Scanner settings |
+| garak | `enable_garak` | LLM key + `garak_model_type` / `garak_model_name` | API-key store + settings |
+| promptfoo | `enable_promptfoo` | a `promptfooconfig.*` in the repo | repo |
+| Prowler | `enable_prowler` | ambient cloud creds + `prowler_provider` (aws/gcp/azure) | env + settings |
+| kube-bench | `enable_kube_bench` | ambient kubeconfig + `kube_bench_targets` | env + settings |
+| kube-hunter | `enable_kube_hunter` | ambient kubeconfig or `kube_hunter_remote` | env + settings |
+
+Secrets (LLM keys, cloud creds, kubeconfig) are read from the encrypted API-key
+store or ambient environment — never stored in `scanner_settings`. Enabling a
+scanner without its context is safe: it logs a skip and the scan continues.
+
 ---
 
 ## 🎯 Usage
@@ -488,6 +507,29 @@ mongosh --eval "db.adminCommand('ping')"
 ./install_all_scanners.sh
 ```
 
+### Semgrep crashes / "no runnable Semgrep found"
+
+A broken **global** Semgrep on your `PATH` (commonly a host Python whose
+`opentelemetry` exporter is too new — `ImportError: cannot import name
+'_create_exp_backoff_generator'`) can shadow the working copy bundled in the
+backend venv. The backend now auto-resolves the venv's own Semgrep
+(`venv/bin/pysemgrep`) and ignores a broken one on `PATH`, so scans keep
+working. To verify which binary is used and confirm it runs:
+
+```bash
+backend/venv/bin/pysemgrep --version          # should print a version, no traceback
+backend/venv/bin/python -c "import server; print(server._resolve_semgrep())"
+```
+
+If you also want `semgrep` working in a plain shell, pin the exporter below
+1.28 in that environment (the backend venv is already pinned via
+`backend/constraints.txt`):
+
+```bash
+pip install 'opentelemetry-exporter-otlp-proto-common<1.28' \
+            'opentelemetry-exporter-otlp-proto-http<1.28'
+```
+
 ### Frontend can't reach backend
 
 ```bash
@@ -646,13 +688,15 @@ See `docs/` for module-level guides before opening an MR.
 - ✅ Risk + trends + owner attribution + evidence pack
 - ✅ CNAPP-lite (code↔cloud correlation) + OpenTelemetry
 - ✅ ZAP DAST overhaul (AF YAML, real auth, AJAX spider, OpenAPI auto-discovery)
+- ✅ Brakeman (Ruby/Rails) + njsscan (JS/Node) SAST; CodeQL wired into the main scan
+- ✅ Custom in-repo Semgrep pack (`backend/rules/fortknoxx/`) — static LLM/prompt-injection, mass assignment, prototype pollution
+- ✅ Deterministic validation gate (7-question triage) over every finding
 
 ### Upcoming v1.2
 - ⏳ GitHub / GitLab Action with diff-aware PR comments
 - ⏳ VS Code extension via the existing MCP server
 - ⏳ SBOM watch loop (nightly diff vs Grype CVE feed)
 - ⏳ Service split — api-gateway / scan-orchestrator / report-service over Redis Streams
-- ⏳ Custom Semgrep rule pack maintained in-repo
 - ⏳ Reachability filter for SCA findings
 
 ### Future v2.0

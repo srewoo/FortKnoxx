@@ -103,6 +103,8 @@ def get_install_instructions(scanner_name: str) -> str:
         "hadolint": "brew install hadolint (macOS) or apt-get install hadolint (Linux)",
         "shellcheck": "brew install shellcheck (macOS) or apt-get install shellcheck (Linux)",
         "gosec": "go install github.com/securego/gosec/v2/cmd/gosec@latest",
+        "brakeman": "gem install brakeman",
+        "njsscan": "pip install njsscan",
         "trufflehog": "pip install trufflehog or brew install trufflehog",
         "gitleaks": "brew install gitleaks (macOS) or go install github.com/gitleaks/gitleaks/v8@latest",
         "semgrep": "pip install semgrep",
@@ -215,6 +217,8 @@ async def check_all_scanners(scanner_settings=None) -> ScannerHealthReport:
         ("nuclei", "-version"),
         ("snyk", "--version"),
         ("gosec", "--version"),
+        ("brakeman", "--version"),
+        ("njsscan", "--version"),
         ("syft", "version"),
         ("horusec", "version"),
     ]

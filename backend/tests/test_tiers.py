@@ -126,3 +126,23 @@ def test_apply_tier_unknown_tier_returns_input():
 def test_fast_and_deep_only_are_disjoint():
     """Catch accidental dual-listing as the registry grows."""
     assert FAST_SCANNERS.isdisjoint(DEEP_ONLY_SCANNERS)
+
+
+def test_new_language_sast_in_fast_tier():
+    """Brakeman + njsscan are cheap language SAST — they belong in FAST."""
+    assert "enable_brakeman" in FAST_SCANNERS
+    assert "enable_njsscan" in FAST_SCANNERS
+
+
+def test_apply_tier_fast_keeps_new_language_sast_on():
+    settings = ScannerSettings()  # both default-on
+    fast = apply_tier(settings, "fast")
+    assert fast.enable_brakeman is True
+    assert fast.enable_njsscan is True
+
+
+def test_codeql_stays_deep_only():
+    """CodeQL is multi-minute — must never leak into the FAST tier."""
+    assert "enable_codeql" in DEEP_ONLY_SCANNERS
+    fast = apply_tier(ScannerSettings(enable_codeql=True), "fast")
+    assert fast.enable_codeql is False

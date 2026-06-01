@@ -1,0 +1,60 @@
+# FortKnoxx custom Semgrep pack — mass assignment (CWE-915).
+#
+# WHY: CWE-915 was not present in engines/triage/cwe_map.py. Brakeman now
+# covers Rails, but Django/DRF, Flask, and Express have no detector. Binding a
+# whole request body into a model lets an attacker set fields they should not
+# control (is_admin, role, balance). MEDIUM confidence — feeds the triage gate.
+rules:
+  - id: fortknoxx-mass-assignment-python
+    languages: [python]
+    severity: WARNING
+    message: >-
+      Request data is bound wholesale into a model/object. An attacker can set
+      unintended fields (e.g. role, is_admin). Use an explicit allowlist of
+      writable fields or a schema with declared fields instead of **request.*.
+    metadata:
+      cwe: "CWE-915: Improperly Controlled Modification of Dynamically-Determined Object Attributes"
+      owasp: "A08:2021 - Software and Data Integrity Failures"
+      category: security
+      confidence: MEDIUM
+      source: fortknoxx
+    patterns:
+      - pattern-either:
+          - pattern: $MODEL.objects.create(**request.$ATTR)
+          - pattern: $MODEL.objects.create(**$REQ.data)
+          - pattern: $MODEL.objects.filter(...).update(**request.$ATTR)
+          - pattern: $MODEL(**request.$ATTR)
+          - pattern: $OBJ.__dict__.update(request.$ATTR)
+          - pattern: setattr($OBJ, $K, $V)
+    paths:
+      exclude:
+        - "*_test.py"
+        - "test_*.py"
+        - tests/
+
+  - id: fortknoxx-mass-assignment-javascript
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      Request body is assigned wholesale into a model/object. An attacker can
+      set unintended fields. Pick explicit fields from req.body rather than
+      spreading or assigning the whole object.
+    metadata:
+      cwe: "CWE-915: Improperly Controlled Modification of Dynamically-Determined Object Attributes"
+      owasp: "A08:2021 - Software and Data Integrity Failures"
+      category: security
+      confidence: MEDIUM
+      source: fortknoxx
+    patterns:
+      - pattern-either:
+          - pattern: Object.assign($OBJ, $REQ.body)
+          - pattern: new $MODEL($REQ.body)
+          - pattern: $MODEL.create($REQ.body)
+          - pattern: $MODEL.update($REQ.body, ...)
+          - pattern: "{ ...$REQ.body }"
+    paths:
+      exclude:
+        - "*.test.js"
+        - "*.test.ts"
+        - "*.spec.js"
+        - "*.spec.ts"

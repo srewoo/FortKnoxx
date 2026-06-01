@@ -440,7 +440,7 @@
                 <div class="scanner-card">
                     <span class="scanner-type type-security">Security</span>
                     <h4>Semgrep</h4>
-                    <p>Multi-language static analysis. Detects SQL injection, XSS, command injection, and 100+ other vulnerability patterns.</p>
+                    <p>Multi-language static analysis. Detects SQL injection, XSS, command injection, and 100+ other vulnerability patterns. Runs the registry rule packs <em>plus</em> a custom in-repo pack (static LLM/prompt-injection, mass assignment, prototype pollution).</p>
                     <p><strong>Languages:</strong> Python, JavaScript, Java, Go, Ruby, PHP, C/C++</p>
                 </div>
 
@@ -960,6 +960,16 @@ codeql --version
                 <li>ZAP DAST is enabled in scanner settings</li>
             </ul>
 
+            <h4>Q: I enabled Schemathesis / garak / promptfoo / Prowler / kube-bench / kube-hunter but get no findings</h4>
+            <p>A: These six are <strong>runtime</strong> scanners (DEEP tier) — they need context the code repo alone doesn't provide, and will skip (logged, never blocking the scan) until you supply it:</p>
+            <ul>
+                <li><strong>Schemathesis</strong>: set a <code>Base URL</code> of a running API in scanner settings.</li>
+                <li><strong>garak</strong>: needs an LLM API key (OpenAI/Anthropic/Gemini) plus a model type/name.</li>
+                <li><strong>promptfoo</strong>: needs a <code>promptfooconfig</code> file in the scanned repo.</li>
+                <li><strong>Prowler</strong>: needs ambient cloud credentials and a provider (aws/gcp/azure).</li>
+                <li><strong>kube-bench / kube-hunter</strong>: need a reachable Kubernetes cluster (kubeconfig) or a remote target.</li>
+            </ul>
+
             <h4>Q: The Zero-Day Detector shows an error</h4>
             <p>A: Make sure:</p>
             <ul>
@@ -973,6 +983,16 @@ codeql --version
             <div class="code-block">
 cd /path/to/fortknox
 ./install_all_scanners.sh
+            </div>
+
+            <h4>Q: Semgrep findings stopped appearing / "no runnable Semgrep found"</h4>
+            <p>A: A broken <strong>global</strong> Semgrep on your <code>PATH</code> (usually a host Python whose <code>opentelemetry</code> exporter is too new &mdash; <code>ImportError: cannot import name '_create_exp_backoff_generator'</code>) can shadow the working copy in the backend venv. FortKnoxx now auto-selects the venv's own Semgrep, so scans keep working. To confirm:</p>
+            <div class="code-block">
+backend/venv/bin/pysemgrep --version   # prints a version, no traceback
+            </div>
+            <p>To fix <code>semgrep</code> in a plain shell too, pin the exporter below 1.28 (the backend venv is already pinned via <code>backend/constraints.txt</code>):</p>
+            <div class="code-block">
+pip install 'opentelemetry-exporter-otlp-proto-common&lt;1.28' 'opentelemetry-exporter-otlp-proto-http&lt;1.28'
             </div>
         </section>
 

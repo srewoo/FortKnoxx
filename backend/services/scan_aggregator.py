@@ -217,6 +217,18 @@ class ScanAggregator:
     def add_eslint(self, findings: Iterable[Any]) -> None:
         self._add_dict_findings(findings, "ESLint", target=self.vulnerabilities)
 
+    def add_brakeman(self, findings: Iterable[Any]) -> None:
+        """Brakeman — Ruby on Rails SAST (already vuln-shaped dicts)."""
+        self._add_dict_findings(findings, "Brakeman", target=self.vulnerabilities)
+
+    def add_njsscan(self, findings: Iterable[Any]) -> None:
+        """njsscan — JS/Node/React Native SAST (already vuln-shaped dicts)."""
+        self._add_dict_findings(findings, "njsscan", target=self.vulnerabilities)
+
+    def add_codeql(self, findings: Iterable[Any]) -> None:
+        """CodeQL — semantic SAST. CodeQLScanner already emits vuln dicts."""
+        self._add_dict_findings(findings, "CodeQL", target=self.vulnerabilities)
+
     def add_nuclei(self, findings: Iterable[Any]) -> None:
         self._add_dict_findings(findings, "Nuclei", target=self.vulnerabilities)
 

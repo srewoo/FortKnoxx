@@ -32,6 +32,8 @@ FAST_SCANNERS: frozenset[str] = frozenset({
     "enable_semgrep",
     "enable_bandit",
     "enable_eslint",
+    "enable_brakeman",   # Ruby SAST; pattern-based, sub-minute
+    "enable_njsscan",    # JS/Node SAST; pattern-based, sub-minute
     "enable_gitleaks",
     "enable_trufflehog",
     "enable_shellcheck",

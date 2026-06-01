@@ -1,0 +1,52 @@
+# FortKnoxx custom Semgrep pack — prototype pollution (CWE-1321).
+#
+# WHY: CWE-1321 was not present in engines/triage/cwe_map.py and is a
+# JS/Node-specific class the Python-centric scanners miss. Deep-merging or
+# index-assigning attacker-controlled keys can poison Object.prototype, leading
+# to DoS, property injection, or RCE. MEDIUM confidence — feeds the triage gate.
+rules:
+  - id: fortknoxx-prototype-pollution-merge
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      Untrusted request data is deep-merged into an object. If keys are not
+      sanitized, an attacker can pollute Object.prototype via __proto__ /
+      constructor / prototype. Reject those keys or use a null-prototype target.
+    metadata:
+      cwe: "CWE-1321: Improperly Controlled Modification of Object Prototype Attributes ('Prototype Pollution')"
+      owasp: "A08:2021 - Software and Data Integrity Failures"
+      category: security
+      confidence: MEDIUM
+      source: fortknoxx
+      references:
+        - https://learn.snyk.io/lesson/prototype-pollution/
+    patterns:
+      - pattern-either:
+          - pattern: _.merge($DST, $REQ.body)
+          - pattern: _.mergeWith($DST, $REQ.body, ...)
+          - pattern: _.defaultsDeep($DST, $REQ.body)
+          - pattern: $LODASH.merge($DST, $REQ.body)
+          - pattern: Object.assign($DST, JSON.parse(...))
+
+  - id: fortknoxx-prototype-pollution-dynamic-index
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      A nested property is written using attacker-controlled keys. Without a
+      __proto__ / constructor / prototype guard this enables prototype
+      pollution. Validate keys against an allowlist before assignment.
+    metadata:
+      cwe: "CWE-1321: Improperly Controlled Modification of Object Prototype Attributes ('Prototype Pollution')"
+      owasp: "A08:2021 - Software and Data Integrity Failures"
+      category: security
+      confidence: LOW
+      source: fortknoxx
+    patterns:
+      - pattern: $OBJ[$K1][$K2] = $VAL
+      - metavariable-pattern:
+          metavariable: $K1
+          patterns:
+            - pattern-either:
+                - pattern: $REQ.body.$ANY
+                - pattern: $REQ.params.$ANY
+                - pattern: $REQ.query.$ANY

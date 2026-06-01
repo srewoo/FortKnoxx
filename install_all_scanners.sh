@@ -299,7 +299,7 @@ if [ -n "$REQ_FILE" ]; then
 fi
 
 # Define package groups based on install mode
-SECURITY_TOOLS="semgrep bandit checkov"
+SECURITY_TOOLS="semgrep bandit checkov njsscan"
 QUALITY_TOOLS="pylint flake8 radon"
 COMPLIANCE_TOOLS="pip-audit sqlfluff pydeps cyclonedx-bom pip-licenses"
 ADVANCED_TOOLS="pyre-check"
@@ -525,6 +525,26 @@ if command_exists npm; then
     [ -n "$NPM_PID" ] && wait $NPM_PID 2>/dev/null && echo "  ✓ Node.js tools installed"
 else
     echo "⚠ npm not found. Skipping Node.js tools."
+fi
+echo ""
+
+# ============================================
+# SECTION 3b: RUBY TOOLS (Brakeman)
+# ============================================
+echo "============================================"
+echo "SECTION 3b: Installing Ruby Tools (Brakeman)"
+echo "============================================"
+echo ""
+
+if command_exists gem; then
+    if [ "$SKIP_INSTALLED" = true ] && command_exists brakeman; then
+        [ "$QUIET" = false ] && echo "  ✓ brakeman already installed (skipped)"
+    else
+        echo "  Installing Brakeman (Ruby/Rails SAST)..."
+        gem install brakeman > "$TEMP_DIR/brakeman.log" 2>&1 || echo "  ⚠ brakeman installation failed"
+    fi
+else
+    echo "  ⚠ Ruby/gem not found. Skipping Brakeman (Ruby SAST will be unavailable)."
 fi
 echo ""
 

@@ -44,3 +44,11 @@ hf-xet>=1.4.3,<2.0.0
 # --- CycloneDX ---
 cyclonedx-bom>=4.0.0,<7.0.0
 cyclonedx-python-lib>=7.0.0,<8.0.0
+
+# --- Semgrep / OpenTelemetry ---
+# Semgrep's tracing imports `_create_exp_backoff_generator` from
+# opentelemetry-exporter-otlp-proto-common; that symbol was removed in 1.28.
+# A too-new otlp-common makes `semgrep --version` crash on import and
+# silently kills every SAST scan. Pin below 1.28 to keep Semgrep runnable.
+opentelemetry-exporter-otlp-proto-common<1.28
+opentelemetry-exporter-otlp-proto-http<1.28

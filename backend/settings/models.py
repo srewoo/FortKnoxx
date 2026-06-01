@@ -198,6 +198,8 @@ class ScannerSettings(BaseModel):
     enable_grype: bool = Field(default=True, description="Grype - Vulnerability detection")
     enable_checkov: bool = Field(default=True, description="Checkov - IaC security")
     enable_eslint: bool = Field(default=True, description="ESLint - JavaScript/TypeScript security")
+    enable_brakeman: bool = Field(default=True, description="Brakeman - Ruby on Rails SAST")
+    enable_njsscan: bool = Field(default=True, description="njsscan - JavaScript/Node.js/React Native SAST")
 
     # Quality Scanners
     enable_pylint: bool = Field(default=True, description="Pylint - Python quality")
@@ -258,6 +260,16 @@ class ScannerSettings(BaseModel):
     enable_kube_bench: bool = Field(default=False, description="kube-bench - K8s CIS benchmark")
     enable_kube_hunter: bool = Field(default=False, description="kube-hunter - K8s runtime probing")
 
+    # Extended scanner config inputs (non-secret). Secrets (LLM keys, cloud
+    # creds, kubeconfig) are taken from the API-key store / ambient env, not
+    # stored here. These tunables tell each runtime scanner WHAT to target.
+    schemathesis_base_url: str | None = Field(default=None, description="Schemathesis: base URL of the running API to fuzz")
+    prowler_provider: str = Field(default="aws", description="Prowler: cloud provider (aws | gcp | azure)")
+    garak_model_type: str = Field(default="openai", description="garak: model type (openai | huggingface | ...)")
+    garak_model_name: str = Field(default="gpt-3.5-turbo", description="garak: model name to probe")
+    kube_bench_targets: str = Field(default="node", description="kube-bench: CIS targets (e.g. node, master, etcd)")
+    kube_hunter_remote: str | None = Field(default=None, description="kube-hunter: remote target host/IP (None = local cluster)")
+
     class Config:
         json_schema_extra = {
             "example": {
@@ -299,6 +311,8 @@ class UpdateScannerSettingsRequest(BaseModel):
     enable_grype: Optional[bool] = None
     enable_checkov: Optional[bool] = None
     enable_eslint: Optional[bool] = None
+    enable_brakeman: Optional[bool] = None
+    enable_njsscan: Optional[bool] = None
 
     # Quality Scanners
     enable_pylint: Optional[bool] = None
@@ -346,6 +360,14 @@ class UpdateScannerSettingsRequest(BaseModel):
     enable_prowler: Optional[bool] = None
     enable_kube_bench: Optional[bool] = None
     enable_kube_hunter: Optional[bool] = None
+
+    # Extended scanner config inputs (non-secret)
+    schemathesis_base_url: Optional[str] = None
+    prowler_provider: Optional[str] = None
+    garak_model_type: Optional[str] = None
+    garak_model_name: Optional[str] = None
+    kube_bench_targets: Optional[str] = None
+    kube_hunter_remote: Optional[str] = None
 
 
 class UpdateAIScannerSettingsRequest(BaseModel):

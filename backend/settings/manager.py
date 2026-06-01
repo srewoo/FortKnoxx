@@ -363,18 +363,27 @@ class SettingsManager:
 
             # Get all scanner setting keys from the model
             for field_name, field_info in ScannerSettings.model_fields.items():
+                default_value = getattr(defaults, field_name)
                 # Get from database or use default
                 value = await self.get_setting(
                     SettingCategory.SCANNER_CONFIG,
                     field_name,
-                    default=getattr(defaults, field_name)
+                    default=default_value
                 )
 
-                # Convert to boolean
-                if isinstance(value, str):
-                    settings_dict[field_name] = value.lower() in ('true', '1', 'yes', 'enabled')
+                # Only the enable_* flags are booleans. Non-boolean fields
+                # (e.g. the zap_spider_* tunables: int / list / nullable str)
+                # must pass through untouched — coercing them with bool()
+                # corrupts the value and makes ScannerSettings(**dict) raise,
+                # which previously caused this whole read to silently fall
+                # back to defaults (so no saved toggle ever stuck).
+                if isinstance(default_value, bool):
+                    if isinstance(value, str):
+                        settings_dict[field_name] = value.lower() in ('true', '1', 'yes', 'enabled')
+                    else:
+                        settings_dict[field_name] = bool(value)
                 else:
-                    settings_dict[field_name] = bool(value)
+                    settings_dict[field_name] = value
 
             return ScannerSettings(**settings_dict)
 

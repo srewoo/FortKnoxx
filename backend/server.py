@@ -17,6 +17,8 @@ import asyncio
 import json
 import subprocess
 import shutil
+import sys
+import functools
 from contextlib import asynccontextmanager
 
 # Import security scanners
@@ -24,6 +26,9 @@ from scanners.bandit_scanner import BanditScanner
 from scanners.trufflehog_scanner import TruffleHogScanner
 from scanners.grype_scanner import GrypeScanner
 from scanners.eslint_scanner import ESLintSecurityScanner
+from scanners.codeql_scanner import CodeQLScanner
+from scanners import brakeman_scanner
+from scanners import njsscan_scanner
 from scanners import nuclei_scanner
 
 # Import enhanced scanners (High Value Additions)
@@ -37,6 +42,14 @@ from scanners import zap_scanner  # Static web security scanner
 from scanners import zap_dast_scanner  # Dynamic DAST scanner (Docker-based)
 from scanners import api_fuzzer_scanner  # Dedicated API security fuzzer
 from scanners import horusec_scanner
+
+# Extended-coverage runtime scanners (DEEP tier; need external context)
+from scanners.schemathesis_scanner import SchemathesisScanner
+from scanners.garak_scanner import GarakScanner
+from scanners.promptfoo_scanner import PromptfooScanner
+from scanners.prowler_scanner import ProwlerScanner
+from scanners.kube_bench_scanner import KubeBenchScanner
+from scanners.kube_hunter_scanner import KubeHunterScanner
 
 # Import quality scanners
 from scanners.quality.pylint_scanner import PylintScanner
@@ -392,10 +405,50 @@ async def clone_repository(repo_url: str, token: str, branch: str, repo_id: str)
         logger.error(f"Error cloning repository: {str(e)}")
         return None
 
+@functools.lru_cache(maxsize=1)
+def _resolve_semgrep() -> Optional[str]:
+    """Resolve a Semgrep binary that actually RUNS.
+
+    WHY: relying on ``shutil.which("semgrep")`` trusts PATH order, so a
+    broken global install (e.g. a host Python whose ``opentelemetry``
+    exporter is too new — the classic ``_create_exp_backoff_generator``
+    ImportError) shadows the working one bundled in this backend's venv
+    and silently kills every SAST scan.
+
+    Resolution order, each verified with ``--version`` (rc 0):
+      1. ``pysemgrep`` next to this interpreter — the real entrypoint in
+         THIS env; unlike the ``semgrep`` shim it does not re-resolve via
+         PATH, so it can't pick up a broken global ``pysemgrep``.
+      2. ``semgrep`` next to this interpreter (the venv shim).
+      3. ``pysemgrep`` / ``semgrep`` from PATH (last resort).
+    Returns the working binary path, or None if none run.
+    """
+    venv_bin = os.path.dirname(sys.executable)
+    candidates = [
+        os.path.join(venv_bin, "pysemgrep"),
+        os.path.join(venv_bin, "semgrep"),
+        shutil.which("pysemgrep"),
+        shutil.which("semgrep"),
+    ]
+    for path in candidates:
+        if not path or not os.path.exists(path):
+            continue
+        try:
+            probe = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=30)
+            if probe.returncode == 0:
+                logger.info("Semgrep resolved to %s", path)
+                return path
+            logger.warning("Semgrep at %s is not runnable (rc=%s), trying next", path, probe.returncode)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Semgrep at %s failed to run (%s), trying next", path, exc)
+    return None
+
+
 async def run_semgrep_scan(repo_path: str) -> List[Dict]:
     """Run Semgrep SAST scan with comprehensive rulesets"""
-    if not shutil.which("semgrep"):
-        logger.warning("Semgrep not found, skipping scan")
+    semgrep_bin = _resolve_semgrep()
+    if not semgrep_bin:
+        logger.warning("No runnable Semgrep found, skipping scan")
         return []
 
     try:
@@ -420,13 +473,25 @@ async def run_semgrep_scan(repo_path: str) -> List[Dict]:
             "p/ci",                  # CI/CD security
         ]
 
+        # FortKnoxx custom pack — local rules covering classes the registry
+        # under-serves (static LLM/prompt-injection, mass assignment,
+        # prototype pollution). Added only if the directory exists so a
+        # trimmed deployment never breaks the scan.
+        custom_rules_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rules", "fortknoxx")
+        if os.path.isdir(custom_rules_dir):
+            rulesets.append(custom_rules_dir)
+
         # Run with all rulesets
-        cmd = ["semgrep", "--json", "--quiet"]
+        cmd = [semgrep_bin, "--json", "--quiet"]
         for ruleset in rulesets:
             cmd.extend(["--config", ruleset])
         cmd.append(repo_path)
 
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+        # Prepend the resolved binary's dir so any helper it spawns
+        # (pysemgrep, semgrep-core) resolves from the SAME environment and
+        # never falls back to a broken global install on PATH.
+        scan_env = {**os.environ, "PATH": os.path.dirname(semgrep_bin) + os.pathsep + os.environ.get("PATH", "")}
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=900, env=scan_env)
         if result.returncode == 0 or result.returncode == 1:  # 1 means findings found
             data = json.loads(result.stdout)
             return data.get("results", [])
@@ -766,6 +831,23 @@ async def process_scan_results(repo_id: str, scan_id: str, repo_path: str, tier:
         elif not scanner_settings.enable_eslint:
             logger.info("ESLint: Disabled in settings")
 
+        # Brakeman — Ruby on Rails SAST. Skips gracefully when the binary
+        # is absent or the repo has no Ruby sources.
+        brakeman_results = []
+        if scanner_settings.enable_brakeman:
+            brakeman_results = await brakeman_scanner.scan(repo_path)
+            logger.info(f"Brakeman scan completed: {len(brakeman_results)} Ruby/Rails issues found")
+        else:
+            logger.info("Brakeman: Disabled in settings")
+
+        # njsscan — JavaScript/Node.js/React Native SAST (MobSF team).
+        njsscan_results = []
+        if scanner_settings.enable_njsscan:
+            njsscan_results = await njsscan_scanner.scan(repo_path)
+            logger.info(f"njsscan scan completed: {len(njsscan_results)} JS/Node issues found")
+        else:
+            logger.info("njsscan: Disabled in settings")
+
         # Initialize quality scanners
         pylint_scanner = PylintScanner()
         flake8_scanner = Flake8Scanner()
@@ -844,6 +926,25 @@ async def process_scan_results(repo_id: str, scan_id: str, repo_path: str, tier:
         else:
             logger.info("Nuclei: Disabled in settings")
 
+        # CodeQL — semantic/taint SAST. DEEP-tier only and gated behind
+        # enable_codeql (default off): it builds a multi-minute database
+        # and requires the CodeQL CLI. Skips gracefully when unavailable.
+        codeql_results = []
+        if scanner_settings.enable_codeql:
+            codeql_scanner = CodeQLScanner()
+            if await codeql_scanner.is_available():
+                codeql_results = await run_with_timeout(
+                    codeql_scanner.scan(repo_path),
+                    timeout_seconds=scan_limits.ai_scanner_timeout,
+                    name="CodeQL",
+                    default_return=[],
+                )
+                logger.info(f"CodeQL scan completed: {len(codeql_results)} semantic issues found")
+            else:
+                logger.warning("CodeQL: enabled but CLI not installed — skipping")
+        else:
+            logger.info("CodeQL: Disabled in settings")
+
         # Run enhanced security scanners (High Value Additions)
         # Get Snyk token from settings
         api_keys = await settings_manager.get_api_keys()
@@ -904,6 +1005,101 @@ async def process_scan_results(repo_id: str, scan_id: str, repo_path: str, tier:
             logger.info(f"Horusec scan completed: {len(horusec_results)} multi-language issues found")
         else:
             logger.info("Horusec: Disabled in settings")
+
+        # ===== EXTENDED-COVERAGE RUNTIME SCANNERS (DEEP tier) =====
+        # These need external context a repo scan doesn't have, so each is
+        # gated on its required config and skips loudly (never blocks the
+        # scan) when that context is missing. Secrets come from the API-key
+        # store / ambient env, not scanner_settings.
+        extended_api_keys = await settings_manager.get_api_keys()
+
+        # Schemathesis — OpenAPI fuzzing against a RUNNING API (needs base_url).
+        schemathesis_results = []
+        if scanner_settings.enable_schemathesis:
+            base_url = scanner_settings.schemathesis_base_url
+            if base_url:
+                schemathesis_results = await run_with_timeout(
+                    SchemathesisScanner().scan(repo_path, base_url=base_url),
+                    timeout_seconds=scan_limits.ai_scanner_timeout,
+                    name="Schemathesis", default_return=[],
+                )
+                logger.info(f"Schemathesis scan completed: {len(schemathesis_results)} API issues found")
+            else:
+                logger.info("Schemathesis: enabled but no base_url configured — skipping")
+        else:
+            logger.info("Schemathesis: Disabled in settings")
+
+        # garak — LLM red-team probes against a live model (needs an LLM key).
+        garak_results = []
+        if scanner_settings.enable_garak:
+            llm_key = (extended_api_keys.get("openai_api_key")
+                       or extended_api_keys.get("anthropic_api_key")
+                       or extended_api_keys.get("gemini_api_key"))
+            if llm_key:
+                garak_env_key = "OPENAI_API_KEY" if extended_api_keys.get("openai_api_key") else None
+                if garak_env_key and not os.environ.get(garak_env_key):
+                    os.environ[garak_env_key] = extended_api_keys["openai_api_key"]
+                garak_results = await run_with_timeout(
+                    GarakScanner().scan(
+                        model_type=scanner_settings.garak_model_type,
+                        model_name=scanner_settings.garak_model_name,
+                    ),
+                    timeout_seconds=scan_limits.ai_scanner_timeout,
+                    name="garak", default_return=[],
+                )
+                logger.info(f"garak scan completed: {len(garak_results)} LLM issues found")
+            else:
+                logger.info("garak: enabled but no LLM API key configured — skipping")
+        else:
+            logger.info("garak: Disabled in settings")
+
+        # promptfoo — LLM prompt regression eval (uses repo promptfoo config).
+        promptfoo_results = []
+        if scanner_settings.enable_promptfoo:
+            promptfoo_results = await run_with_timeout(
+                PromptfooScanner().scan(repo_path),
+                timeout_seconds=scan_limits.ai_scanner_timeout,
+                name="promptfoo", default_return=[],
+            )
+            logger.info(f"promptfoo scan completed: {len(promptfoo_results)} prompt issues found")
+        else:
+            logger.info("promptfoo: Disabled in settings")
+
+        # Prowler — cloud posture audit (uses ambient cloud creds).
+        prowler_results = []
+        if scanner_settings.enable_prowler:
+            prowler_results = await run_with_timeout(
+                ProwlerScanner().scan(provider=scanner_settings.prowler_provider),
+                timeout_seconds=scan_limits.ai_scanner_timeout,
+                name="Prowler", default_return=[],
+            )
+            logger.info(f"Prowler scan completed: {len(prowler_results)} cloud issues found")
+        else:
+            logger.info("Prowler: Disabled in settings")
+
+        # kube-bench — K8s CIS benchmark (uses ambient kubeconfig).
+        kube_bench_results = []
+        if scanner_settings.enable_kube_bench:
+            kube_bench_results = await run_with_timeout(
+                KubeBenchScanner().scan(targets=scanner_settings.kube_bench_targets),
+                timeout_seconds=scan_limits.ai_scanner_timeout,
+                name="kube-bench", default_return=[],
+            )
+            logger.info(f"kube-bench scan completed: {len(kube_bench_results)} K8s CIS issues found")
+        else:
+            logger.info("kube-bench: Disabled in settings")
+
+        # kube-hunter — K8s runtime probe (local cluster or remote target).
+        kube_hunter_results = []
+        if scanner_settings.enable_kube_hunter:
+            kube_hunter_results = await run_with_timeout(
+                KubeHunterScanner().scan(remote=scanner_settings.kube_hunter_remote),
+                timeout_seconds=scan_limits.ai_scanner_timeout,
+                name="kube-hunter", default_return=[],
+            )
+            logger.info(f"kube-hunter scan completed: {len(kube_hunter_results)} K8s runtime issues found")
+        else:
+            logger.info("kube-hunter: Disabled in settings")
 
         # Run compliance scanners (if enabled)
         if scanner_settings.enable_pip_audit and await pip_audit_scanner.is_available():
@@ -1070,6 +1266,9 @@ async def process_scan_results(repo_id: str, scan_id: str, repo_path: str, tier:
         aggregator.add_trufflehog(trufflehog_results)
         aggregator.add_grype(grype_results)
         aggregator.add_eslint(eslint_results)
+        aggregator.add_brakeman(brakeman_results)
+        aggregator.add_njsscan(njsscan_results)
+        aggregator.add_codeql(codeql_results)
         aggregator.add_quality(
             pylint_results + flake8_results + radon_results + shellcheck_results +
             hadolint_results + sqlfluff_results + pydeps_results
@@ -1077,7 +1276,10 @@ async def process_scan_results(repo_id: str, scan_id: str, repo_path: str, tier:
         aggregator.add_nuclei(nuclei_results)
         aggregator.add_enhanced_security(
             snyk_results + gosec_results + cargo_audit_results +
-            spotbugs_results + pyre_results + zap_results + api_fuzzer_results + horusec_results
+            spotbugs_results + pyre_results + zap_results + api_fuzzer_results + horusec_results +
+            # Extended-coverage runtime scanners (skip to [] without context).
+            schemathesis_results + garak_results + promptfoo_results +
+            prowler_results + kube_bench_results + kube_hunter_results
         )
         aggregator.add_dep_audit(pip_audit_results + npm_audit_results)
         aggregator.add_compliance(syft_results)
@@ -1109,6 +1311,16 @@ async def process_scan_results(repo_id: str, scan_id: str, repo_path: str, tier:
             filter_stats = get_filter_stats(original_vuln_count, len(vulnerabilities))
             logger.info(f"False positive filtering: {original_vuln_count} → {len(vulnerabilities)} issues "
                        f"({filter_stats['reduction_percent']}% reduction)")
+
+        # Validation gate — deterministic 7-question triage. Annotates each
+        # finding with a `validation_gate` block and nudges confidence so
+        # high-signal, reachable, first-party findings rank above noise.
+        # Never removes findings and never hides critical/high; runs ahead of
+        # the optional LLM triage. Default-on; set FORTKNOXX_VALIDATION_GATE=0
+        # to disable for a fast rollback.
+        if vulnerabilities and os.environ.get("FORTKNOXX_VALIDATION_GATE", "1") == "1":
+            from engines.triage.validation_gate import apply_validation_gate
+            vulnerabilities = apply_validation_gate(vulnerabilities)
 
         # Triage pipeline (cross-scanner dedup + LLM verdict cache + ignore.yml).
         # Opt-in via FORTKNOXX_TRIAGE=1 while we ramp up; defaults to off so
