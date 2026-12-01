@@ -181,7 +181,14 @@ zipp==3.23.0
 # torch-geometric 2.x works fine with networkx 2.6.x.
 networkx>=2.6,<2.7
 checkov>=3.0.0
-semgrep==1.66.0
+# Semgrep is NOT installed here: it runs as a subprocess from its own venv
+# (Docker: /opt/semgrep, local: backend/.tools/semgrep — see Dockerfile and
+# install_all_scanners.sh). Current releases pin OpenTelemetry/mcp/PyJWT
+# versions that conflict with this app, and the old in-app 1.66 pin could no
+# longer parse the live rule registry (every SAST scan returned 0 results).
+# Dataflow verifier parser (engines/triage/dataflow).
+tree-sitter==0.24.0
+tree-sitter-java==0.23.5
 bandit
 gitpython==3.1.45
 trufflehog3>=3.0.0; python_version >= "3.9"

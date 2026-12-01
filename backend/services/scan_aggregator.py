@@ -27,10 +27,38 @@ from datetime import UTC, datetime
 from typing import Any
 
 from api.schemas import Vulnerability
+from engines.triage.cwe_map import normalise_cwe
 from services.normalisation import map_to_owasp, normalize_severity
 from services.result_safety import safe_findings
 
 logger = logging.getLogger(__name__)
+
+
+_SNIPPET_MAX_LINES = 12
+
+
+def _semgrep_snippet(finding: dict) -> str:
+    """Source lines for a Semgrep finding.
+
+    Semgrep's registry returns the literal ``"requires login"`` instead of
+    ``extra.lines`` for logged-out users, which used to be stored as the
+    snippet of every registry finding. Read the lines from the file instead.
+    """
+    lines = (finding.get("extra") or {}).get("lines") or ""
+    if lines and lines.strip() != "requires login":
+        return lines
+    path = finding.get("path") or ""
+    start = (finding.get("start") or {}).get("line") or 0
+    end = (finding.get("end") or {}).get("line") or start
+    if not path or start <= 0:
+        return ""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            src = fh.readlines()
+    except OSError:
+        return ""
+    end = min(end, start + _SNIPPET_MAX_LINES - 1, len(src))
+    return "".join(src[start - 1:end]).rstrip("\n")
 
 
 @dataclass
@@ -87,7 +115,11 @@ class ScanAggregator:
                     owasp_category=map_to_owasp(category, finding.get("extra", {}).get("message", ""), ""),
                     title=finding.get("extra", {}).get("message", "Security Issue"),
                     description=finding.get("extra", {}).get("message", ""),
-                    code_snippet=finding.get("extra", {}).get("lines", ""),
+                    code_snippet=_semgrep_snippet(finding),
+                    # Semgrep ships the CWE in rule metadata; dropping it left
+                    # every Semgrep finding in the "unclassified" family, which
+                    # broke cross-scanner dedup and CWE-based compliance mapping.
+                    cwe=normalise_cwe((finding.get("extra", {}).get("metadata") or {}).get("cwe")),
                     detected_by="Semgrep",
                 )
                 self.vulnerabilities.append(vuln.model_dump())
@@ -232,6 +264,17 @@ class ScanAggregator:
     def add_nuclei(self, findings: Iterable[Any]) -> None:
         self._add_dict_findings(findings, "Nuclei", target=self.vulnerabilities)
 
+    def add_dataflow(self, findings: Iterable[Any]) -> None:
+        """FortKnoxx interprocedural Java dataflow detector (already vuln-shaped)."""
+        enriched = []
+        for f in safe_findings(findings, "FortKnoxx Dataflow"):
+            enriched.append({
+                **f,
+                "owasp_category": map_to_owasp(f.get("category", ""), f.get("title", ""), f.get("description", "")),
+                "code_snippet": f.get("code_snippet", ""),
+            })
+        self._add_dict_findings(enriched, "FortKnoxx Dataflow", target=self.vulnerabilities)
+
     def add_enhanced_security(self, findings: Iterable[Any]) -> None:
         """Snyk / gosec / cargo-audit / spotbugs / pyre / zap / api-fuzzer / horusec."""
         self._add_dict_findings(findings, "Enhanced", target=self.vulnerabilities)
@@ -281,7 +324,7 @@ class ScanAggregator:
                         f"Confidence: {anomaly.confidence:.2f}"
                     ),
                     code_snippet=anomaly.code_snippet,
-                    detected_by="Zero-Day Detector (AI)",
+                    detected_by="ML Pattern Detector (experimental)",
                 )
                 self.vulnerabilities.append(vuln.model_dump())
                 self._bump(anomaly.severity)

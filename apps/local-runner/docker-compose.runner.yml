@@ -1,0 +1,15 @@
+services:
+  fortknoxx-runner:
+    build: .
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      - FORTKNOXX_CONTROL_PLANE=${FORTKNOXX_CONTROL_PLANE:-https://security.example.internal}
+      - FORTKNOXX_RUNNER_ZONE=${FORTKNOXX_RUNNER_ZONE:-internal}
+      - FORTKNOXX_DATA_HANDLING=${FORTKNOXX_DATA_HANDLING:-metadata_only}
+    volumes:
+      - runner_workspaces:/var/lib/fortknoxx/workspaces
+volumes:
+  runner_workspaces:

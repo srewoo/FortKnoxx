@@ -293,7 +293,7 @@ class _AuthVuln:
 class TestAITypedScanners:
     def test_zero_day(self, agg):
         agg.add_zero_day([_ZeroDayAnomaly()])
-        assert agg.vulnerabilities[0]["detected_by"] == "Zero-Day Detector (AI)"
+        assert agg.vulnerabilities[0]["detected_by"] == "ML Pattern Detector (experimental)"
         assert agg.severity_counts["high"] == 1
 
     def test_business_logic(self, agg):
@@ -359,3 +359,30 @@ class TestRecompute:
         agg.vulnerabilities = []
         agg.recompute_severity_counts()
         assert agg.severity_counts == {"critical": 0, "high": 0, "medium": 0, "low": 0}
+
+
+def test_should_stamp_and_map_dataflow_detector_findings():
+    from services.scan_aggregator import ScanAggregator
+
+    agg = ScanAggregator(repo_id="r1", scan_id="s1")
+    agg.add_dataflow([{
+        "file_path": "B.java", "line_start": 2, "line_end": 2, "cwe": "CWE-89", "severity": "high",
+        "category": "fortknoxx-dataflow-injection.sql", "title": "SQL injection: remote input reaches executeQuery()",
+        "description": "Interprocedural dataflow", "detected_by": "FortKnoxx Dataflow",
+    }])
+    v = agg.vulnerabilities[0]
+    assert v["repo_id"] == "r1" and v["scan_id"] == "s1"
+    assert v["owasp_category"] == "A03"
+    assert agg.severity_counts["high"] == 1
+
+
+def test_semgrep_findings_keep_their_cwe():
+    from services.scan_aggregator import ScanAggregator
+
+    agg = ScanAggregator(repo_id="r1", scan_id="s1")
+    agg.add_semgrep([{
+        "check_id": "java.lang.security.audit.sqli", "path": "A.java",
+        "start": {"line": 3}, "end": {"line": 3},
+        "extra": {"severity": "ERROR", "message": "sqli", "metadata": {"cwe": ["CWE-89: Improper Neutralization"]}},
+    }])
+    assert agg.vulnerabilities[0]["cwe"] == "CWE-89"

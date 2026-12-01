@@ -11,8 +11,11 @@ import csv
 import json
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from . import juliet as _juliet
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +32,46 @@ class GroundTruthCase:
     metadata: dict = field(default_factory=dict)
 
 
+# --------------------------------------------------------------------------- dataset specs
+# WHY: each dataset keeps its test code in a different sub-tree and names
+# cases differently. Scanning the dataset ROOT (the old behaviour) pulled in
+# AI-generated variants and helper code, and mapping by file stem alone could
+# never match SecurityEval ids like "CWE-020_author_1.py" -> 0 TPs.
+
+
+@dataclass(frozen=True)
+class DatasetSpec:
+    name: str
+    scan_subdir: str                       # relative to dataset root
+    case_id_for: Callable[[Path], str]     # scanner-reported path -> case_id
+    # Datasets labelled per METHOD (Juliet) map (path, line) instead.
+    case_id_for_line: Callable[[Path, int | None], str] | None = None
+    # Optional subset of subdirectories to scan (default: all of scan_subdir).
+    scan_only: tuple[str, ...] = ()
+
+
+def _stem(path: Path) -> str:
+    return path.stem
+
+
+def _security_eval_case(path: Path) -> str:
+    # Testcases_Insecure_Code/CWE-020/author_1.py -> "CWE-020_author_1.py"
+    return f"{path.parent.name}_{path.name}"
+
+
+DATASET_SPECS: dict[str, DatasetSpec] = {
+    # Scan the WHOLE source tree like a real repo scan (helper classes such as
+    # SeparateClassRequest must be indexed for cross-file dataflow); only
+    # BenchmarkTestNNNNN files map to cases, so helper findings are ignored.
+    "owasp_benchmark": DatasetSpec("owasp_benchmark", "src/main/java", _stem),
+    "juliet_java": DatasetSpec(
+        "juliet_java", _juliet.TESTCASES, _stem,
+        case_id_for_line=_juliet.case_for_line, scan_only=tuple(_juliet.CWE_DIRS),
+    ),
+    "security_eval": DatasetSpec("security_eval", "Testcases_Insecure_Code", _security_eval_case),
+}
+
+
 # --------------------------------------------------------------------------- registry
 
 
@@ -42,6 +85,8 @@ def load_ground_truth(dataset: str, root: Path) -> list[GroundTruthCase]:
         "owasp_benchmark": _load_owasp_benchmark,
         "juliet_java": _load_juliet,
         "security_eval": _load_security_eval,
+        # BigVul ships CSV metadata only (no checked-out sources), so it can
+        # be loaded for analysis but not SAST-scanned; runner skips it.
         "bigvul": _load_bigvul,
     }
     if dataset not in loaders:
@@ -95,43 +140,11 @@ def _load_owasp_benchmark(root: Path) -> list[GroundTruthCase]:
 
 
 def _load_juliet(root: Path) -> list[GroundTruthCase]:
-    cases: list[GroundTruthCase] = []
-    test_root = root / "testcases"
-    if not test_root.is_dir():
-        return cases
-
-    for path in test_root.rglob("*.java"):
-        rel = path.relative_to(root).as_posix()
-        # Path looks like: testcases/CWE89_SQL_Injection/.../CWE89_xxx.java
-        parts = path.parts
-        cwe_dir = next((p for p in parts if p.startswith("CWE")), None)
-        if not cwe_dir:
-            continue
-        cwe_num = re.match(r"CWE(\d+)", cwe_dir)
-        if not cwe_num:
-            continue
-        cwe = f"CWE-{cwe_num.group(1)}"
-
-        # Filename heuristic — bad/good variants.
-        name = path.stem.lower()
-        if "bad" in name and "good" not in name:
-            is_vuln = True
-        elif "good" in name and "bad" not in name:
-            is_vuln = False
-        else:
-            # Mixed files have both; we don't try to slice them.
-            continue
-
-        cases.append(
-            GroundTruthCase(
-                case_id=rel,
-                file_path=str(path),
-                cwe=cwe,
-                is_vulnerable=is_vuln,
-                dataset="juliet_java",
-            )
-        )
-    return cases
+    """Method-level cases; see ``harness/juliet.py``."""
+    return [
+        GroundTruthCase(case_id=cid, file_path=fp, cwe=f"CWE-{int(cwe[4:])}", is_vulnerable=vuln, dataset="juliet_java")
+        for cid, cwe, vuln, fp in _juliet.load_cases(root)
+    ]
 
 
 # --------------------------------------------------------------------------- SecurityEval
@@ -139,32 +152,38 @@ def _load_juliet(root: Path) -> list[GroundTruthCase]:
 
 
 def _load_security_eval(root: Path) -> list[GroundTruthCase]:
+    """SecurityEval rows look like ``{"ID": "CWE-020_author_1.py", ...}``.
+
+    The CWE lives in the ID prefix (zero-padded) and the vulnerable sample is
+    on disk at ``Testcases_Insecure_Code/CWE-020/author_1.py``. Rows whose
+    file is absent are dropped so recall isn't deflated by unscannable cases.
+    """
     cases: list[GroundTruthCase] = []
-    candidates = list(root.rglob("*.jsonl")) + list(root.rglob("dataset.json"))
-    for f in candidates:
+    code_root = root / DATASET_SPECS["security_eval"].scan_subdir
+    for f in [*root.glob("*.jsonl"), *root.glob("dataset.json")]:
         with f.open() as fh:
             try:
-                if f.suffix == ".jsonl":
-                    rows = (json.loads(line) for line in fh if line.strip())
-                else:
-                    rows = json.load(fh)
+                rows = [json.loads(line) for line in fh if line.strip()] if f.suffix == ".jsonl" else json.load(fh)
             except json.JSONDecodeError as exc:
                 logger.warning("failed to parse %s: %s", f, exc)
                 continue
-            for row in rows:
-                cwe = row.get("cwe") or row.get("CWE")
-                if cwe and not str(cwe).startswith("CWE-"):
-                    cwe = f"CWE-{cwe}"
-                cases.append(
-                    GroundTruthCase(
-                        case_id=str(row.get("id") or row.get("name") or len(cases)),
-                        file_path=str(row.get("file") or row.get("path") or ""),
-                        cwe=cwe,
-                        is_vulnerable=True,  # SecurityEval is positive-only
-                        dataset="security_eval",
-                        metadata={"code": row.get("code", "")[:2000]},
-                    )
+        for row in rows:
+            case_id = str(row.get("ID") or row.get("id") or "")
+            match = re.match(r"(CWE-\d+)_(.+)$", case_id)
+            if not match:
+                continue
+            path = code_root / match.group(1) / match.group(2)
+            if not path.is_file():
+                continue
+            cases.append(
+                GroundTruthCase(
+                    case_id=case_id,
+                    file_path=str(path),
+                    cwe=f"CWE-{int(match.group(1)[4:])}",
+                    is_vulnerable=True,  # SecurityEval is positive-only
+                    dataset="security_eval",
                 )
+            )
     return cases
 
 

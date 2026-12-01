@@ -1,38 +1,52 @@
 #!/usr/bin/env bash
-# Fetch benchmark datasets. Idempotent — skips clones that already exist.
+# Fetch benchmark datasets at pinned versions. Idempotent.
 #
-# Datasets are pinned to commit SHAs in .shas so reruns reproduce numbers.
+# Portable to macOS's bash 3.2 (no associative arrays). Every dataset is
+# pinned (git commit or archive SHA-256) so `make benchmark` reproduces the
+# numbers published in docs/benchmarks/latest.md.
 
 set -euo pipefail
-
 cd "$(dirname "$0")"
 
-declare -A REPOS=(
-    ["owasp_benchmark"]="https://github.com/OWASP-Benchmark/BenchmarkJava.git"
-    ["juliet_java"]="https://github.com/arthurchiao/Juliet-1.3.git"
-    ["security_eval"]="https://github.com/s2e-lab/SecurityEval.git"
-    ["bigvul"]="https://github.com/ZeoVan/MSR_20_Code_vulnerability_CSV_Dataset.git"
-)
-
-# Use shallow clones — full history isn't needed and saves 100s of MB.
-for name in "${!REPOS[@]}"; do
-    if [[ -d "$name" ]]; then
-        echo "✓ $name already present — skipping"
-        continue
+clone_pinned() {  # name url sha
+    local name="$1" url="$2" sha="$3"
+    if [ -d "$name/.git" ]; then
+        echo "✓ $name present"
+    else
+        echo "→ cloning $name"
+        git clone --quiet "$url" "$name"
     fi
-    url="${REPOS[$name]}"
-    echo "→ cloning $name from $url"
-    git clone --depth 1 "$url" "$name"
-done
+    git -C "$name" fetch --quiet --depth 1 origin "$sha" 2>/dev/null || true
+    git -C "$name" -c advice.detachedHead=false checkout --quiet "$sha"
+}
 
-# Record current SHAs for reproducibility.
-> .shas
-for name in "${!REPOS[@]}"; do
-    if [[ -d "$name/.git" ]]; then
-        sha=$(git -C "$name" rev-parse HEAD)
-        echo "$name $sha" >> .shas
+fetch_archive() {  # name url sha256
+    local name="$1" url="$2" sha="$3" tmp
+    if [ -d "$name" ] && [ -n "$(ls -A "$name" 2>/dev/null)" ]; then
+        echo "✓ $name present"
+        return
     fi
-done
+    echo "→ downloading $name"
+    tmp="$(mktemp -d)"
+    curl -fsSL -o "$tmp/archive.zip" "$url"
+    echo "$sha  $tmp/archive.zip" | shasum -a 256 -c - >/dev/null \
+        || { echo "✗ checksum mismatch for $name — refusing to unpack" >&2; rm -rf "$tmp"; exit 1; }
+    mkdir -p "$name"
+    unzip -q "$tmp/archive.zip" -d "$name"
+    rm -rf "$tmp"
+}
 
-echo "Done. Pinned SHAs:"
-cat .shas
+# OWASP Benchmark (Java, 2,740 labelled cases incl. 1,325 safe ones).
+clone_pinned owasp_benchmark https://github.com/OWASP-Benchmark/BenchmarkJava.git \
+    10dfcc54ad02dcfcb358b0ba4a0fef8c919a6d17
+
+# SecurityEval (Python, positive-only).
+clone_pinned security_eval https://github.com/s2e-lab/SecurityEval.git \
+    6f4fb70f782c6d47b02ea24341e8ef8c1eb04a6a
+
+# NIST Juliet Java 1.3 (held-out set; the old GitHub mirror no longer exists).
+fetch_archive juliet_java \
+    https://samate.nist.gov/SARD/downloads/test-suites/2017-10-01-juliet-test-suite-for-java-v1-3.zip \
+    d985f4177c2bcd7b03455a05c1c8f2e755f55c9eb250accd052f05f877347e60
+
+echo "Done."

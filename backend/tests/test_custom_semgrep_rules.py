@@ -50,7 +50,7 @@ def test_rule_file_is_structurally_valid(rule_file):
             assert "pattern-sources" in rule and "pattern-sinks" in rule, \
                 f"{rid}: taint rule needs sources and sinks"
         else:
-            assert any(k in rule for k in ("patterns", "pattern", "pattern-either")), \
+            assert any(k in rule for k in ("patterns", "pattern", "pattern-either", "pattern-regex")), \
                 f"{rid}: no match construct"
 
 
@@ -81,3 +81,37 @@ def test_semgrep_validate_passes():
         capture_output=True, text=True, timeout=120,
     )
     assert result.returncode == 0, f"semgrep --validate failed:\n{result.stdout}\n{result.stderr}"
+
+
+@pytest.mark.skipif(_semgrep_bin() is None, reason="no runnable semgrep binary available")
+def test_semgrep_rule_fixtures_pass():
+    """Every rule with a fixture (rules/fortknoxx/<name>.py|.java) must hit
+    its ``# ruleid:`` lines and stay silent on its ``# ok:`` lines."""
+    import os
+
+    env = {**os.environ, "PATH": os.path.dirname(_semgrep_bin()) + os.pathsep + os.environ.get("PATH", "")}
+    result = subprocess.run(
+        [_semgrep_bin(), "--test", "--metrics=off", str(RULES_DIR)],
+        capture_output=True, text=True, timeout=300, env=env,
+    )
+    assert result.returncode == 0, f"semgrep --test failed:\n{result.stdout}\n{result.stderr}"
+
+
+def test_generated_java_pack_is_in_sync_with_generator(tmp_path, monkeypatch):
+    """java-taint.yaml is generated; hand edits would be lost on regeneration."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("gen", RULES_DIR.parent / "gen_java_taint.py")
+    gen = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gen)
+    committed = yaml.safe_load((RULES_DIR / "java-taint.yaml").read_text())
+    assert committed == {"rules": gen.RULES}
+
+
+def test_generated_js_pack_is_in_sync_with_generator():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("genjs", RULES_DIR.parent / "gen_js_taint.py")
+    gen = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gen)
+    assert yaml.safe_load((RULES_DIR / "js-web.yaml").read_text()) == {"rules": gen.RULES}

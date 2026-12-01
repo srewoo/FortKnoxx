@@ -3,6 +3,8 @@ import "@/App.css";
 import { BrowserRouter, Routes, Route, Link, useNavigate, useParams } from "react-router-dom";
 import TriageDashboard from "@/components/TriageDashboard";
 import CodeReviewView from "@/components/CodeReviewView";
+import AuthGate from "@/components/AuthGate";
+import ReviewFindingsPanel from "@/components/ReviewFindingsPanel";
 import axios from "axios";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -41,7 +43,7 @@ const getOwaspCategoryName = (code) => {
 // Helper function to format scanner names
 const formatScannerName = (scanner) => {
   const formattedNames = {
-    "zero_day": "Zero-Day Detector (AI)",
+    "zero_day": "ML Pattern Detector (experimental)",
     "business_logic": "Business Logic (AI)",
     "llm_security": "LLM Security (AI)",
     "auth_scanner": "Auth Scanner (AI)",
@@ -305,7 +307,7 @@ const Dashboard = () => {
                 }`} />
               </div>
               <div>
-                <div className="text-sm text-muted-foreground">Zero-Day Detector</div>
+                <div className="text-sm text-muted-foreground">ML Pattern Detector</div>
                 <div className="font-semibold flex items-center gap-2">
                   {aiStatus.scannerSettings?.enable_zero_day_detector !== false ? (
                     <>
@@ -466,7 +468,7 @@ const Dashboard = () => {
                 <div>
                   <h3 className="font-semibold">Enable AI-Powered Scanners</h3>
                   <p className="text-sm text-muted-foreground">
-                    Enable scanners in settings to activate Zero-Day Detection, Business Logic & Auth Scanning
+                    Enable scanners in settings to activate ML Pattern Detection, Business Logic & Auth Scanning
                   </p>
                 </div>
               </div>
@@ -1693,7 +1695,9 @@ const ScanDetail = () => {
         </div>
       </div>
 
-      <Card>
+      <ReviewFindingsPanel scanId={scanId} />
+
+      <Card className="mt-6">
         <CardHeader>
           <CardTitle>All Issues ({filteredVulns.length})</CardTitle>
           <CardDescription>Security vulnerabilities, quality issues, and compliance findings</CardDescription>
@@ -2318,7 +2322,7 @@ const SettingsPage = () => {
           <div className="space-y-4">
             <div className="flex items-center justify-between p-4 border rounded-lg">
               <div className="flex-1">
-                <div className="font-medium">Zero-Day Detector</div>
+                <div className="font-medium">ML Pattern Detector</div>
                 <div className="text-sm text-muted-foreground">
                   ML-based anomaly detection for unknown vulnerabilities
                 </div>
@@ -2821,6 +2825,7 @@ function App() {
   return (
     <div className="App">
       <Toaster position="top-right" />
+      <AuthGate>
       <BrowserRouter>
         <Layout>
           <Routes>
@@ -2834,6 +2839,7 @@ function App() {
           </Routes>
         </Layout>
       </BrowserRouter>
+      </AuthGate>
     </div>
   );
 }

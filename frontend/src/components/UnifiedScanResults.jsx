@@ -79,7 +79,7 @@ const RiskScoreGauge = ({ score }) => {
 
 const ScannerResultCard = ({ scannerType, findings, status }) => {
   const scannerNames = {
-    zero_day: 'Zero-Day Detector (AI)',
+    zero_day: 'ML Pattern Detector (experimental)',
     business_logic: 'Business Logic Scanner',
     llm_security: 'LLM Security Scanner',
     auth_scanner: 'Authentication Scanner',

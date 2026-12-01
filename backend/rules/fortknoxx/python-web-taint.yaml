@@ -1,0 +1,565 @@
+# FortKnoxx custom Semgrep pack — Python web taint rules.
+#
+# WHY: the registry packs cover SQLi/cmdi/eval well but leave common
+# request->sink classes uncovered (XXE, LDAP/XPath injection, log injection,
+# ReDoS, header injection, SSTI, open redirect via local helpers). Rules here
+# mirror CodeQL's python security queries: taint from a web-framework request
+# to a dangerous sink. Taint mode keeps them precise; every rule is checked
+# against a noise budget on real code (see backend/tests/test_custom_semgrep_rules.py).
+# (Anchors are expanded: Semgrep's YAML loader does not support aliases.)
+rules:
+- id: fortknoxx-py-xxe
+  languages:
+  - python
+  severity: ERROR
+  message: Untrusted request data is parsed as XML with a parser that may resolve external entities (XXE). Use defusedxml
+    or an lxml XMLParser(resolve_entities=False, no_network=True).
+  metadata:
+    cwe: 'CWE-611: Improper Restriction of XML External Entity Reference'
+    owasp: A05:2021 - Security Misconfiguration
+    category: security
+    confidence: HIGH
+    source: fortknoxx
+  mode: taint
+  pattern-sources:
+  - pattern-either:
+    - pattern: flask.request.$ATTR
+    - pattern: request.args
+    - pattern: request.form
+    - pattern: request.values
+    - pattern: request.files
+    - pattern: request.json
+    - pattern: request.data
+    - pattern: request.headers
+    - pattern: request.cookies
+    - pattern: request.get_json(...)
+    - pattern: request.get_data(...)
+    - pattern: request.GET
+    - pattern: request.POST
+    - pattern: request.COOKIES
+    - pattern: request.META
+    - pattern: request.FILES
+    - pattern: request.body
+    - pattern: request.query_params
+    - pattern: request.path_params
+  pattern-sanitizers:
+  - pattern: defusedxml.$M.$F(...)
+  pattern-sinks:
+  - patterns:
+    - pattern-either:
+      - pattern: lxml.etree.fromstring($X, ...)
+      - pattern: lxml.etree.XML($X, ...)
+      - pattern: lxml.etree.parse($X, ...)
+      - pattern: etree.fromstring($X, ...)
+      - pattern: etree.XML($X, ...)
+      - pattern: etree.parse($X, ...)
+      - pattern: xml.sax.parseString($X, ...)
+      - pattern: xml.dom.pulldom.parseString($X, ...)
+      - pattern: xml.dom.minidom.parseString($X, ...)
+    - focus-metavariable: $X
+- id: fortknoxx-py-xxe-resolve-entities
+  languages:
+  - python
+  severity: ERROR
+  message: XML parser explicitly enables external entity resolution (XXE).
+  metadata:
+    cwe: 'CWE-611: Improper Restriction of XML External Entity Reference'
+    owasp: A05:2021 - Security Misconfiguration
+    category: security
+    confidence: HIGH
+    source: fortknoxx
+  pattern-either:
+  - pattern: lxml.etree.XMLParser(..., resolve_entities=True, ...)
+  - pattern: etree.XMLParser(..., resolve_entities=True, ...)
+  - pattern: $P.setFeature(xml.sax.handler.feature_external_ges, True)
+  - pattern: $P.setFeature(feature_external_ges, True)
+- id: fortknoxx-py-ldap-injection
+  languages:
+  - python
+  severity: ERROR
+  message: Untrusted request data reaches an LDAP query. Escape with ldap.filter.escape_filter_chars / ldap3.utils.conv.escape_filter_chars.
+  metadata:
+    cwe: 'CWE-90: Improper Neutralization of Special Elements used in an LDAP Query'
+    owasp: A03:2021 - Injection
+    category: security
+    confidence: HIGH
+    source: fortknoxx
+  mode: taint
+  pattern-sources:
+  - pattern-either:
+    - pattern: flask.request.$ATTR
+    - pattern: request.args
+    - pattern: request.form
+    - pattern: request.values
+    - pattern: request.files
+    - pattern: request.json
+    - pattern: request.data
+    - pattern: request.headers
+    - pattern: request.cookies
+    - pattern: request.get_json(...)
+    - pattern: request.get_data(...)
+    - pattern: request.GET
+    - pattern: request.POST
+    - pattern: request.COOKIES
+    - pattern: request.META
+    - pattern: request.FILES
+    - pattern: request.body
+    - pattern: request.query_params
+    - pattern: request.path_params
+  pattern-sanitizers:
+  - pattern-either:
+    - pattern: ldap.filter.escape_filter_chars(...)
+    - pattern: escape_filter_chars(...)
+    - pattern: ldap.dn.escape_dn_chars(...)
+    - pattern: escape_rdn(...)
+  pattern-sinks:
+  - pattern-either:
+    - pattern: $CONN.search_s(...)
+    - pattern: $CONN.search_st(...)
+    - pattern: $CONN.search_ext_s(...)
+    - pattern: $CONN.search_ext(...)
+    - patterns:
+      - pattern: $CONN.search(...)
+      - pattern-either:
+        - pattern-inside: '$CONN = ldap3.Connection(...)
+
+            ...'
+        - pattern-inside: '$CONN = ldap.initialize(...)
+
+            ...'
+        - pattern-inside: "with ldap3.Connection(...) as $CONN:\n  ..."
+- id: fortknoxx-py-xpath-injection
+  languages:
+  - python
+  severity: ERROR
+  message: Untrusted request data is used to build an XPath expression. Pass values as XPath variables instead.
+  metadata:
+    cwe: 'CWE-643: Improper Neutralization of Data within XPath Expressions'
+    owasp: A03:2021 - Injection
+    category: security
+    confidence: HIGH
+    source: fortknoxx
+  mode: taint
+  pattern-sources:
+  - pattern-either:
+    - pattern: flask.request.$ATTR
+    - pattern: request.args
+    - pattern: request.form
+    - pattern: request.values
+    - pattern: request.files
+    - pattern: request.json
+    - pattern: request.data
+    - pattern: request.headers
+    - pattern: request.cookies
+    - pattern: request.get_json(...)
+    - pattern: request.get_data(...)
+    - pattern: request.GET
+    - pattern: request.POST
+    - pattern: request.COOKIES
+    - pattern: request.META
+    - pattern: request.FILES
+    - pattern: request.body
+    - pattern: request.query_params
+    - pattern: request.path_params
+  pattern-sinks:
+  - patterns:
+    - pattern-either:
+      - pattern: $T.xpath($Q, ...)
+      - pattern: lxml.etree.XPath($Q, ...)
+      - pattern: etree.XPath($Q, ...)
+      - pattern: $T.find($Q, ...)
+      - pattern: $T.findall($Q, ...)
+    - focus-metavariable: $Q
+- id: fortknoxx-py-log-injection
+  languages:
+  - python
+  severity: WARNING
+  message: Untrusted request data is written to a log without neutralising CR/LF, allowing forged log entries.
+  metadata:
+    cwe: 'CWE-117: Improper Output Neutralization for Logs'
+    owasp: A09:2021 - Security Logging and Monitoring Failures
+    category: security
+    confidence: MEDIUM
+    source: fortknoxx
+  mode: taint
+  pattern-sources:
+  - pattern-either:
+    - pattern: flask.request.$ATTR
+    - pattern: request.args
+    - pattern: request.form
+    - pattern: request.values
+    - pattern: request.files
+    - pattern: request.json
+    - pattern: request.data
+    - pattern: request.headers
+    - pattern: request.cookies
+    - pattern: request.get_json(...)
+    - pattern: request.get_data(...)
+    - pattern: request.GET
+    - pattern: request.POST
+    - pattern: request.COOKIES
+    - pattern: request.META
+    - pattern: request.FILES
+    - pattern: request.body
+    - pattern: request.query_params
+    - pattern: request.path_params
+  pattern-sanitizers:
+  - pattern: $X.replace("\n", ...)
+  - pattern: $X.replace("\r\n", ...)
+  - pattern: re.sub(...)
+  pattern-sinks:
+  - pattern-either:
+    - pattern: logging.$LEVEL(...)
+    - pattern: $APP.logger.$LEVEL(...)
+    - pattern: logger.$LEVEL(...)
+    - pattern: log.$LEVEL(...)
+- id: fortknoxx-py-redos
+  languages:
+  - python
+  severity: WARNING
+  message: A regular expression is compiled from untrusted request data (ReDoS / regex injection). Escape it with
+    re.escape().
+  metadata:
+    cwe: 'CWE-730: OWASP Top Ten 2004 Category A9 - Denial of Service'
+    owasp: A05:2021 - Security Misconfiguration
+    category: security
+    confidence: HIGH
+    source: fortknoxx
+  mode: taint
+  pattern-sources:
+  - pattern-either:
+    - pattern: flask.request.$ATTR
+    - pattern: request.args
+    - pattern: request.form
+    - pattern: request.values
+    - pattern: request.files
+    - pattern: request.json
+    - pattern: request.data
+    - pattern: request.headers
+    - pattern: request.cookies
+    - pattern: request.get_json(...)
+    - pattern: request.get_data(...)
+    - pattern: request.GET
+    - pattern: request.POST
+    - pattern: request.COOKIES
+    - pattern: request.META
+    - pattern: request.FILES
+    - pattern: request.body
+    - pattern: request.query_params
+    - pattern: request.path_params
+  pattern-sanitizers:
+  - pattern: re.escape(...)
+  pattern-sinks:
+  - patterns:
+    - pattern-either:
+      - pattern: re.compile($P, ...)
+      - pattern: re.search($P, ...)
+      - pattern: re.match($P, ...)
+      - pattern: re.fullmatch($P, ...)
+      - pattern: re.findall($P, ...)
+      - pattern: re.finditer($P, ...)
+      - pattern: re.sub($P, ...)
+      - pattern: re.split($P, ...)
+    - focus-metavariable: $P
+- id: fortknoxx-py-header-injection
+  languages:
+  - python
+  severity: WARNING
+  message: Untrusted request data is written into an HTTP response header (response splitting / header injection).
+  metadata:
+    cwe: 'CWE-113: Improper Neutralization of CRLF Sequences in HTTP Headers'
+    owasp: A03:2021 - Injection
+    category: security
+    confidence: HIGH
+    source: fortknoxx
+  mode: taint
+  pattern-sources:
+  - pattern-either:
+    - pattern: flask.request.$ATTR
+    - pattern: request.args
+    - pattern: request.form
+    - pattern: request.values
+    - pattern: request.files
+    - pattern: request.json
+    - pattern: request.data
+    - pattern: request.headers
+    - pattern: request.cookies
+    - pattern: request.get_json(...)
+    - pattern: request.get_data(...)
+    - pattern: request.GET
+    - pattern: request.POST
+    - pattern: request.COOKIES
+    - pattern: request.META
+    - pattern: request.FILES
+    - pattern: request.body
+    - pattern: request.query_params
+    - pattern: request.path_params
+  pattern-sinks:
+  - pattern-either:
+    - pattern: $RESP.headers[$NAME] = ...
+    - pattern: $RESP.headers.add($NAME, ...)
+    - pattern: $RESP.headers.set($NAME, ...)
+    - pattern: $RESP.set_header($NAME, ...)
+    - pattern: $H.add_header(...)
+    - patterns:
+      - pattern-either:
+        - pattern: $H.add($NAME, ...)
+        - pattern: $H.set($NAME, ...)
+      - pattern-inside: '$H = werkzeug.datastructures.Headers(...)
+
+          ...'
+    - patterns:
+      - pattern: $RESP[$NAME] = ...
+      - pattern-either:
+        - pattern-inside: '$RESP = django.http.HttpResponse(...)
+
+            ...'
+        - pattern-inside: '$RESP = HttpResponse(...)
+
+            ...'
+- id: fortknoxx-py-open-redirect
+  languages:
+  - python
+  severity: WARNING
+  message: Redirect target comes from the request. Validate it against an allow-list of hosts/paths.
+  metadata:
+    cwe: 'CWE-601: URL Redirection to Untrusted Site (''Open Redirect'')'
+    owasp: A01:2021 - Broken Access Control
+    category: security
+    confidence: HIGH
+    source: fortknoxx
+  mode: taint
+  pattern-sources:
+  - pattern-either:
+    - pattern: flask.request.$ATTR
+    - pattern: request.args
+    - pattern: request.form
+    - pattern: request.values
+    - pattern: request.files
+    - pattern: request.json
+    - pattern: request.data
+    - pattern: request.headers
+    - pattern: request.cookies
+    - pattern: request.get_json(...)
+    - pattern: request.get_data(...)
+    - pattern: request.GET
+    - pattern: request.POST
+    - pattern: request.COOKIES
+    - pattern: request.META
+    - pattern: request.FILES
+    - pattern: request.body
+    - pattern: request.query_params
+    - pattern: request.path_params
+  pattern-sanitizers:
+  - pattern: url_has_allowed_host_and_scheme(...)
+  - pattern: url_for(...)
+  pattern-sinks:
+  - patterns:
+    - pattern-either:
+      - pattern: redirect($U, ...)
+      - pattern: flask.redirect($U, ...)
+      - pattern: HttpResponseRedirect($U, ...)
+      - pattern: django.http.HttpResponseRedirect($U, ...)
+      - pattern: RedirectResponse($U, ...)
+    - focus-metavariable: $U
+- id: fortknoxx-py-path-traversal
+  languages:
+  - python
+  severity: ERROR
+  message: A filesystem path is built from untrusted request data. Normalise and confirm it stays inside the intended
+    directory (or use werkzeug.utils.secure_filename / send_from_directory).
+  metadata:
+    cwe: 'CWE-22: Improper Limitation of a Pathname to a Restricted Directory'
+    owasp: A01:2021 - Broken Access Control
+    category: security
+    confidence: HIGH
+    source: fortknoxx
+  mode: taint
+  pattern-sources:
+  - pattern-either:
+    - pattern: flask.request.$ATTR
+    - pattern: request.args
+    - pattern: request.form
+    - pattern: request.values
+    - pattern: request.files
+    - pattern: request.json
+    - pattern: request.data
+    - pattern: request.headers
+    - pattern: request.cookies
+    - pattern: request.get_json(...)
+    - pattern: request.get_data(...)
+    - pattern: request.GET
+    - pattern: request.POST
+    - pattern: request.COOKIES
+    - pattern: request.META
+    - pattern: request.FILES
+    - pattern: request.body
+    - pattern: request.query_params
+    - pattern: request.path_params
+  pattern-sanitizers:
+  - pattern-either:
+    - pattern: secure_filename(...)
+    - pattern: werkzeug.utils.secure_filename(...)
+    - pattern: os.path.basename(...)
+  pattern-sinks:
+  - patterns:
+    - pattern-either:
+      - pattern: open($P, ...)
+      - pattern: io.open($P, ...)
+      - pattern: os.remove($P, ...)
+      - pattern: os.unlink($P, ...)
+      - pattern: shutil.rmtree($P, ...)
+      - pattern: send_file($P, ...)
+      - pattern: flask.send_file($P, ...)
+      - pattern: $F.save($P, ...)
+      - pattern: pathlib.Path($P, ...)
+    - focus-metavariable: $P
+- id: fortknoxx-py-archive-path-traversal
+  languages:
+  - python
+  severity: WARNING
+  message: Archive extracted without member validation (Zip Slip). Use tarfile's filter="data" (3.12+) or validate
+    each member path.
+  metadata:
+    cwe: 'CWE-22: Improper Limitation of a Pathname to a Restricted Directory'
+    owasp: A05:2021 - Security Misconfiguration
+    category: security
+    confidence: MEDIUM
+    source: fortknoxx
+  patterns:
+  - pattern-either:
+    - pattern: $T.extractall(...)
+    - pattern: $T.extract(...)
+  - pattern-not: $T.extractall(..., filter="data", ...)
+  - pattern-not: $T.extract(..., filter="data", ...)
+  - pattern-inside: 'import tarfile
+
+      ...
+
+      '
+- id: fortknoxx-py-ssti
+  languages:
+  - python
+  severity: ERROR
+  message: A template is compiled from untrusted request data (server-side template injection -> code execution).
+  metadata:
+    cwe: 'CWE-94: Improper Control of Generation of Code (''Code Injection'')'
+    owasp: A03:2021 - Injection
+    category: security
+    confidence: HIGH
+    source: fortknoxx
+  mode: taint
+  pattern-sources:
+  - pattern-either:
+    - pattern: flask.request.$ATTR
+    - pattern: request.args
+    - pattern: request.form
+    - pattern: request.values
+    - pattern: request.files
+    - pattern: request.json
+    - pattern: request.data
+    - pattern: request.headers
+    - pattern: request.cookies
+    - pattern: request.get_json(...)
+    - pattern: request.get_data(...)
+    - pattern: request.GET
+    - pattern: request.POST
+    - pattern: request.COOKIES
+    - pattern: request.META
+    - pattern: request.FILES
+    - pattern: request.body
+    - pattern: request.query_params
+    - pattern: request.path_params
+  pattern-sinks:
+  - patterns:
+    - pattern-either:
+      - pattern: flask.render_template_string($T, ...)
+      - pattern: render_template_string($T, ...)
+      - pattern: jinja2.Template($T, ...)
+      - pattern: Template($T, ...)
+      - pattern: $ENV.from_string($T, ...)
+      - pattern: exec($T, ...)
+      - pattern: eval($T, ...)
+    - focus-metavariable: $T
+- id: fortknoxx-py-jinja-autoescape-off
+  languages:
+  - python
+  severity: WARNING
+  message: jinja2.Environment created without autoescaping; rendered request data becomes XSS. Pass autoescape=select_autoescape().
+  metadata:
+    cwe: 'CWE-79: Improper Neutralization of Input During Web Page Generation (''Cross-site Scripting'')'
+    owasp: A03:2021 - Injection
+    category: security
+    confidence: MEDIUM
+    source: fortknoxx
+  patterns:
+  - pattern: jinja2.Environment(...)
+  - pattern-not: jinja2.Environment(..., autoescape=True, ...)
+  - pattern-not: jinja2.Environment(..., autoescape=jinja2.select_autoescape(...), ...)
+- id: fortknoxx-py-jwt-unverified
+  languages:
+  - python
+  severity: ERROR
+  message: JWT decoded without verifying its signature; any forged token is accepted.
+  metadata:
+    cwe: 'CWE-347: Improper Verification of Cryptographic Signature'
+    owasp: A02:2021 - Cryptographic Failures
+    category: security
+    confidence: HIGH
+    source: fortknoxx
+  pattern-either:
+  - pattern: jwt.decode(..., verify=False, ...)
+  - pattern: 'jwt.decode(..., options={..., "verify_signature": False, ...}, ...)'
+  - pattern: jwt.decode(..., algorithms=[..., "none", ...], ...)
+  - pattern: jwt.get_unverified_header(...)
+  - pattern: python_jwt.process_jwt(...)
+- id: fortknoxx-py-stacktrace-exposure
+  languages:
+  - python
+  severity: WARNING
+  message: A stack trace is returned to the client, leaking internals. Log it server-side and return a generic error.
+  metadata:
+    cwe: 'CWE-209: Generation of Error Message Containing Sensitive Information'
+    owasp: A04:2021 - Insecure Design
+    category: security
+    confidence: MEDIUM
+    source: fortknoxx
+  pattern-either:
+  - pattern: return traceback.format_exc(...)
+  - pattern: return str(traceback.format_exc(...))
+  - pattern: return $RESP(traceback.format_exc(...), ...)
+- id: fortknoxx-py-constant-salt
+  languages:
+  - python
+  severity: WARNING
+  message: Password hash uses a constant salt; identical passwords produce identical hashes and rainbow tables apply.
+    Use a random per-user salt (os.urandom / secrets) or a password hashing library.
+  metadata:
+    cwe: 'CWE-760: Use of a One-Way Hash with a Predictable Salt'
+    owasp: A02:2021 - Cryptographic Failures
+    category: security
+    confidence: HIGH
+    source: fortknoxx
+  pattern-either:
+  - pattern: hashlib.pbkdf2_hmac($ALG, $PW, b"...", ...)
+  - pattern: hashlib.pbkdf2_hmac($ALG, $PW, "...", ...)
+  - pattern: hashlib.scrypt($PW, salt=b"...", ...)
+- id: fortknoxx-py-unsalted-password-hash
+  languages:
+  - python
+  severity: WARNING
+  message: A password is hashed with a fast unsalted digest. Use argon2/bcrypt/scrypt or pbkdf2 with a random salt.
+  metadata:
+    cwe: 'CWE-759: Use of a One-Way Hash without a Salt'
+    owasp: A02:2021 - Cryptographic Failures
+    category: security
+    confidence: HIGH
+    source: fortknoxx
+  patterns:
+  - pattern-either:
+    - pattern: hashlib.$H($PW, ...)
+    - pattern: hashlib.$H($PW.encode(...), ...)
+    - pattern: hashlib.new($A, $PW, ...)
+  - metavariable-regex:
+      metavariable: $PW
+      regex: (?i).*(passw|pwd|passphrase).*

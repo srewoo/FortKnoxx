@@ -109,6 +109,9 @@ class FakeCollection:
             if isinstance(expected, dict) and "$in" in expected:
                 if actual not in expected["$in"]:
                     return False
+            elif isinstance(expected, dict) and "$ne" in expected:
+                if actual == expected["$ne"]:
+                    return False
             elif actual != expected:
                 return False
         return True
@@ -249,6 +252,10 @@ def fake_client_factory():
         settings_manager = FakeSettingsManager()
 
         app.dependency_overrides[deps.get_db] = lambda: db
+        # Route-logic tests; authentication itself is covered in test_api_auth.py.
+        from auth.api_auth import Principal, require_api_auth
+
+        app.dependency_overrides[require_api_auth] = lambda: Principal(token_id="test")
         app.dependency_overrides[deps.get_client] = lambda: mongo_client
         app.dependency_overrides[deps.get_git_integration] = lambda: git_integration
         app.dependency_overrides[deps.get_settings_manager] = lambda: settings_manager

@@ -11,3 +11,6 @@ backend.log
 test_reports/
 tests/.cache/
 .env
+# Never ship local secrets or host-specific tool installs in the image
+.fortknoxx_admin_token
+.tools/

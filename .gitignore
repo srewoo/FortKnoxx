@@ -207,3 +207,8 @@ backend/__pycache__
 
 ####
 CLAUDE.md
+# FortKnoxx local secrets / isolated tool installs
+backend/.fortknoxx_admin_token
+backend/.tools/
+benchmarks/datasets/*/
+benchmarks/datasets/.shas

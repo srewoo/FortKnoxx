@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sie-system
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sie-jobs
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sie-data
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sie-security

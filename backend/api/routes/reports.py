@@ -14,7 +14,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 
 from api import deps
+from engines.triage.evidence_gate import CONFIRMED_QUERY
 from api.schemas import ReportRequest
+from exporters.html_report import render_html_report
 from services.owasp import OWASP_CATEGORIES
 
 router = APIRouter(tags=["reports"])
@@ -32,7 +34,7 @@ async def generate_report(
             raise HTTPException(status_code=404, detail="Scan not found")
 
         repo = await db.repositories.find_one({"id": request.repo_id}, {"_id": 0})
-        vulns = await db.vulnerabilities.find({"scan_id": request.scan_id}, {"_id": 0}).to_list(10000)
+        vulns = await db.vulnerabilities.find({**{"scan_id": request.scan_id}, **CONFIRMED_QUERY}, {"_id": 0}).to_list(10000)
 
         if request.format == "json":
             return {
@@ -71,10 +73,32 @@ async def generate_report(
                 headers={"Content-Disposition": f"attachment; filename={filename}"},
             )
 
-        return {"message": "Unsupported format. Use: json, csv, or pdf"}
+        if request.format == "html":
+            html_body = render_html_report(
+                scan=scan,
+                findings=vulns,
+                coverage_ledger=scan.get("coverage_ledger"),
+            )
+            return Response(content=html_body, media_type="text/html")
+
+        return {"message": "Unsupported format. Use: json, csv, pdf, or html"}
 
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001 — surfaced as 500 with stack in logs.
         logger.exception("Error generating report for scan %s", request.scan_id)
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.get("/reports/{scan_id}/html")
+async def download_html_report(scan_id: str, db=Depends(deps.get_db)) -> Response:
+    scan = await db.scans.find_one({"id": scan_id}, {"_id": 0})
+    if not scan:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    vulns = await db.vulnerabilities.find({**{"scan_id": scan_id}, **CONFIRMED_QUERY}, {"_id": 0}).to_list(10000)
+    html_body = render_html_report(
+        scan=scan,
+        findings=vulns,
+        coverage_ledger=scan.get("coverage_ledger"),
+    )
+    return Response(content=html_body, media_type="text/html")

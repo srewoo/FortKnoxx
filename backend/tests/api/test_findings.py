@@ -162,3 +162,16 @@ def test_sbom_returns_packages(client, fake_db):
     assert body["total_packages"] == 2
     names = {pkg["name"] for pkg in body["packages"]}
     assert names == {"requests", "lodash"}
+
+
+def test_review_tier_is_excluded_by_default_and_served_separately(client, fake_db):
+    _seed_vuln(fake_db, id="v-real")
+    _seed_vuln(fake_db, id="v-lead", detected_by="api_fuzzer", triage_tier="needs_review",
+               review_reason="heuristic engine without runtime verification")
+    assert [v["id"] for v in client.get("/api/vulnerabilities/scan-1").json()] == ["v-real"]
+    review = client.get("/api/vulnerabilities/scan-1/review").json()
+    assert [v["id"] for v in review] == ["v-lead"]
+    assert review[0]["review_reason"].startswith("heuristic")
+    both = client.get("/api/vulnerabilities/scan-1?include_review=true").json()
+    assert {v["id"] for v in both} == {"v-real", "v-lead"}
+    assert [v["id"] for v in client.get("/api/vulnerabilities/repo/repo-1").json()] == ["v-real"]

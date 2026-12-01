@@ -1,9 +1,10 @@
 # FortKnoxx 🔒
 
-**Next-Generation AI-Powered Security Scanner** — combines traditional SAST,
-AI-powered zero-day detection, runtime verification, 500+ attack payloads,
-and a triage / autofix / benchmark stack that turns AI scanner claims into
-measurable evidence.
+**Self-hosted application security platform** — orchestrates ~30 SAST / SCA /
+secrets / IaC / DAST scanners, re-checks SAST findings with a dataflow
+verifier to cut false positives, and publishes reproducible precision/recall
+numbers (OWASP Benchmark, NIST Juliet, SecurityEval) instead of marketing
+claims.
 
 ---
 
@@ -17,13 +18,69 @@ Shipped on top of the v1.0 scanner platform:
 | **Triage engine** | Cross-scanner dedup via fingerprint + CWE family map, LLM verdict cache, `.fortknoxx/ignore.yml` | [`docs/triage.md`](docs/triage.md) |
 | **Two-tier scan model** | `?tier=fast\|deep\|auto` — secs for PR builds, minutes for nightlies | [`docs/scan-tiers.md`](docs/scan-tiers.md) |
 | **LLM autofix** | Returns *unified diffs* validated by `git apply --check`, cached per `(fingerprint, file_hash)`, Ollama fallback | [`docs/autofix.md`](docs/autofix.md) |
-| **OWASP Benchmark harness** | `make benchmark` against OWASP Benchmark / Juliet / SecurityEval / BigVul → precision / recall / F1 | [`docs/benchmarks/`](docs/benchmarks/) |
+| **API authentication** | Every `/api` route requires a token (Bearer or HttpOnly session cookie); per-runner tokens for local runners; CORS allowlist | [Auth](#auth) |
+| **Dataflow verifier + detector** | Java engine that refutes provably-safe SAST findings and finds cross-method/file taint flows Semgrep OSS can't | [`backend/engines/triage/dataflow/`](backend/engines/triage/dataflow/) |
+| **Benchmark harness** | `make benchmark` against OWASP Benchmark / NIST Juliet / SecurityEval → precision / recall / F1 / Youden | [`docs/benchmarks/latest.md`](docs/benchmarks/latest.md) |
 | **Risk + trends + owners** | EPSS-weighted risk score, `git blame` owner attribution, trend dashboard, SOC2/PCI evidence ZIP | [`docs/reporting.md`](docs/reporting.md) |
 | **CNAPP-lite + OTel** | Code↔cloud correlation via IaC resources; OpenTelemetry tracing on FastAPI + scanner / LLM spans | [`docs/cnapp-and-otel.md`](docs/cnapp-and-otel.md) |
 | **ZAP DAST overhaul** | Automation Framework YAML, real auth (form / JWT / OAuth2-cc), AJAX spider, OpenAPI auto-discovery, session reuse, triage dedup | [`docs/zap-dast.md`](docs/zap-dast.md) |
 
-**Test coverage:** 73 unit tests across triage, tiers, autofix, reporting,
-CNAPP, ZAP + 5 benchmark metrics tests = **78 green**.
+**Tests:** `cd backend && venv/bin/python -m pytest tests` (backend, incl. API
+auth default-deny walk over every route, runner negative tests, dataflow
+soundness regressions, Semgrep rule fixtures via `semgrep --test`) plus
+`benchmarks/harness/test_metrics.py`.
+
+### 📊 Measured detection quality (reproduce with `make benchmark`)
+
+`fortknoxx` = the production SAST stack: Semgrep (shared config) + Bandit +
+Gosec + the Java dataflow detector, followed by the dataflow verifier.
+"Raw" = the same scanners with no verification. Scoring follows the OWASP
+Benchmark scorecard (a case counts only if the reported weakness matches);
+**Youden = TPR − FPR** (0 = coin flip, 1 = perfect).
+
+| Dataset | Cases | Raw recall / FPR / Youden | **FortKnoxx recall / FPR / Youden** |
+| --- | ---: | --- | --- |
+| OWASP Benchmark 1.2 (Java) | 2,740 | 86.9% / 40.1% / 0.468 | **93.5% / 6.9% / 0.866** (precision 93.5%) |
+| NIST Juliet 1.3 (Java, 10 injection/XSS/path CWEs, testcase-level) | 12,210 | 40.5% / 16.1% / 0.245 | **56.2% / 14.1% / 0.421** |
+| ↳ remote sources, flow within one method | 3,990 | — | **85.7% / 8.1% / 0.776** |
+| ↳ remote sources, flow across methods/files | 3,780 | — | **68.4% / 15.4% / 0.530** |
+| SecurityEval (Python, vulnerable-only) | 121 | 38.8% recall | **51.2% recall** |
+
+Soundness: across both Java datasets the verifier suppressed **zero** real
+vulnerabilities that raw Semgrep had found (checked per case on every run).
+
+**Read these numbers honestly:**
+* The verifier was developed against OWASP Benchmark; Juliet started as a
+  held-out set but its failures were used to fix soundness bugs and shape the
+  detector, so neither is a pristine hold-out any more.
+* Juliet's "local" sources (env vars, files, console, properties) are out of
+  scope for the remote threat model; findings fed by them are kept but never
+  refuted or confirmed, which is why that slice scores near zero.
+* SecurityEval has no safe samples, so it measures recall only. New Python
+  rules were noise-checked on ~260K lines of Flask/Werkzeug/Jinja/Django/
+  FastAPI/Requests code: 9 hits, 3 of them real.
+* The dataflow engine is Java-only; Python/JS/Go precision rests on the
+  scanners' own rules.
+
+#### Real web applications (end-to-end through the API)
+
+Full product scans (default tier) of two deliberately vulnerable web apps,
+scored against ground truth fixed *before* scanning. Precision covers the
+main finding list only; heuristic-engine leads sit in the "Needs review" tier.
+
+| App | Injection/XSS/redirect/SSRF recall | + misconfig | Main-list precision (TP / TP+hardening) |
+| --- | --- | --- | --- |
+| OWASP Juice Shop v19.1.1 (TypeScript/Angular) — *dev set* | 6/6 (was 2/6) | 8/11 | 67% / 79% (was 33% / 40%) |
+| OWASP NodeGoat (Express/Mongo) — *held out* | 5/5 | 9/12 | 47% / 88% |
+
+Juice Shop's misses informed the JS rules, so only NodeGoat is an honest
+test. Business-logic, access-control and data-file flaws (e.g. guessable
+security answers, hidden routes) are not statically detectable and are
+listed as misses in the full-scope recall (8/22 and 9/17).
+
+Before this work the shipped product scored ~0 on all of the above: its
+pinned Semgrep could no longer parse the rule registry and every SAST scan
+silently returned zero results (see Troubleshooting).
 
 **Cost ceiling:** every LLM-using feature has fingerprint caching + an
 Ollama fallback. Every cloud feature uses free OSS or free APIs (FIRST
@@ -33,13 +90,25 @@ EPSS, OTel collector). Marginal LLM cost only.
 
 ## 🌟 Key Features
 
-### 🤖 AI-Powered Security Scanners (Unique to FortKnoxx)
+### 🔬 Dataflow-verified SAST
 
-#### 1. Zero-Day Detector (ML-Based)
-- **Graph Neural Networks (GNN)** for code property graph analysis
-- **CodeBERT** transformer model for semantic understanding
-- Detects **novel vulnerabilities** that signature-based tools miss
-- Anomaly scoring with confidence levels
+- Semgrep (25 registry packs + FortKnoxx custom taint packs for Java and
+  Python web apps) + Bandit + Gosec, run from one shared config
+  (`backend/engines/sast_config.py`) used by both production and the benchmark.
+- Every Java injection / XSS / path-traversal finding is re-checked by an
+  intraprocedural **dataflow verifier** (`backend/engines/triage/dataflow/`):
+  constant folding, dead-branch elimination, map/list slot tracking,
+  per-weakness sanitizers, same-file helper calls. Provably safe findings move
+  to `suppressed_findings` with a reason (auditable, never deleted); anything
+  it can't model is kept (fail open). Rollback: `FORTKNOXX_DATAFLOW_VERIFY=0`.
+
+### 🤖 Experimental / runtime engines
+
+#### 1. ML pattern detector (experimental, formerly "Zero-Day Detector")
+- GNN over code property graphs + CodeBERT embeddings.
+- **Trained on synthetic templates of known vulnerability classes**, so it is a
+  learned pattern matcher, not a detector of novel ("zero-day") bugs. It has
+  no published benchmark numbers yet; treat its findings as low-confidence.
 
 #### 2. Business Logic Scanner (Runtime Testing)
 - Detects: IDOR, workflow bypass, race conditions, price manipulation
@@ -48,7 +117,7 @@ EPSS, OTel collector). Marginal LLM cost only.
 - Actual HTTP requests to verify exploitability
 
 #### 3. LLM Security Scanner (Adversarial Testing)
-- **ONLY** general-purpose security tool with dedicated LLM testing
+- Wraps Garak and Promptfoo alongside FortKnoxx's own payloads
 - 1 000+ adversarial payloads (prompt injection, jailbreak, data leakage)
 - Real API testing (OpenAI, Anthropic, Gemini)
 - 8 attack categories: injection, jailbreak, prompt extraction, tool abuse, …
@@ -114,8 +183,20 @@ make logs                     # tail everything
 make down                     # stop
 ```
 
-Then open **http://localhost:3000**. The Makefile also has `make build`,
-`make rebuild`, `make shell-backend`, `make benchmark`, `make clean`.
+Then open **http://localhost:3000** and sign in with an API token. On first
+start the backend generates one (it never runs unauthenticated):
+
+```bash
+docker compose exec backend cat .fortknoxx_admin_token     # Docker
+cat backend/.fortknoxx_admin_token                         # local install
+```
+
+For production set `FORTKNOXX_API_TOKEN_HASHES` (SHA-256 of each token) and an
+explicit `CORS_ORIGINS`; see `env.sample`. CLI/CI/MCP clients send
+`Authorization: Bearer <token>`.
+
+The Makefile also has `make build`, `make rebuild`, `make shell-backend`,
+`make benchmark`, `make clean`.
 
 ### Option B — Local install
 
@@ -335,23 +416,23 @@ no SSO/Slack integration required.
 ## 🧪 Benchmark Harness
 
 ```bash
-make benchmark                                   # all datasets, default scanners
+make benchmark                                   # fetch pinned datasets + run all
 make benchmark DATASETS=owasp_benchmark          # one dataset
-make benchmark SCANNERS=semgrep,bandit,gosec     # scanner subset
+make benchmark SCANNERS=fortknoxx,semgrep        # product vs raw Semgrep
 ```
 
-Datasets:
+| Dataset | Language | Cases | Pinned by | Use |
+| --- | --- | --- | --- | --- |
+| OWASP Benchmark v1.2 | Java | 2,740 (1,325 safe) | git commit | Precision + recall, Youden |
+| NIST Juliet Java 1.3 | Java | 6,105 testcases (bad + good) | archive SHA-256 | Cross-method/file flows |
+| SecurityEval | Python | 121 (vulnerable only) | git commit | Recall breadth |
 
-| Dataset | Language | Cases | Use |
-| --- | --- | --- | --- |
-| OWASP Benchmark v1.2 | Java | ~3 000 | SAST primary |
-| Juliet (NIST) | Java/C/C++ | ~64 000 | Cross-language |
-| SecurityEval | Python | ~130 | LLM-vuln targeted |
-| BigVul | C/C++ | ~3 700 real CVEs | Real-world |
-
-Outputs land under `benchmarks/results/<timestamp>/` with `raw.json`
-+ `summary.md` per dataset. `docs/benchmarks/latest.md` is overwritten
-on every run so the docs always show current numbers.
+`fetch.sh` pins every dataset so reruns reproduce the published numbers.
+Each run writes `benchmarks/results/<timestamp>/<dataset>.{json,md}` and
+regenerates `docs/benchmarks/latest.md`. The `fortknoxx` scanner runs the
+same code path as production (`engines/sast_config.py`,
+`engines/triage/dataflow_gate.py`, `engines/triage/dataflow/detector.py`),
+so the numbers describe what users actually get.
 
 ---
 
@@ -509,26 +590,21 @@ mongosh --eval "db.adminCommand('ping')"
 
 ### Semgrep crashes / "no runnable Semgrep found"
 
-A broken **global** Semgrep on your `PATH` (commonly a host Python whose
-`opentelemetry` exporter is too new — `ImportError: cannot import name
-'_create_exp_backoff_generator'`) can shadow the working copy bundled in the
-backend venv. The backend now auto-resolves the venv's own Semgrep
-(`venv/bin/pysemgrep`) and ignores a broken one on `PATH`, so scans keep
-working. To verify which binary is used and confirm it runs:
+Semgrep runs from its **own** venv — `/opt/semgrep` in Docker,
+`backend/.tools/semgrep` locally (created by `install_all_scanners.sh`) — because
+current releases pin OpenTelemetry/mcp/PyJWT versions that conflict with the
+backend. The old in-app `semgrep==1.66.0` pin could no longer parse the live
+rule registry and every SAST scan silently returned zero results.
 
 ```bash
-backend/venv/bin/pysemgrep --version          # should print a version, no traceback
+backend/.tools/semgrep/bin/semgrep --version
 backend/venv/bin/python -c "import server; print(server._resolve_semgrep())"
 ```
 
-If you also want `semgrep` working in a plain shell, pin the exporter below
-1.28 in that environment (the backend venv is already pinned via
-`backend/constraints.txt`):
-
-```bash
-pip install 'opentelemetry-exporter-otlp-proto-common<1.28' \
-            'opentelemetry-exporter-otlp-proto-http<1.28'
-```
+Override with `FORTKNOXX_SEMGREP_BIN=/path/to/semgrep`. Semgrep failures are
+now logged at ERROR level (they used to be swallowed), and a removed registry
+pack or a broken local rule file is dropped and retried instead of zeroing the
+whole scan.
 
 ### Frontend can't reach backend
 
@@ -558,9 +634,14 @@ docker compose logs -f backend
 
 ### Auth
 
+Every `/api` route requires an API token except `/api/health` and the runner
+endpoints (which use per-runner tokens).
+
 ```
-POST /api/auth/register          # register user
-POST /api/auth/login             # → { access_token, token_type, user }
+Authorization: Bearer <token>    # CLI / CI / MCP clients
+POST   /api/auth/session         # {"token": "..."} → HttpOnly session cookie (browser UI)
+DELETE /api/auth/session         # sign out
+GET    /api/auth/me              # who am I (token handle, never the token)
 ```
 
 ### Repositories + scans
@@ -612,7 +693,7 @@ Full Swagger UI: **http://localhost:8000/docs**
 
 | Feature | FortKnoxx | Traditional SAST |
 | --- | --- | --- |
-| Zero-day detection | ✅ GNN + CodeBERT | ❌ Signature-only |
+| SAST false-positive control | ✅ Dataflow verifier, measured on OWASP + Juliet | ⚠ Varies, rarely published |
 | Business logic bugs | ✅ Runtime testing | ❌ Limited |
 | LLM security | ✅ Dedicated scanner | ❌ Not supported |
 | Runtime verification | ✅ Real HTTP probes | ❌ Static only |
@@ -621,7 +702,7 @@ Full Swagger UI: **http://localhost:8000/docs**
 | Cross-scanner dedup | ✅ CWE-family fingerprint | ❌ None |
 | Triage cache | ✅ One LLM call per fingerprint, ever | ❌ N/A |
 | Verified autofix diffs | ✅ `git apply --check` gated | ⚠ Markdown advice |
-| Published benchmark numbers | ✅ OWASP/Juliet/SecurityEval/BigVul | ⚠ Vendor-self-reported |
+| Published benchmark numbers | ✅ OWASP Benchmark / NIST Juliet / SecurityEval, reproducible via `make benchmark` | ⚠ Vendor-self-reported |
 | Free / OSS | ✅ LLM cost only | ❌ Per-seat pricing |
 
 ### vs Wiz / Prisma Cloud / Aqua (CNAPP)
@@ -642,7 +723,7 @@ Full Swagger UI: **http://localhost:8000/docs**
 3. **Pentesting** — runtime verification + 500-payload library.
 4. **Compliance audits** — `evidence-pack` ZIP for SOC2/PCI.
 5. **AI/LLM apps** — dedicated prompt-injection / jailbreak scanner.
-6. **Zero-day research** — GNN + CodeBERT anomaly detection.
+6. **ML research** — experimental GNN + CodeBERT pattern detector.
 7. **Vendor evaluation** — `make benchmark` produces numbers you can compare.
 
 ---

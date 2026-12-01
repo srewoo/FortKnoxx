@@ -1,0 +1,115 @@
+"""Tests for SIE target & SSRF guardrails (services.target_guard)."""
+
+from __future__ import annotations
+
+import socket
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from services.target_guard import (
+    TargetGuardError,
+    validate_target_url,
+    verify_registered_dast_target,
+)
+
+
+def _fake_resolver(ip: str):
+    family = socket.AF_INET6 if ":" in ip else socket.AF_INET
+
+    def _resolve(host: str, port: int, *args, **kwargs):
+        return [(family, socket.SOCK_STREAM, 6, "", (ip, port))]
+
+    return _resolve
+
+
+class TestValidateTargetUrl:
+    @pytest.mark.parametrize(
+        "bad_url",
+        [
+            "file:///etc/passwd",
+            "gopher://127.0.0.1:6379/_INFO",
+            "ftp://example.com/file",
+            "http://",
+            "not-a-url",
+        ],
+    )
+    def test_blocks_non_http_schemes_and_malformed_urls(self, bad_url: str):
+        with pytest.raises(TargetGuardError):
+            validate_target_url(bad_url)
+
+    @pytest.mark.parametrize(
+        "ip",
+        [
+            "127.0.0.1",
+            "169.254.169.254",
+            "::1",
+            "fe80::1",
+        ],
+    )
+    def test_blocks_metadata_and_loopback_ips(self, ip: str):
+        host = f"[{ip}]" if ":" in ip else ip
+        with pytest.raises(TargetGuardError):
+            validate_target_url(f"http://{host}/api", resolver=_fake_resolver(ip))
+
+    def test_blocks_rfc1918_by_default_and_allows_when_opted_in(self):
+        with pytest.raises(TargetGuardError):
+            validate_target_url("http://10.0.0.5/api", resolver=_fake_resolver("10.0.0.5"))
+
+        allowed = validate_target_url(
+            "http://10.0.0.5/api",
+            allow_private=True,
+            resolver=_fake_resolver("10.0.0.5"),
+        )
+        assert allowed == "http://10.0.0.5/api"
+
+    def test_blocks_dns_rebinding_to_private_or_metadata_ip(self):
+        def _dual_resolver(host: str, port: int, *args, **kwargs):
+            return [
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port)),
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", port)),
+            ]
+
+        with pytest.raises(TargetGuardError, match="blocked"):
+            validate_target_url("https://evil.example.com/hook", resolver=_dual_resolver)
+
+    def test_allows_public_https_url(self):
+        url = validate_target_url(
+            "https://staging.example.com/app",
+            resolver=_fake_resolver("93.184.216.34"),
+        )
+        assert url == "https://staging.example.com/app"
+
+
+class TestVerifyRegisteredDastTarget:
+    @pytest.mark.asyncio
+    async def test_rejects_unregistered_repo(self):
+        db = SimpleNamespace(repositories=SimpleNamespace(find_one=AsyncMock(return_value=None)))
+        with pytest.raises(TargetGuardError, match="not registered"):
+            await verify_registered_dast_target(db, "missing-repo", "https://example.com")
+
+    @pytest.mark.asyncio
+    async def test_rejects_host_mismatch_against_registered_repo(self):
+        repo = {"id": "repo-1", "target_url": "https://staging.example.com"}
+        db = SimpleNamespace(repositories=SimpleNamespace(find_one=AsyncMock(return_value=repo)))
+        with pytest.raises(TargetGuardError, match="does not match"):
+            await verify_registered_dast_target(
+                db,
+                "repo-1",
+                "https://attacker.example.com",
+                resolver=_fake_resolver("93.184.216.34"),
+            )
+
+    @pytest.mark.asyncio
+    async def test_accepts_matching_registered_target(self):
+        repo = {"id": "repo-1", "target_url": "https://staging.example.com"}
+        db = SimpleNamespace(repositories=SimpleNamespace(find_one=AsyncMock(return_value=repo)))
+        found_repo, verified_url = await verify_registered_dast_target(
+            db,
+            "repo-1",
+            "https://staging.example.com/api",
+            resolver=_fake_resolver("93.184.216.34"),
+        )
+        assert found_repo["id"] == "repo-1"
+        assert verified_url == "https://staging.example.com/api"

@@ -298,8 +298,19 @@ if [ -n "$REQ_FILE" ]; then
     PIP_REQ_PID=$!
 fi
 
+# Semgrep goes in its OWN venv (backend/.tools/semgrep): current releases pin
+# OpenTelemetry/mcp/PyJWT versions that conflict with the backend, and the
+# server/benchmark resolve this path first (FORTKNOXX_SEMGREP_BIN overrides).
+SEMGREP_VERSION="${SEMGREP_VERSION:-1.160.0}"
+if [ ! -x backend/.tools/semgrep/bin/semgrep ]; then
+    [ "$QUIET" = false ] && echo "  Installing semgrep $SEMGREP_VERSION into backend/.tools/semgrep..."
+    python3 -m venv backend/.tools/semgrep \
+        && backend/.tools/semgrep/bin/pip install --quiet "semgrep==$SEMGREP_VERSION" \
+        || echo "  ⚠ semgrep installation failed"
+fi
+
 # Define package groups based on install mode
-SECURITY_TOOLS="semgrep bandit checkov njsscan"
+SECURITY_TOOLS="bandit checkov njsscan"  # semgrep: isolated venv, see below
 QUALITY_TOOLS="pylint flake8 radon"
 COMPLIANCE_TOOLS="pip-audit sqlfluff pydeps cyclonedx-bom pip-licenses"
 ADVANCED_TOOLS="pyre-check"
@@ -309,7 +320,7 @@ EXTENDED_TOOLS="schemathesis garak prowler kube-hunter"
 # Install Python tools based on mode
 case $INSTALL_MODE in
     minimal)
-        PYTHON_PACKAGES="semgrep bandit"
+        PYTHON_PACKAGES="bandit"
         ;;
     core)
         PYTHON_PACKAGES="$SECURITY_TOOLS $QUALITY_TOOLS pip-audit"

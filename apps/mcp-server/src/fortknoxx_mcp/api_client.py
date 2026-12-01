@@ -79,13 +79,123 @@ class ApiClient:
         return await self._get(f"/api/vulnerabilities/{scan_id}")
 
     async def get_finding(self, vulnerability_id: str) -> dict[str, Any]:
-        # No dedicated single-finding endpoint yet; filter the list
-        # response. Phase 1.6 should add `GET /vulnerabilities/by-id/{id}`.
-        # TODO: replace with a direct fetch once that lands.
-        raise NotImplementedError(
-            "Direct finding fetch not yet supported by the API; "
-            "list findings for the scan and filter by id client-side."
+        return await self._get(f"/api/vulnerabilities/by-id/{vulnerability_id}")
+
+    async def trigger_dast_scan(
+        self,
+        repo_id: str,
+        target_url: str | None = None,
+        profile: str = "safe",
+        max_crawl_pages: int = 100,
+        allow_private: bool = False,
+    ) -> dict[str, Any]:
+        return await self._post(
+            f"/api/scans/{repo_id}/dast",
+            json={
+                "target_url": target_url,
+                "profile": profile,
+                "max_crawl_pages": max_crawl_pages,
+                "allow_private": allow_private,
+            },
         )
+
+    async def get_scan_coverage(self, scan_id: str) -> dict[str, Any]:
+        return await self._get(f"/api/scans/detail/{scan_id}/coverage")
+
+    async def get_active_policies(self) -> dict[str, Any]:
+        return await self._get("/api/policies/active")
+
+    async def request_autofix(
+        self,
+        vulnerability_id: str,
+        repo_path: str | None = None,
+        provider: str | None = None,
+        model: str | None = None,
+    ) -> dict[str, Any]:
+        return await self._post(
+            "/api/autofix",
+            json={
+                "vulnerability_id": vulnerability_id,
+                "repo_path": repo_path,
+                "provider": provider,
+                "model": model,
+            },
+        )
+
+    async def trigger_diff_scan(
+        self,
+        repo_id: str,
+        branch: str | None = None,
+        commit_sha: str | None = None,
+        changed_files: list[str] | None = None,
+    ) -> dict[str, Any]:
+        return await self._post(
+            f"/api/scans/{repo_id}/diff",
+            json={
+                "branch": branch,
+                "commit_sha": commit_sha,
+                "changed_files": changed_files or [],
+            },
+        )
+
+    async def trigger_api_scan(
+        self,
+        repo_id: str,
+        openapi_url: str | None = None,
+        target_url: str | None = None,
+    ) -> dict[str, Any]:
+        return await self._post(
+            f"/api/scans/{repo_id}/api-scan",
+            json={"openapi_url": openapi_url, "target_url": target_url},
+        )
+
+    async def get_attack_surface(self, repo_id: str) -> dict[str, Any]:
+        return await self._get(f"/api/repositories/{repo_id}/attack-surface")
+
+    async def verify_findings(
+        self,
+        scan_id: str,
+        finding_ids: list[str],
+        environment: str = "staging",
+        authorization_id: str | None = None,
+    ) -> dict[str, Any]:
+        return await self._post(
+            f"/api/scans/{scan_id}/verify",
+            json={
+                "finding_ids": finding_ids,
+                "verification_mode": "non_destructive",
+                "environment": environment,
+                "authorization_id": authorization_id,
+            },
+        )
+
+    async def cancel_scan(self, scan_id: str) -> dict[str, Any]:
+        return await self._post(f"/api/scans/{scan_id}/cancel")
+
+    async def trigger_recon_scan(
+        self,
+        repo_id: str,
+        target_url: str | None = None,
+        templates: list[str] | None = None,
+    ) -> dict[str, Any]:
+        return await self._post(
+            f"/api/scans/{repo_id}/recon",
+            json={"target_url": target_url, "templates": templates},
+        )
+
+    async def get_html_report(self, scan_id: str) -> str:
+        if not self._settings.pat:
+            raise RuntimeError(
+                "FORTKNOXX_PAT is not set. Configure your Personal Access Token "
+                "in the IDE secret store before invoking FortKnoxx tools."
+            )
+        client = self._ensure_client()
+        resp = await client.get(f"/api/reports/{scan_id}/html")
+        resp.raise_for_status()
+        return resp.text
+
+    async def get_attack_chains(self, scan_id: str) -> dict[str, Any]:
+        return await self._get(f"/api/scans/detail/{scan_id}/attack-chains")
 
     async def request_ai_fix(
         self,

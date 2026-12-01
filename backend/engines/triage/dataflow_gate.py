@@ -1,0 +1,90 @@
+"""Production hook for the dataflow verifier.
+
+Runs after scanning, before the (optional, paid) LLM triage. Each SAST
+finding in a verifiable family is re-checked with intraprocedural dataflow:
+
+* ``refuted``   -> moved to ``suppressed`` (never deleted) with the reason, so
+                   it stays auditable in the scan document and the UI.
+* ``confirmed`` -> kept; confidence raised (a concrete source->sink path).
+* ``unknown``/``unsupported`` -> kept unchanged (fail open).
+
+Default-on; ``FORTKNOXX_DATAFLOW_VERIFY=0`` disables it for a fast rollback.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+from .cwe_map import canonical_cwe_family
+from .dataflow import verify_file
+from .dataflow.java_model import VERIFIABLE_FAMILIES
+
+logger = logging.getLogger(__name__)
+
+
+def enabled() -> bool:
+    return os.environ.get("FORTKNOXX_DATAFLOW_VERIFY", "1") != "0"
+
+
+def _resolve(path: str, repo_path: str | None) -> Path | None:
+    p = Path(path)
+    if not p.is_absolute() and repo_path:
+        p = Path(repo_path) / p
+    try:
+        p = p.resolve()
+        if repo_path and not p.is_relative_to(Path(repo_path).resolve()):
+            return None  # never read outside the scanned checkout
+    except (OSError, ValueError):
+        return None
+    return p if p.is_file() else None
+
+
+def _project_for(findings: list[dict[str, Any]], repo_path: str | None):
+    """One cross-file index per scan, only if there is Java to verify."""
+    if not repo_path or not any(str(f.get("file_path", "")).endswith(".java") for f in findings):
+        return None
+    try:
+        from .dataflow.project import ProjectIndex
+
+        return ProjectIndex.build(Path(repo_path).resolve())
+    except Exception:  # noqa: BLE001 - fall back to single-file verification
+        logger.exception("could not build Java project index; verifying per file")
+        return None
+
+
+def apply_dataflow_verification(
+    findings: list[dict[str, Any]], repo_path: str | None
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, int]]:
+    """Return ``(kept, suppressed, counts)``. Never raises."""
+    kept: list[dict[str, Any]] = []
+    suppressed: list[dict[str, Any]] = []
+    counts: Counter[str] = Counter()
+    project = _project_for(findings, repo_path)
+    for f in findings:
+        family = f.get("cwe_family") or canonical_cwe_family(f.get("cwe") or f.get("cwe_id"))
+        path = f.get("file_path")
+        line = f.get("line_start") or 0
+        if family not in VERIFIABLE_FAMILIES or not path or not line or not str(path).endswith(".java"):
+            kept.append(f)
+            continue
+        resolved = _resolve(str(path), repo_path)
+        if resolved is None:
+            kept.append(f)
+            counts["unknown"] += 1
+            continue
+        verdict = verify_file(resolved, int(line), family, f.get("line_end") or None, project=project)
+        counts[verdict.status] += 1
+        f["dataflow"] = {"status": verdict.status, "reason": verdict.reason, "engine": "fortknoxx-dataflow-java/1"}
+        if verdict.status == "refuted":
+            f["suppressed_reason"] = f"dataflow: {verdict.reason}"
+            suppressed.append(f)
+        else:
+            if verdict.status == "confirmed":
+                f["confidence"] = "high"
+            kept.append(f)
+    logger.info("Dataflow verification: %s", dict(counts))
+    return kept, suppressed, dict(counts)

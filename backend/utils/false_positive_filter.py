@@ -248,15 +248,17 @@ def _create_fingerprint(issue: Dict) -> str:
     file_path = issue.get('file_path', 'unknown')
     line_start = issue.get('line_start', 0)
 
-    # Normalize category/CWE (handle potential list values)
-    category = issue.get('cwe', '') or issue.get('category', '') or issue.get('owasp_category', '')
-    category = _normalize_string(category)
+    # Normalize CWE and rule id (handle potential list values). WHY both: two
+    # DIFFERENT rules can share a CWE on nearby lines (e.g. "session cookie
+    # not Secure" vs "default session cookie name", both CWE-522) and are
+    # different defects; keying on CWE alone merged them and kept only one.
+    cwe = _normalize_string(issue.get('cwe', '') or issue.get('owasp_category', ''))
+    rule = _normalize_string(issue.get('category', ''))
 
-    # Create fingerprint: file:line:category
-    # Use line range (±5 lines) to catch similar issues without being too aggressive
+    # Use line range (±5 lines) to catch the same rule re-reported nearby
     line_bucket = (line_start // 5) * 5  # Group lines in buckets of 5
 
-    fingerprint = f"{file_path}:{line_bucket}:{category}"
+    fingerprint = f"{file_path}:{line_bucket}:{cwe}:{rule}"
     return fingerprint
 
 

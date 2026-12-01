@@ -26,8 +26,8 @@ shell-frontend:
 
 # OWASP Benchmark + Juliet + SecurityEval + BigVul harness.
 # Override with: make benchmark DATASETS=owasp_benchmark SCANNERS=semgrep
-DATASETS  ?= owasp_benchmark,juliet_java,security_eval,bigvul
-SCANNERS  ?= semgrep,bandit,gosec
+DATASETS  ?= owasp_benchmark,juliet_java,security_eval
+SCANNERS  ?= fortknoxx,semgrep,bandit
 
 benchmark-fetch:
 	./benchmarks/datasets/fetch.sh

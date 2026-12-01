@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 # Allow `from engines.triage import canonical_cwe_family` when the harness is
@@ -22,6 +22,7 @@ class _Counts:
     fp: int = 0
     fn: int = 0
     tn: int = 0
+    off_target: int = 0
 
 
 @dataclass
@@ -32,6 +33,18 @@ class ScannerMetrics:
     fp: int
     fn: int
     tn: int
+    off_target: int = 0
+
+    @property
+    def tpr(self) -> float:
+        return self.recall
+
+    @property
+    def youden(self) -> float:
+        """OWASP Benchmark score: TPR - FPR. 0 = guessing, 1 = perfect.
+
+        Only meaningful when the family has benign cases (FP+TN > 0)."""
+        return self.recall - self.fp_rate
 
     @property
     def precision(self) -> float:
@@ -62,55 +75,48 @@ class ScannerMetrics:
             "recall": round(self.recall, 4),
             "f1": round(self.f1, 4),
             "fp_rate": round(self.fp_rate, 4),
+            "youden": round(self.youden, 4),
+            "off_target": self.off_target,
         }
 
 
 def compute_metrics(predictions: list[dict], ground_truth: list[dict]) -> list[ScannerMetrics]:
-    """Cross-tabulate predictions × ground truth.
+    """OWASP-Benchmark-style scorecard, per scanner per CWE family.
 
-    A prediction is ``{case_id, scanner, cwe}``.
-    A ground-truth row is ``{case_id, cwe, is_vulnerable}``.
-    Match key for TP: case_id + canonical CWE family.
+    For each case the only question is "did the scanner report *this case's*
+    weakness?" (matched by canonical CWE family):
+
+    * vulnerable case: reported -> TP, else FN
+    * benign case:     reported -> FP, else TN
+
+    Findings of *other* families on a case are not scored as FP: every test
+    file carries incidental code (cookies, logging, helpers) and penalising
+    that would measure the dataset's scaffolding, not detection quality. They
+    are surfaced as ``off_target`` for transparency instead.
+
+    A prediction is ``{case_id, scanner, cwe}``; ground truth is
+    ``{case_id, cwe, is_vulnerable}``.
     """
-    gt_by_case: dict[str, dict] = {g["case_id"]: g for g in ground_truth}
-    counts: dict[tuple[str, str], _Counts] = defaultdict(_Counts)
-
-    # Index predictions by (case_id, family) so we can dedupe scanner-level
-    # multi-detection on the same case as a single TP/FP.
-    pred_index: dict[tuple[str, str, str], None] = {}
+    reported: dict[tuple[str, str], set[str]] = defaultdict(set)
     scanners_seen: set[str] = set()
     for p in predictions:
-        family = canonical_cwe_family(p.get("cwe"))
-        key = (p["case_id"], p["scanner"], family)
-        pred_index[key] = None
         scanners_seen.add(p["scanner"])
+        reported[(p["scanner"], p["case_id"])].add(canonical_cwe_family(p.get("cwe")))
 
-    # Iterate over (scanner × case) and classify.
+    counts: dict[tuple[str, str], _Counts] = defaultdict(_Counts)
     for scanner in scanners_seen:
-        for case_id, gt in gt_by_case.items():
-            gt_family = canonical_cwe_family(gt.get("cwe"))
-            predicted_families = {
-                fam for (cid, sc, fam) in pred_index
-                if cid == case_id and sc == scanner
-            }
+        for gt in ground_truth:
+            family = canonical_cwe_family(gt.get("cwe"))
+            fams = reported.get((scanner, gt["case_id"]), set())
+            c = counts[(scanner, family)]
+            hit = family in fams
             if gt["is_vulnerable"]:
-                if gt_family in predicted_families:
-                    counts[(scanner, gt_family)].tp += 1
-                else:
-                    counts[(scanner, gt_family)].fn += 1
-                # Other scanners' detections of *unrelated* families on a
-                # vulnerable case still count as FP under that family.
-                for fam in predicted_families - {gt_family}:
-                    counts[(scanner, fam)].fp += 1
+                c.tp += hit
+                c.fn += not hit
             else:
-                # Benign case. Any detection is a FP.
-                if predicted_families:
-                    for fam in predicted_families:
-                        counts[(scanner, fam)].fp += 1
-                else:
-                    # TN bookkeeping is per-scanner-not-per-family — record
-                    # against "unclassified" to avoid double-counting.
-                    counts[(scanner, "unclassified")].tn += 1
+                c.fp += hit
+                c.tn += not hit
+            c.off_target += len(fams - {family, "unclassified"})
 
     return [
         ScannerMetrics(scanner=sc, cwe_family=fam, **vars(c))
@@ -118,18 +124,35 @@ def compute_metrics(predictions: list[dict], ground_truth: list[dict]) -> list[S
     ]
 
 
-def render_summary(metrics: list[ScannerMetrics], *, dataset: str) -> str:
-    """Markdown summary table — what gets committed to docs/benchmarks/."""
-    lines = [
-        f"# Benchmark — {dataset}",
-        "",
-        "| Scanner | CWE family | TP | FP | FN | TN | Precision | Recall | F1 | FP rate |",
-        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
-    ]
+def overall(metrics: list[ScannerMetrics]) -> list[ScannerMetrics]:
+    """Micro-averaged totals per scanner (sum of the per-family counts)."""
+    totals: dict[str, _Counts] = defaultdict(_Counts)
     for m in metrics:
-        lines.append(
-            f"| {m.scanner} | {m.cwe_family} "
-            f"| {m.tp} | {m.fp} | {m.fn} | {m.tn} "
-            f"| {m.precision:.3f} | {m.recall:.3f} | {m.f1:.3f} | {m.fp_rate:.3f} |"
+        t = totals[m.scanner]
+        t.tp += m.tp
+        t.fp += m.fp
+        t.fn += m.fn
+        t.tn += m.tn
+        t.off_target += m.off_target
+    return [ScannerMetrics(scanner=sc, cwe_family="ALL", **vars(c)) for sc, c in sorted(totals.items())]
+
+
+def render_summary(metrics: list[ScannerMetrics], *, dataset: str) -> str:
+    """Markdown summary — totals first, then the per-family breakdown."""
+    header = [
+        "| Scanner | CWE family | TP | FP | FN | TN | Precision | Recall | F1 | FP rate | Youden |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+
+    def row(m: ScannerMetrics) -> str:
+        youden = f"{m.youden:.3f}" if (m.fp + m.tn) else "n/a"
+        return (
+            f"| {m.scanner} | {m.cwe_family} | {m.tp} | {m.fp} | {m.fn} | {m.tn} "
+            f"| {m.precision:.3f} | {m.recall:.3f} | {m.f1:.3f} | {m.fp_rate:.3f} | {youden} |"
         )
+
+    lines = [f"# Benchmark — {dataset}", "", "## Overall", "", *header]
+    lines += [row(m) for m in overall(metrics)]
+    lines += ["", "## Per CWE family", "", *header]
+    lines += [row(m) for m in metrics]
     return "\n".join(lines) + "\n"

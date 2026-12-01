@@ -186,7 +186,7 @@ const DetailedFindingsView = ({ scanResults }) => {
       ...docker_findings,
       ...iac_findings
     ]},
-    { key: 'zero_day', label: `Zero-Day (${zero_day_findings.length})`, findings: zero_day_findings, type: 'zero_day' },
+    { key: 'zero_day', label: `ML Pattern (${zero_day_findings.length})`, findings: zero_day_findings, type: 'zero_day' },
     { key: 'business_logic', label: `Business Logic (${business_logic_findings.length})`, findings: business_logic_findings, type: 'business_logic' },
     { key: 'llm', label: `LLM Security (${llm_findings.length})`, findings: llm_findings, type: 'llm' },
     { key: 'auth', label: `Auth (${auth_findings.length})`, findings: auth_findings, type: 'auth' },

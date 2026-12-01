@@ -15,7 +15,7 @@ can be enabled incrementally without breaking current behaviour.
 """
 
 from .fingerprint import build_fingerprint
-from .cwe_map import canonical_cwe_family
+from .cwe_map import canonical_cwe_family, normalise_cwe
 from .dedup import deduplicate
 from .llm_triage import triage_findings
 from .ignore import apply_ignore_rules
@@ -24,6 +24,7 @@ from .pipeline import run_triage
 __all__ = [
     "build_fingerprint",
     "canonical_cwe_family",
+    "normalise_cwe",
     "deduplicate",
     "triage_findings",
     "apply_ignore_rules",

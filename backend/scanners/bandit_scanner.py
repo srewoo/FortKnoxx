@@ -129,7 +129,7 @@ class BanditScanner:
                 'title': result.get('issue_text', 'Security Issue'),
                 'description': f"{result.get('issue_text', '')}\\n\\n{result.get('more_info', '')}",
                 'code_snippet': result.get('code', ''),
-                'cwe': self._get_cwe(result.get('test_id', '')),
+                'cwe': self._cwe_for(result),
                 'confidence': result.get('issue_confidence', 'MEDIUM').lower(),
                 'detected_by': 'Bandit'
             }
@@ -165,66 +165,81 @@ class BanditScanner:
         else:
             return 'A05'  # Default to Security Misconfiguration
 
-    def _get_cwe(self, test_id: str) -> Optional[str]:
-        """Map Bandit test ID to CWE"""
-        cwe_map = {
-            'B201': 'CWE-78',   # Flask debug mode
-            'B301': 'CWE-502',  # Pickle
-            'B302': 'CWE-327',  # Insecure hash function
-            'B303': 'CWE-327',  # MD5 or SHA1
-            'B304': 'CWE-327',  # Insecure cipher
-            'B305': 'CWE-327',  # Insecure cipher mode
-            'B306': 'CWE-327',  # mktemp
-            'B307': 'CWE-327',  # eval
-            'B308': 'CWE-94',   # Mark safe
-            'B310': 'CWE-22',   # Open with variable
-            'B311': 'CWE-330',  # Random
-            'B312': 'CWE-330',  # Telnet
-            'B313': 'CWE-327',  # XML parsing
-            'B314': 'CWE-611',  # XML etree
-            'B315': 'CWE-611',  # XML expatreader
-            'B316': 'CWE-611',  # XML expatbuilder
-            'B317': 'CWE-611',  # XML sax
-            'B318': 'CWE-611',  # XML mini dom
-            'B319': 'CWE-611',  # XML pulldom
-            'B320': 'CWE-611',  # XML etree c
-            'B321': 'CWE-502',  # FTP
-            'B322': 'CWE-79',   # Input
-            'B323': 'CWE-327',  # Unverified context
-            'B324': 'CWE-327',  # Insecure hash functions
-            'B325': 'CWE-327',  # Insecure temp file
-            'B401': 'CWE-89',   # Import telnetlib
-            'B402': 'CWE-319',  # Import FTP
-            'B403': 'CWE-502',  # Import pickle
-            'B404': 'CWE-78',   # Import subprocess
-            'B405': 'CWE-611',  # Import xml etree
-            'B406': 'CWE-611',  # Import xml sax
-            'B407': 'CWE-611',  # Import xml expat
-            'B408': 'CWE-611',  # Import xml minidom
-            'B409': 'CWE-611',  # Import xml pulldom
-            'B410': 'CWE-611',  # Import lxml
-            'B411': 'CWE-327',  # Import random
-            'B501': 'CWE-295',  # Request without cert verification
-            'B502': 'CWE-295',  # SSL with bad version
-            'B503': 'CWE-295',  # SSL with bad defaults
-            'B504': 'CWE-295',  # SSL with no version
-            'B505': 'CWE-327',  # Weak cryptographic key
-            'B506': 'CWE-522',  # YAML load
-            'B507': 'CWE-295',  # SSH no host key verification
-            'B601': 'CWE-78',   # Shell injection
-            'B602': 'CWE-78',   # Shell injection
-            'B603': 'CWE-78',   # Shell injection
-            'B604': 'CWE-78',   # Shell injection
-            'B605': 'CWE-78',   # Shell injection
-            'B606': 'CWE-78',   # Shell injection without shell
-            'B607': 'CWE-78',   # Partial path
-            'B608': 'CWE-89',   # SQL injection
-            'B609': 'CWE-78',   # Linux commands wildcards
-            'B610': 'CWE-89',   # SQL injection
-            'B611': 'CWE-89',   # SQL injection
-            'B701': 'CWE-117',  # Jinja2 autoescape
-            'B702': 'CWE-117',  # Mako templates
-            'B703': 'CWE-614',  # Django extra
-        }
+    def _cwe_for(self, result: Dict) -> Optional[str]:
+        """Prefer Bandit's own ``issue_cwe`` (authoritative since 1.7.3)."""
+        cwe_id = (result.get('issue_cwe') or {}).get('id')
+        if cwe_id:
+            return f"CWE-{int(cwe_id)}"
+        return self._get_cwe(result.get('test_id', ''))
 
-        return cwe_map.get(test_id)
+    def _get_cwe(self, test_id: str) -> Optional[str]:
+        """Fallback CWE for a Bandit test id, used only when the JSON lacks
+        ``issue_cwe`` (Bandit < 1.7.3). Mirrors Bandit's own mapping; the
+        previous hand-written table mislabelled e.g. B401 telnet as CWE-89
+        (SQLi) and B307 eval as CWE-327, corrupting dedup and compliance."""
+        return _BANDIT_CWE.get(test_id)
+
+_BANDIT_CWE: dict[str, str] = {
+    'B201': 'CWE-94',
+    'B301': 'CWE-502',
+    'B302': 'CWE-502',
+    'B303': 'CWE-327',
+    'B304': 'CWE-327',
+    'B305': 'CWE-327',
+    'B306': 'CWE-377',
+    'B307': 'CWE-78',
+    'B308': 'CWE-80',
+    'B310': 'CWE-22',
+    'B311': 'CWE-330',
+    'B312': 'CWE-319',
+    'B313': 'CWE-20',
+    'B314': 'CWE-20',
+    'B315': 'CWE-20',
+    'B316': 'CWE-20',
+    'B317': 'CWE-20',
+    'B318': 'CWE-20',
+    'B319': 'CWE-20',
+    'B320': 'CWE-20',
+    'B321': 'CWE-319',
+    'B323': 'CWE-295',
+    'B324': 'CWE-327',
+    'B401': 'CWE-319',
+    'B402': 'CWE-319',
+    'B403': 'CWE-502',
+    'B404': 'CWE-78',
+    'B405': 'CWE-20',
+    'B406': 'CWE-20',
+    'B407': 'CWE-20',
+    'B408': 'CWE-20',
+    'B409': 'CWE-20',
+    'B410': 'CWE-20',
+    'B411': 'CWE-20',
+    'B412': 'CWE-284',
+    'B413': 'CWE-327',
+    'B501': 'CWE-295',
+    'B502': 'CWE-327',
+    'B503': 'CWE-327',
+    'B504': 'CWE-327',
+    'B505': 'CWE-326',
+    'B506': 'CWE-20',
+    'B507': 'CWE-295',
+    'B601': 'CWE-78',
+    'B602': 'CWE-78',
+    'B603': 'CWE-78',
+    'B604': 'CWE-78',
+    'B605': 'CWE-78',
+    'B606': 'CWE-78',
+    'B607': 'CWE-78',
+    'B608': 'CWE-89',
+    'B609': 'CWE-78',
+    'B610': 'CWE-89',
+    'B611': 'CWE-89',
+    'B612': 'CWE-94',
+    'B613': 'CWE-838',
+    'B614': 'CWE-502',
+    'B615': 'CWE-494',
+    'B701': 'CWE-94',
+    'B702': 'CWE-80',
+    'B703': 'CWE-80',
+    'B704': 'CWE-80',
+}

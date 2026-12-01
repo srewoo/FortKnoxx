@@ -22,6 +22,12 @@ RUN pip install --upgrade pip wheel "setuptools<82" \
     && (pip install -r requirements.txt -c constraints.txt 2>/dev/null \
         || pip install -r requirements.txt --use-deprecated=legacy-resolver)
 
+# Semgrep in an ISOLATED venv: its pinned OpenTelemetry/mcp/PyJWT versions
+# conflict with the app's, and it only ever runs as a subprocess.
+ARG SEMGREP_VERSION=1.160.0
+RUN python -m venv /opt/semgrep \
+    && /opt/semgrep/bin/pip install "semgrep==${SEMGREP_VERSION}"
+
 
 FROM python:3.11-slim AS runtime
 
@@ -36,6 +42,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && useradd -m -u 1000 fortknoxx
 
 COPY --from=builder /opt/venv /opt/venv
+COPY --from=builder /opt/semgrep /opt/semgrep
+ENV FORTKNOXX_SEMGREP_BIN=/opt/semgrep/bin/semgrep \
+    SEMGREP_SEND_METRICS=off
 
 WORKDIR /app
 COPY . .

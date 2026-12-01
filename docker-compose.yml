@@ -51,7 +51,13 @@ services:
       MONGO_URL: mongodb://mongo:27017
       DB_NAME: ${DB_NAME:-fortknox_db}
       REDIS_URL: redis://redis:6379
-      CORS_ORIGINS: ${CORS_ORIGINS:-*}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      # API auth: set a token hash, or read the generated one with
+      #   docker compose exec backend cat .fortknoxx_admin_token
+      FORTKNOXX_API_TOKEN_HASHES: ${FORTKNOXX_API_TOKEN_HASHES:-}
+      FORTKNOXX_INSECURE_COOKIES: ${FORTKNOXX_INSECURE_COOKIES:-true}
+      FORTKNOXX_RUNNER_ENROLLMENT_TOKEN_HASHES: ${FORTKNOXX_RUNNER_ENROLLMENT_TOKEN_HASHES:-}
+      FORTKNOXX_DATAFLOW_VERIFY: ${FORTKNOXX_DATAFLOW_VERIFY:-1}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY}
       ENCRYPTION_MASTER_KEY: ${ENCRYPTION_MASTER_KEY}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}

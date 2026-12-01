@@ -4,7 +4,7 @@ from dotenv import load_dotenv
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
-from fastapi import FastAPI, APIRouter, HTTPException, BackgroundTasks
+from fastapi import FastAPI, APIRouter, Depends, HTTPException, BackgroundTasks
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
@@ -289,7 +289,7 @@ app = FastAPI(
     title="FortKnoxx Security Intelligence Platform",
     description=(
         "Unified security scanning API: SAST, DAST, SCA, IaC, secrets, "
-        "container, and AI-powered scanners (zero-day GNN, business "
+        "container, plus experimental engines (ML pattern detector, business "
         "logic, LLM adversarial, auth)."
     ),
     version="1.0.0",
@@ -303,8 +303,14 @@ try:
 except Exception as _otel_exc:
     logger.debug("OTel init skipped: %s", _otel_exc)
 
-# Create a router with the /api prefix
-api_router = APIRouter(prefix="/api")
+# Every /api route requires authentication unless it is explicitly mounted
+# on ``public_router`` (liveness probe, session login, runner endpoints that
+# carry their own per-runner tokens). Default deny: a new route added to
+# api_router is protected without anyone having to remember to protect it.
+from auth.api_auth import require_api_auth
+
+api_router = APIRouter(prefix="/api", dependencies=[Depends(require_api_auth)])
+public_router = APIRouter(prefix="/api")
 
 # Configure logging
 logging.basicConfig(
@@ -424,7 +430,14 @@ def _resolve_semgrep() -> Optional[str]:
     Returns the working binary path, or None if none run.
     """
     venv_bin = os.path.dirname(sys.executable)
+    # Semgrep lives in its OWN venv (Docker: /opt/semgrep; local:
+    # backend/.tools/semgrep) because current releases pin OpenTelemetry/
+    # mcp/PyJWT versions that conflict with the app, and the old in-app
+    # 1.66 pin can no longer parse the live rule registry (rc 7, 0 results).
+    tool_bin = Path(__file__).resolve().parent / ".tools" / "semgrep" / "bin"
     candidates = [
+        os.environ.get("FORTKNOXX_SEMGREP_BIN"),
+        str(tool_bin / "pysemgrep"),
         os.path.join(venv_bin, "pysemgrep"),
         os.path.join(venv_bin, "semgrep"),
         shutil.which("pysemgrep"),
@@ -452,50 +465,12 @@ async def run_semgrep_scan(repo_path: str) -> List[Dict]:
         return []
 
     try:
-        # Enhanced rulesets for maximum vulnerability coverage
-        rulesets = [
-            "p/security-audit",      # Comprehensive security audit
-            "p/owasp-top-ten",       # OWASP Top 10 vulnerabilities
-            "p/sql-injection",       # SQL injection patterns
-            "p/command-injection",   # Command injection
-            "p/xss",                 # Cross-site scripting
-            "p/jwt",                 # JWT security issues
-            "p/insecure-transport",  # SSL/TLS issues
-            "p/secrets",             # Hardcoded secrets
-            "p/nodejs",              # Node.js security
-            "p/python",              # Python security
-            "p/django",              # Django security
-            "p/flask",               # Flask security
-            "p/express",             # Express.js security
-            "p/react",               # React security
-            "p/kubernetes",          # Kubernetes security
-            "p/docker",              # Docker security
-            "p/ci",                  # CI/CD security
-        ]
+        # Shared with the benchmark harness so published metrics describe
+        # exactly this rule set (registry packs + FortKnoxx custom pack).
+        from engines.sast_config import run_semgrep
 
-        # FortKnoxx custom pack — local rules covering classes the registry
-        # under-serves (static LLM/prompt-injection, mass assignment,
-        # prototype pollution). Added only if the directory exists so a
-        # trimmed deployment never breaks the scan.
-        custom_rules_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rules", "fortknoxx")
-        if os.path.isdir(custom_rules_dir):
-            rulesets.append(custom_rules_dir)
-
-        # Run with all rulesets
-        cmd = [semgrep_bin, "--json", "--quiet"]
-        for ruleset in rulesets:
-            cmd.extend(["--config", ruleset])
-        cmd.append(repo_path)
-
-        # Prepend the resolved binary's dir so any helper it spawns
-        # (pysemgrep, semgrep-core) resolves from the SAME environment and
-        # never falls back to a broken global install on PATH.
-        scan_env = {**os.environ, "PATH": os.path.dirname(semgrep_bin) + os.pathsep + os.environ.get("PATH", "")}
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=900, env=scan_env)
-        if result.returncode == 0 or result.returncode == 1:  # 1 means findings found
-            data = json.loads(result.stdout)
-            return data.get("results", [])
-        return []
+        results, _errors = await asyncio.to_thread(run_semgrep, semgrep_bin, repo_path)
+        return results
     except Exception as e:
         logger.error(f"Semgrep scan error: {str(e)}")
         return []
@@ -1135,7 +1110,7 @@ async def process_scan_results(repo_id: str, scan_id: str, repo_path: str, tier:
                     zero_day_anomalies = await run_with_timeout(
                         ml_detector.analyze_repository(repo_path),
                         timeout_seconds=scan_limits.ai_scanner_timeout,
-                        name="Zero-Day Detector",
+                        name="ML Pattern Detector (experimental)",
                         default_return=[]
                     )
                     zero_day_results = zero_day_anomalies or []
@@ -1263,6 +1238,17 @@ async def process_scan_results(repo_id: str, scan_id: str, repo_path: str, tier:
 
         # Dict-shaped scanner outputs (already vuln-like).
         aggregator.add_bandit(bandit_results)
+        # Interprocedural Java taint detector: finds flows that cross method /
+        # file boundaries, which Semgrep OSS taint (intraprocedural) cannot.
+        # Same rollback switch as the verifier.
+        dataflow_results: list = []
+        if os.environ.get("FORTKNOXX_DATAFLOW_VERIFY", "1") != "0":
+            try:
+                from engines.triage.dataflow.detector import scan_java
+                dataflow_results = await asyncio.to_thread(scan_java, repo_path)
+            except Exception as exc:  # noqa: BLE001 - never fail the scan on this pass
+                logger.exception("Dataflow detector failed: %s", exc)
+        aggregator.add_dataflow(dataflow_results)
         aggregator.add_trufflehog(trufflehog_results)
         aggregator.add_grype(grype_results)
         aggregator.add_eslint(eslint_results)
@@ -1321,6 +1307,24 @@ async def process_scan_results(repo_id: str, scan_id: str, repo_path: str, tier:
         if vulnerabilities and os.environ.get("FORTKNOXX_VALIDATION_GATE", "1") == "1":
             from engines.triage.validation_gate import apply_validation_gate
             vulnerabilities = apply_validation_gate(vulnerabilities)
+
+        # Dataflow verification (deterministic, default-on). Re-checks SAST
+        # injection/XSS/path findings with intraprocedural dataflow and moves
+        # provably-safe ones to ``suppressed_findings`` (kept for audit, never
+        # deleted). Runs before the paid LLM triage so refuted findings cost
+        # nothing. Rollback: FORTKNOXX_DATAFLOW_VERIFY=0.
+        dataflow_suppressed: list = []
+        dataflow_counts: dict = {}
+        if vulnerabilities:
+            from engines.triage import dataflow_gate
+            if dataflow_gate.enabled():
+                vulnerabilities, dataflow_suppressed, dataflow_counts = await asyncio.to_thread(
+                    dataflow_gate.apply_dataflow_verification, vulnerabilities, repo_path
+                )
+                for sup in dataflow_suppressed:
+                    sev = sup.get("severity", "medium")
+                    if severity_counts.get(sev, 0) > 0:
+                        severity_counts[sev] -= 1
 
         # Triage pipeline (cross-scanner dedup + LLM verdict cache + ignore.yml).
         # Opt-in via FORTKNOXX_TRIAGE=1 while we ramp up; defaults to off so
@@ -1392,6 +1396,14 @@ async def process_scan_results(repo_id: str, scan_id: str, repo_path: str, tier:
         # The false-positive filter and context-analyzer enrichment can
         # reshape the vulnerabilities list. Push it back into the
         # aggregator and let it re-derive severity_counts in one place.
+        # Evidence gate: heuristic / location-less findings go to a separate
+        # "needs review" tier (stored, served by /vulnerabilities/{id}/review)
+        # so they no longer inflate the main list, counts and score.
+        review_findings: list = []
+        if vulnerabilities:
+            from engines.triage import evidence_gate
+            if evidence_gate.enabled():
+                vulnerabilities, review_findings = evidence_gate.apply_evidence_gate(vulnerabilities)
         aggregator.vulnerabilities = vulnerabilities
         aggregator.recompute_severity_counts()
         severity_counts = aggregator.severity_counts
@@ -1405,12 +1417,13 @@ async def process_scan_results(repo_id: str, scan_id: str, repo_path: str, tier:
             except Exception as e:
                 logger.warning(f"Failed to generate priority report: {e}")
 
-        # Store vulnerabilities
-        if vulnerabilities:
-            for vuln in vulnerabilities:
+        # Store vulnerabilities (confirmed + needs-review, the latter tagged)
+        to_store = vulnerabilities + review_findings
+        if to_store:
+            for vuln in to_store:
                 if isinstance(vuln.get('created_at'), datetime):
                     vuln['created_at'] = vuln['created_at'].isoformat()
-            await db.vulnerabilities.insert_many(vulnerabilities)
+            await db.vulnerabilities.insert_many(to_store)
 
         # Store quality issues in separate collection
         if quality_issues:
@@ -1460,6 +1473,10 @@ async def process_scan_results(repo_id: str, scan_id: str, repo_path: str, tier:
                 "completed_at": datetime.now(timezone.utc).isoformat(),
                 "total_files": total_files,
                 "vulnerabilities_count": len(vulnerabilities),
+                "suppressed_findings": dataflow_suppressed[:1000],
+                "suppressed_count": len(dataflow_suppressed),
+                "review_count": len(review_findings),
+                "dataflow_verification": dataflow_counts,
                 "quality_issues_count": len(quality_issues),
                 "compliance_issues_count": len(compliance_issues),
                 "critical_count": severity_counts.get("critical", 0),
@@ -1471,6 +1488,7 @@ async def process_scan_results(repo_id: str, scan_id: str, repo_path: str, tier:
                 "compliance_score": compliance_score,
                 "scan_results": {
                     "semgrep": len(semgrep_results),
+                    "fortknoxx_dataflow": len(dataflow_results),
                     "gitleaks": len(gitleaks_results),
                     "trivy": len(trivy_results),
                     "checkov": len(checkov_results),
@@ -1563,7 +1581,11 @@ async def process_scan_results(repo_id: str, scan_id: str, repo_path: str, tier:
 
 # Health and root routes now live in api.routes.health (Phase 1.5).
 from api.routes import health as _health_routes
-api_router.include_router(_health_routes.router)
+public_router.include_router(_health_routes.router)
+
+from api.routes import auth_session as _auth_session_routes
+public_router.include_router(_auth_session_routes.public_router)
+api_router.include_router(_auth_session_routes.router)
 
 # Repository read + delete routes now live in api.routes.repositories
 # (Phase 1.5). The previously duplicated DELETE handler at line ~2737
@@ -1722,6 +1744,14 @@ api_router.include_router(_autofix_routes.router)
 # Trend dashboard, owner breakdown, top-risk list, compliance evidence pack.
 from api.routes import trends as _trend_routes
 api_router.include_router(_trend_routes.router)
+
+# Webhooks and Hybrid Local Runner Dispatch API (SIE compliance).
+from api.routes import webhooks as _webhook_routes
+api_router.include_router(_webhook_routes.router)
+
+from api.routes import runners as _runner_routes
+# Runner endpoints authenticate with enrollment / per-runner tokens instead.
+public_router.include_router(_runner_routes.router)
 
 
 # ============================================
@@ -2176,15 +2206,28 @@ async def scan_repository(repo_id: str, branch: str = None):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-# Include the router in the main app
+# Include the routers in the main app
+app.include_router(public_router)
 app.include_router(api_router)
+
+
+def _cors_origins() -> list[str]:
+    """Explicit allowlist. ``*`` is refused because credentials are enabled:
+    Starlette would then reflect ANY origin, letting any website make
+    authenticated calls with the user's session cookie."""
+    origins = [o.strip() for o in os.environ.get("CORS_ORIGINS", "http://localhost:3000").split(",") if o.strip()]
+    if "*" in origins:
+        logger.error("CORS_ORIGINS='*' is not allowed with credentials; falling back to http://localhost:3000")
+        origins = [o for o in origins if o != "*"] or ["http://localhost:3000"]
+    return origins
+
 
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
-    allow_origins=os.environ.get('CORS_ORIGINS', '*').split(','),
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=_cors_origins(),
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Request-ID", "Idempotency-Key"],
 )
 
 # MongoDB shutdown is now handled by the lifespan context manager above

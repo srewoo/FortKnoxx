@@ -1,0 +1,505 @@
+"""Live DAST / Recon / API scan orchestrator with endpoint auto-discovery."""
+
+from __future__ import annotations
+
+import asyncio
+import html
+import logging
+import re
+import uuid
+from datetime import UTC, datetime
+from typing import Any
+from urllib.parse import parse_qs, urljoin, urlparse
+
+import httpx
+
+from engines.payloads.contextual_selector import detect_tech_stack
+from engines.specialized.graphql_ws_scanner import GraphQLScanner
+from engines.specialized.multi_role_probe import MultiRoleProber
+from engines.triage.validation_gate import apply_validation_gate
+from services.attack_chain import correlate_attack_chains
+from services.coverage_ledger import build_coverage_ledger
+from services.recon_guard import validate_nuclei_templates
+from services.target_guard import validate_target_url
+from services.webhooks import dispatch_webhook_event
+
+logger = logging.getLogger(__name__)
+
+_GRAPHQL_CANDIDATES = ("/graphql", "/api/graphql", "/v1/graphql")
+_OPENAPI_CANDIDATES = ("/openapi.json", "/swagger.json", "/api-docs")
+_HREF_RE = re.compile(r'(?:href|action)=["\']([^"\'#]+)["\']', re.IGNORECASE)
+_NUMERIC_SEG_RE = re.compile(r"/\d+(?=/|$)")
+
+
+def _normalize_url_pattern(url: str) -> str:
+    """Collapse numeric path IDs and query values so paginated/ID routes crawl once."""
+    parsed = urlparse(url)
+    norm_path = _NUMERIC_SEG_RE.sub("/*", parsed.path or "/")
+    if parsed.query:
+        keys = sorted(parse_qs(parsed.query, keep_blank_values=True).keys())
+        norm_query = "&".join(f"{k}=*" for k in keys)
+        return f"{parsed.scheme}://{parsed.netloc.lower()}{norm_path}?{norm_query}"
+    return f"{parsed.scheme}://{parsed.netloc.lower()}{norm_path}"
+
+
+async def crawl_same_origin(
+    base_url: str,
+    *,
+    max_pages: int = 100,
+    concurrency: int = 10,
+    headers: dict[str, str] | None = None,
+    http_client: httpx.AsyncClient | None = None,
+) -> list[dict[str, Any]]:
+    """Bounded concurrent same-origin BFS crawl with URL-pattern deduplication."""
+    origin_netloc = urlparse(base_url).netloc.lower()
+    frontier: list[str] = [base_url]
+    seen_patterns: set[str] = {_normalize_url_pattern(base_url)}
+    pages: list[dict[str, Any]] = []
+    sem = asyncio.Semaphore(max(1, concurrency))
+
+    owns = http_client is None
+    client = http_client or httpx.AsyncClient(timeout=10.0, follow_redirects=False)
+    try:
+        while frontier and len(pages) < max_pages:
+            remaining = max_pages - len(pages)
+            batch = frontier[:remaining]
+            frontier = frontier[remaining:]
+
+            async def _fetch(url: str) -> tuple[str, httpx.Response | None]:
+                async with sem:
+                    try:
+                        return url, await client.get(url, headers=headers)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.debug("Crawl failed for %s: %s", url, exc)
+                        return url, None
+
+            responses = await asyncio.gather(*(_fetch(u) for u in batch))
+            for current, resp in responses:
+                if resp is None:
+                    continue
+                body_lower = resp.text.lower()
+                pages.append(
+                    {
+                        "url": current,
+                        "status_code": resp.status_code,
+                        "headers": {k.lower(): v for k, v in resp.headers.items()},
+                        "has_form": "<form" in body_lower,
+                        "has_password_input": 'type="password"' in body_lower or "type='password'" in body_lower,
+                        "missing_csrf_hint": "<form" in body_lower and "csrf" not in body_lower,
+                    }
+                )
+                if "text/html" in resp.headers.get("content-type", "").lower():
+                    for raw_link in _HREF_RE.findall(resp.text):
+                        cleaned_link = html.unescape(raw_link).strip()
+                        if cleaned_link.startswith(("mailto:", "javascript:", "data:")):
+                            continue
+                        nxt = urljoin(current, cleaned_link).split("#")[0]
+                        parsed = urlparse(nxt)
+                        if (
+                            parsed.scheme in {"http", "https"}
+                            and parsed.netloc.lower() == origin_netloc
+                            and not any(nxt.lower().endswith(ext) for ext in (".css", ".js", ".png", ".jpg", ".gif", ".ico", ".svg"))
+                        ):
+                            pat = _normalize_url_pattern(nxt)
+                            if pat not in seen_patterns:
+                                seen_patterns.add(pat)
+                                frontier.append(nxt)
+    finally:
+        if owns:
+            await client.aclose()
+    return pages
+
+
+async def discover_endpoints(
+    base_url: str,
+    *,
+    allow_private: bool = False,
+    headers: dict[str, str] | None = None,
+    http_client: httpx.AsyncClient | None = None,
+) -> dict[str, Any]:
+    """Probe common GraphQL/OpenAPI paths and fingerprint target tech stack."""
+    verified = validate_target_url(base_url, allow_private=allow_private)
+    graphql_urls: list[str] = []
+    openapi_urls: list[str] = []
+    tech_stack: set[str] = {"web", "api"}
+    root_headers: dict[str, str] = {}
+
+    owns = http_client is None
+    client = http_client or httpx.AsyncClient(timeout=10.0, follow_redirects=True)
+    try:
+        try:
+            root_resp = await client.get(verified, headers=headers)
+            root_headers = {k.lower(): v for k, v in root_resp.headers.items()}
+            tech_stack = detect_tech_stack(headers=root_headers, body=root_resp.text[:3000])
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Root probe failed for %s: %s", verified, exc)
+
+        for path in _GRAPHQL_CANDIDATES:
+            candidate = urljoin(verified.rstrip("/") + "/", path.lstrip("/"))
+            try:
+                r = await client.post(candidate, json={"query": "{ __typename }"}, headers=headers)
+                if r.status_code == 200 and ("data" in r.text or "errors" in r.text):
+                    graphql_urls.append(candidate)
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("GraphQL probe failed for %s: %s", candidate, exc)
+
+        for path in _OPENAPI_CANDIDATES:
+            candidate = urljoin(verified.rstrip("/") + "/", path.lstrip("/"))
+            try:
+                r = await client.get(candidate, headers=headers)
+                if r.status_code == 200 and ("openapi" in r.text or "swagger" in r.text):
+                    openapi_urls.append(candidate)
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("OpenAPI probe failed for %s: %s", candidate, exc)
+    finally:
+        if owns:
+            await client.aclose()
+
+    return {
+        "base_url": verified,
+        "graphql_urls": graphql_urls,
+        "openapi_urls": openapi_urls,
+        "tech_stack": sorted(tech_stack),
+        "root_headers": root_headers,
+    }
+
+
+def _check_security_headers(url: str, headers: dict[str, str]) -> list[dict[str, Any]]:
+    findings: list[dict[str, Any]] = []
+    if not headers:
+        return findings
+    required = {
+        "content-security-policy": ("Missing Content-Security-Policy Header", "A05", "CWE-693"),
+        "strict-transport-security": ("Missing Strict-Transport-Security Header", "A02", "CWE-319"),
+        "x-frame-options": ("Missing X-Frame-Options Header", "A05", "CWE-1021"),
+    }
+    for hdr, (title, owasp, cwe) in required.items():
+        if hdr not in headers:
+            findings.append(
+                {
+                    "title": title,
+                    "severity": "low",
+                    "category": "security-headers",
+                    "owasp_category": owasp,
+                    "cwe": cwe,
+                    "description": f"{url} is missing the {hdr} response header.",
+                    "file_path": url,
+                    "line_start": 1,
+                    "line_end": 1,
+                    "detected_by": "HeaderProbe",
+                }
+            )
+    if headers.get("access-control-allow-origin") == "*" and headers.get("access-control-allow-credentials") == "true":
+        findings.append(
+            {
+                "title": "Overly Permissive CORS with Credentials",
+                "severity": "high",
+                "category": "cors-misconfiguration",
+                "owasp_category": "A01",
+                "cwe": "CWE-942",
+                "description": f"{url} returns Access-Control-Allow-Origin: * with Allow-Credentials: true.",
+                "file_path": url,
+                "line_start": 1,
+                "line_end": 1,
+                "detected_by": "HeaderProbe",
+            }
+        )
+    return findings
+
+
+def _build_auth_headers(auth_config: dict[str, Any] | None) -> dict[str, str]:
+    if not auth_config:
+        return {}
+    headers: dict[str, str] = {}
+    if auth_config.get("bearer_token"):
+        headers["Authorization"] = f"Bearer {auth_config['bearer_token']}"
+    if auth_config.get("cookie"):
+        headers["Cookie"] = str(auth_config["cookie"])
+    if isinstance(auth_config.get("headers"), dict):
+        headers.update({str(k): str(v) for k, v in auth_config["headers"].items()})
+    return headers
+
+
+async def _check_cors_reflection(
+    url: str,
+    *,
+    headers: dict[str, str] | None = None,
+    http_client: httpx.AsyncClient | None = None,
+) -> list[dict[str, Any]]:
+    """Probe for arbitrary Origin reflection with credentials + SameSite=None."""
+    evil_origin = "https://evil-cors-check.example"
+    req_headers = {**(headers or {}), "Origin": evil_origin}
+    owns = http_client is None
+    client = http_client or httpx.AsyncClient(timeout=10.0, follow_redirects=False)
+    try:
+        resp = await client.get(url, headers=req_headers)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("CORS reflection probe failed for %s: %s", url, exc)
+        return []
+    finally:
+        if owns:
+            await client.aclose()
+
+    rh = {k.lower(): v for k, v in resp.headers.items()}
+    acao = rh.get("access-control-allow-origin", "")
+    acac = rh.get("access-control-allow-credentials", "").lower()
+    if acao == evil_origin and acac == "true":
+        samesite_note = " with SameSite=None cookie" if "samesite=none" in rh.get("set-cookie", "").lower() else ""
+        return [
+            {
+                "title": f"Credentialed CORS Arbitrary Origin Reflection{samesite_note}",
+                "severity": "high",
+                "category": "cors-reflection",
+                "owasp_category": "A01",
+                "cwe": "CWE-942",
+                "description": f"{url} reflects arbitrary Origin {evil_origin} with Access-Control-Allow-Credentials: true.",
+                "file_path": url,
+                "line_start": 1,
+                "line_end": 1,
+                "detected_by": "HeaderProbe",
+            }
+        ]
+    return []
+
+
+async def run_dast_scan(
+    db: Any,
+    *,
+    scan_id: str,
+    repo_id: str,
+    target_url: str,
+    scan_type: str = "dast",
+    profile: str = "safe",
+    templates: list[str] | None = None,
+    openapi_url: str | None = None,
+    auth_config: dict[str, Any] | None = None,
+    secondary_auth_config: dict[str, Any] | None = None,
+    probe_paths: list[str] | None = None,
+    max_crawl_pages: int = 100,
+    enable_zap: bool = False,
+    enable_schemathesis: bool = False,
+    zap_scanner: Any = None,
+    schemathesis_scanner: Any = None,
+    allow_private: bool = False,
+    http_client: httpx.AsyncClient | None = None,
+) -> dict[str, Any]:
+    """Execute endpoint discovery + authenticated probes + optional ZAP/Schemathesis."""
+    await db.scans.update_one({"id": scan_id}, {"$set": {"status": "running"}})
+    scanner_runs: list[dict[str, Any]] = []
+    raw_findings: list[dict[str, Any]] = []
+    auth_headers = _build_auth_headers(auth_config)
+
+    try:
+        if scan_type == "recon_nuclei":
+            validate_nuclei_templates(templates)
+
+        discovery = await discover_endpoints(
+            target_url,
+            allow_private=allow_private,
+            headers=auth_headers or None,
+            http_client=http_client,
+        )
+        crawled_pages = await crawl_same_origin(
+            target_url,
+            max_pages=max_crawl_pages,
+            headers=auth_headers or None,
+            http_client=http_client,
+        )
+        scanner_runs.append(
+            {
+                "name": "EndpointDiscovery",
+                "status": "completed",
+                "duration_ms": 0,
+                "findings_count": 0,
+            }
+        )
+
+        hdr_findings = _check_security_headers(target_url, discovery["root_headers"])
+        for page in crawled_pages:
+            if page.get("missing_csrf_hint"):
+                hdr_findings.append(
+                    {
+                        "title": "HTML Form Missing Visible CSRF Token",
+                        "severity": "medium",
+                        "category": "csrf-missing-token",
+                        "owasp_category": "A01",
+                        "cwe": "CWE-352",
+                        "wstg_id": "WSTG-SESS-05",
+                        "description": f"Form on {page['url']} has no visible CSRF token field.",
+                        "file_path": page["url"],
+                        "line_start": 1,
+                        "line_end": 1,
+                        "detected_by": "PageCrawler",
+                    }
+                )
+            if page.get("has_password_input") and page["url"].startswith("http://"):
+                hdr_findings.append(
+                    {
+                        "title": "Password Form Served Over Cleartext HTTP",
+                        "severity": "high",
+                        "category": "insecure-transport",
+                        "owasp_category": "A02",
+                        "cwe": "CWE-319",
+                        "wstg_id": "WSTG-CRYP-01",
+                        "description": f"Login/password form on {page['url']} is served over HTTP.",
+                        "file_path": page["url"],
+                        "line_start": 1,
+                        "line_end": 1,
+                        "detected_by": "PageCrawler",
+                    }
+                )
+        cors_findings = await _check_cors_reflection(
+            target_url,
+            headers=auth_headers or None,
+            http_client=http_client,
+        )
+        hdr_findings.extend(cors_findings)
+        raw_findings.extend(hdr_findings)
+        scanner_runs.append(
+            {
+                "name": "HeaderProbe",
+                "status": "completed",
+                "duration_ms": 0,
+                "findings_count": len(hdr_findings),
+            }
+        )
+
+        all_probe_paths = list(probe_paths or [])
+        if discovery["graphql_urls"] and not all_probe_paths:
+            all_probe_paths.append("/graphql")
+        if all_probe_paths and (auth_config or secondary_auth_config):
+            prober = MultiRoleProber(allow_private=allow_private)
+            mr_findings = await prober.probe(
+                target_url,
+                paths=all_probe_paths,
+                primary_auth=auth_config,
+                secondary_auth=secondary_auth_config,
+                http_client=http_client,
+            )
+            raw_findings.extend(mr_findings)
+            scanner_runs.append(
+                {
+                    "name": "MultiRoleProber",
+                    "status": "completed",
+                    "duration_ms": 0,
+                    "findings_count": len(mr_findings),
+                }
+            )
+
+        if discovery["graphql_urls"]:
+            gql = GraphQLScanner(allow_private=allow_private)
+            gql_total: list[dict[str, Any]] = []
+            for gql_url in discovery["graphql_urls"]:
+                gql_total.extend(
+                    await gql.scan(gql_url, headers=auth_headers or None, http_client=http_client)
+                )
+            raw_findings.extend(gql_total)
+            scanner_runs.append(
+                {
+                    "name": "GraphQLScanner",
+                    "status": "completed",
+                    "duration_ms": 0,
+                    "findings_count": len(gql_total),
+                }
+            )
+
+        if enable_zap or zap_scanner is not None:
+            from scanners.zap_dast_scanner import ZAPDastScanner
+
+            zap = zap_scanner or ZAPDastScanner()
+            spec = openapi_url or (discovery["openapi_urls"][0] if discovery["openapi_urls"] else None)
+            zap_mode = "baseline" if profile in {"passive", "safe"} else "full"
+            zap_findings = await zap.scan_target(
+                target_url,
+                scan_type=zap_mode,
+                api_spec_path=spec,
+                auth_config=auth_config,
+            )
+            raw_findings.extend(zap_findings)
+            scanner_runs.append(
+                {
+                    "name": "ZAP",
+                    "status": "completed",
+                    "duration_ms": 0,
+                    "findings_count": len(zap_findings),
+                }
+            )
+
+        spec_target = openapi_url or (discovery["openapi_urls"][0] if discovery["openapi_urls"] else None)
+        if (enable_schemathesis or schemathesis_scanner is not None) and spec_target:
+            from scanners.schemathesis_scanner import SchemathesisScanner
+
+            st = schemathesis_scanner or SchemathesisScanner()
+            st_findings = await st.scan(repo_path=".", base_url=target_url, spec_path=spec_target)
+            raw_findings.extend(st_findings)
+            scanner_runs.append(
+                {
+                    "name": "Schemathesis",
+                    "status": "completed",
+                    "duration_ms": 0,
+                    "findings_count": len(st_findings),
+                }
+            )
+
+        gated = apply_validation_gate(raw_findings)
+        stamped: list[dict[str, Any]] = [
+            {
+                **f,
+                "id": f.get("id") or str(uuid.uuid4()),
+                "repo_id": repo_id,
+                "scan_id": scan_id,
+                "created_at": datetime.now(UTC),
+            }
+            for f in gated
+        ]
+        if stamped:
+            await db.vulnerabilities.insert_many(stamped)
+
+        ledger = build_coverage_ledger(
+            scan_id=scan_id,
+            repo_id=repo_id,
+            tier=profile,
+            scanner_runs=scanner_runs,
+            findings=stamped,
+        )
+        attack_chains = correlate_attack_chains(stamped, discovered_endpoints=discovery)
+        final_status = "completed" if ledger["scan_completeness"] == "COMPLETE" else "partial"
+        await db.scans.update_one(
+            {"id": scan_id},
+            {
+                "$set": {
+                    "status": final_status,
+                    "vulnerabilities_count": len(stamped),
+                    "coverage_ledger": ledger,
+                    "attack_chains": attack_chains,
+                    "discovered_endpoints": {
+                        "graphql_urls": discovery["graphql_urls"],
+                        "openapi_urls": discovery["openapi_urls"],
+                        "tech_stack": discovery["tech_stack"],
+                        "crawled_pages_count": len(crawled_pages),
+                        "crawled_urls": [p["url"] for p in crawled_pages],
+                    },
+                    "completed_at": datetime.now(UTC).isoformat(),
+                }
+            },
+        )
+        await dispatch_webhook_event(
+            db,
+            "scan.completed",
+            {"scan_id": scan_id, "repo_id": repo_id, "status": final_status, "findings": len(stamped)},
+            http_client=http_client,
+        )
+        return {
+            "scan_id": scan_id,
+            "status": final_status,
+            "findings_count": len(stamped),
+            "coverage_ledger": ledger,
+            "attack_chains": attack_chains,
+        }
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("DAST orchestrator failed for scan %s", scan_id)
+        await db.scans.update_one(
+            {"id": scan_id},
+            {"$set": {"status": "failed", "error": str(exc), "completed_at": datetime.now(UTC).isoformat()}},
+        )
+        return {"scan_id": scan_id, "status": "failed", "error": str(exc)}

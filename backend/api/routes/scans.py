@@ -10,12 +10,22 @@ move the POST handler with them.
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+import uuid
+from datetime import UTC, datetime
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from pydantic import BaseModel, Field
 
 from api import deps
+from engines.triage.evidence_gate import CONFIRMED_QUERY
 from api.schemas import Scan
+from services.attack_chain import correlate_attack_chains, correlate_repo_attack_graph
+from services.coverage_ledger import build_coverage_ledger
+from services.dast_orchestrator import run_dast_scan
+from services.recon_guard import validate_nuclei_templates
+from services.target_guard import TargetGuardError, verify_registered_dast_target
+from services.verify_sandbox import execute_non_destructive_verification
 
 router = APIRouter(tags=["scans"])
 logger = logging.getLogger(__name__)
@@ -67,3 +77,357 @@ async def delete_scan(
     await db.quality_issues.delete_many({"scan_id": scan_id})
     await db.compliance_issues.delete_many({"scan_id": scan_id})
     return {"message": "Scan deleted successfully"}
+
+
+class GuardedDastScanRequest(BaseModel):
+    target_url: str | None = None
+    profile: str = "safe"
+    allow_private: bool = False
+    max_crawl_pages: int = Field(default=100, ge=1, le=1000)
+    auth_config: dict[str, Any] | None = None
+    secondary_auth_config: dict[str, Any] | None = None
+    probe_paths: list[str] | None = None
+    enable_zap: bool = False
+
+
+class VerifyFindingRequest(BaseModel):
+    finding_ids: list[str]
+    verification_mode: str = "non_destructive"
+    environment: str = "staging"
+    authorization_id: str | None = None
+
+
+class DiffScanRequest(BaseModel):
+    branch: str | None = None
+    commit_sha: str | None = None
+    changed_files: list[str] = []
+
+
+class ApiScanRequest(BaseModel):
+    openapi_url: str | None = None
+    target_url: str | None = None
+    allow_private: bool = False
+    auth_config: dict[str, Any] | None = None
+    enable_schemathesis: bool = True
+
+
+class ReconScanRequest(BaseModel):
+    target_url: str | None = None
+    templates: list[str] | None = None
+    allow_private: bool = False
+
+
+@router.get("/scans/detail/{scan_id}/coverage")
+async def get_scan_coverage(
+    scan_id: str,
+    db=Depends(deps.get_db),
+) -> dict[str, Any]:
+    scan = await db.scans.find_one({"id": scan_id}, {"_id": 0})
+    if not scan:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    if scan.get("coverage_ledger"):
+        return scan["coverage_ledger"]
+
+    vulns = await db.vulnerabilities.find({**{"scan_id": scan_id}, **CONFIRMED_QUERY}, {"_id": 0}).to_list(10000)
+    scanner_runs = scan.get("scanner_runs") or [
+        {
+            "name": name,
+            "status": "completed",
+            "duration_ms": 0,
+            "findings_count": len(items) if isinstance(items, list) else 0,
+        }
+        for name, items in (scan.get("scan_results") or {}).items()
+    ]
+    return build_coverage_ledger(
+        scan_id=scan_id,
+        repo_id=scan.get("repo_id", "unknown"),
+        tier=scan.get("tier", "auto"),
+        scanner_runs=scanner_runs,
+        findings=vulns,
+    )
+
+
+@router.get("/policies/active")
+async def get_active_policies() -> dict[str, Any]:
+    return {
+        "fail_on_severities": ["critical", "high"],
+        "require_all_scanners": True,
+        "allow_ai_suppression": False,
+        "dast_require_registered_target": True,
+        "dast_block_ssrf": True,
+    }
+
+
+@router.post("/scans/{repo_id}/dast")
+async def start_guarded_dast_scan(
+    repo_id: str,
+    payload: GuardedDastScanRequest,
+    background_tasks: BackgroundTasks,
+    db=Depends(deps.get_db),
+) -> dict[str, Any]:
+    try:
+        repo, verified_url = await verify_registered_dast_target(
+            db,
+            repo_id,
+            payload.target_url,
+            allow_private=payload.allow_private,
+        )
+    except TargetGuardError as exc:
+        msg = str(exc)
+        status_code = 404 if "not registered" in msg else 400
+        raise HTTPException(status_code=status_code, detail=msg) from exc
+
+    scan_id = str(uuid.uuid4())
+    scan_doc = {
+        "id": scan_id,
+        "repo_id": repo["id"],
+        "status": "queued",
+        "scan_type": "dast",
+        "target_url": verified_url,
+        "profile": payload.profile,
+        "started_at": datetime.now(UTC).isoformat(),
+    }
+    await db.scans.insert_one(scan_doc)
+    background_tasks.add_task(
+        run_dast_scan,
+        db,
+        scan_id=scan_id,
+        repo_id=repo["id"],
+        target_url=verified_url,
+        scan_type="dast",
+        profile=payload.profile,
+        max_crawl_pages=payload.max_crawl_pages,
+        auth_config=payload.auth_config,
+        secondary_auth_config=payload.secondary_auth_config,
+        probe_paths=payload.probe_paths,
+        enable_zap=payload.enable_zap,
+        allow_private=payload.allow_private,
+    )
+    return {
+        "scan_id": scan_id,
+        "repo_id": repo["id"],
+        "status": "queued",
+        "target_url": verified_url,
+        "profile": payload.profile,
+    }
+
+
+@router.post("/scans/{scan_id}/cancel")
+async def cancel_scan(scan_id: str, db=Depends(deps.get_db)) -> dict[str, Any]:
+    scan = await db.scans.find_one({"id": scan_id}, {"_id": 0})
+    if not scan:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    if scan.get("status") in {"completed", "failed", "cancelled"}:
+        return {"scan_id": scan_id, "status": scan["status"], "changed": False}
+    await db.scans.update_one({"id": scan_id}, {"$set": {"status": "cancelled"}})
+    await db.scan_jobs.update_many({"scan_id": scan_id}, {"$set": {"status": "cancelled"}})
+    return {"scan_id": scan_id, "status": "cancelled", "changed": True}
+
+
+@router.post("/scans/{scan_id}/verify")
+async def verify_scan_findings(
+    scan_id: str,
+    payload: VerifyFindingRequest,
+    background_tasks: BackgroundTasks,
+    db=Depends(deps.get_db),
+) -> dict[str, Any]:
+    if payload.verification_mode != "non_destructive":
+        raise HTTPException(status_code=400, detail="Only non_destructive verification is permitted")
+    if payload.environment == "production" and not payload.authorization_id:
+        raise HTTPException(status_code=403, detail="authorization_id required for production verification")
+
+    scan = await db.scans.find_one({"id": scan_id}, {"_id": 0})
+    if not scan:
+        raise HTTPException(status_code=404, detail="Scan not found")
+
+    await db.vulnerabilities.update_many(
+        {"scan_id": scan_id, "id": {"$in": payload.finding_ids}},
+        {"$set": {"validation_status": "pending_validation", "verification_mode": payload.verification_mode}},
+    )
+    background_tasks.add_task(
+        execute_non_destructive_verification,
+        db,
+        scan_id=scan_id,
+        finding_ids=payload.finding_ids,
+    )
+    return {
+        "scan_id": scan_id,
+        "queued_finding_ids": payload.finding_ids,
+        "verification_mode": payload.verification_mode,
+        "status": "pending_validation",
+    }
+
+
+@router.post("/scans/{repo_id}/diff")
+async def start_diff_scan(
+    repo_id: str,
+    payload: DiffScanRequest,
+    db=Depends(deps.get_db),
+) -> dict[str, Any]:
+    repo = await db.repositories.find_one({"id": repo_id}, {"_id": 0})
+    if not repo:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    scan_id = str(uuid.uuid4())
+    await db.scans.insert_one(
+        {
+            "id": scan_id,
+            "repo_id": repo_id,
+            "status": "queued",
+            "scan_type": "diff",
+            "tier": "fast",
+            "branch": payload.branch,
+            "commit_sha": payload.commit_sha,
+            "changed_files": payload.changed_files,
+            "started_at": datetime.now(UTC).isoformat(),
+        }
+    )
+    return {
+        "scan_id": scan_id,
+        "repo_id": repo_id,
+        "status": "queued",
+        "scan_type": "diff",
+        "changed_files_count": len(payload.changed_files),
+    }
+
+
+@router.post("/scans/{repo_id}/api-scan")
+async def start_api_scan(
+    repo_id: str,
+    payload: ApiScanRequest,
+    background_tasks: BackgroundTasks,
+    db=Depends(deps.get_db),
+) -> dict[str, Any]:
+    try:
+        repo, verified_url = await verify_registered_dast_target(
+            db,
+            repo_id,
+            payload.target_url,
+            allow_private=payload.allow_private,
+        )
+    except TargetGuardError as exc:
+        msg = str(exc)
+        status_code = 404 if "not registered" in msg else 400
+        raise HTTPException(status_code=status_code, detail=msg) from exc
+
+    scan_id = str(uuid.uuid4())
+    await db.scans.insert_one(
+        {
+            "id": scan_id,
+            "repo_id": repo["id"],
+            "status": "queued",
+            "scan_type": "api_schemathesis",
+            "target_url": verified_url,
+            "openapi_url": payload.openapi_url,
+            "started_at": datetime.now(UTC).isoformat(),
+        }
+    )
+    background_tasks.add_task(
+        run_dast_scan,
+        db,
+        scan_id=scan_id,
+        repo_id=repo["id"],
+        target_url=verified_url,
+        scan_type="api_schemathesis",
+        openapi_url=payload.openapi_url,
+        auth_config=payload.auth_config,
+        enable_schemathesis=payload.enable_schemathesis,
+        allow_private=payload.allow_private,
+    )
+    return {
+        "scan_id": scan_id,
+        "repo_id": repo["id"],
+        "status": "queued",
+        "scan_type": "api_schemathesis",
+        "target_url": verified_url,
+    }
+
+
+@router.get("/repositories/{repo_id}/attack-surface")
+async def get_attack_surface(repo_id: str, db=Depends(deps.get_db)) -> dict[str, Any]:
+    repo = await db.repositories.find_one({"id": repo_id}, {"_id": 0})
+    if not repo:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    latest_scan = await db.scans.find_one(
+        {"repo_id": repo_id},
+        {"_id": 0, "id": 1, "status": 1, "security_score": 1, "vulnerabilities_count": 1},
+    )
+    return {
+        "repo_id": repo_id,
+        "name": repo.get("name"),
+        "target_url": repo.get("target_url") or repo.get("dast_url"),
+        "openapi_url": repo.get("openapi_url"),
+        "exposure": repo.get("exposure", "internal"),
+        "latest_scan": latest_scan,
+    }
+
+
+@router.post("/scans/{repo_id}/recon")
+async def start_recon_scan(
+    repo_id: str,
+    payload: ReconScanRequest,
+    background_tasks: BackgroundTasks,
+    db=Depends(deps.get_db),
+) -> dict[str, Any]:
+    try:
+        repo, verified_url = await verify_registered_dast_target(
+            db,
+            repo_id,
+            payload.target_url,
+            allow_private=payload.allow_private,
+        )
+        templates = validate_nuclei_templates(payload.templates)
+    except TargetGuardError as exc:
+        msg = str(exc)
+        status_code = 404 if "not registered" in msg else 400
+        raise HTTPException(status_code=status_code, detail=msg) from exc
+
+    scan_id = str(uuid.uuid4())
+    await db.scans.insert_one(
+        {
+            "id": scan_id,
+            "repo_id": repo["id"],
+            "status": "queued",
+            "scan_type": "recon_nuclei",
+            "target_url": verified_url,
+            "templates": templates,
+            "started_at": datetime.now(UTC).isoformat(),
+        }
+    )
+    background_tasks.add_task(
+        run_dast_scan,
+        db,
+        scan_id=scan_id,
+        repo_id=repo["id"],
+        target_url=verified_url,
+        scan_type="recon_nuclei",
+        templates=templates,
+        allow_private=payload.allow_private,
+    )
+    return {
+        "scan_id": scan_id,
+        "repo_id": repo["id"],
+        "status": "queued",
+        "scan_type": "recon_nuclei",
+        "target_url": verified_url,
+        "templates": templates,
+    }
+
+
+@router.get("/scans/detail/{scan_id}/attack-chains")
+async def get_scan_attack_chains(scan_id: str, db=Depends(deps.get_db)) -> dict[str, Any]:
+    scan = await db.scans.find_one({"id": scan_id}, {"_id": 0})
+    if not scan:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    if "attack_chains" in scan:
+        return {"scan_id": scan_id, "attack_chains": scan["attack_chains"]}
+    vulns = await db.vulnerabilities.find({**{"scan_id": scan_id}, **CONFIRMED_QUERY}, {"_id": 0}).to_list(10000)
+    chains = correlate_attack_chains(vulns, discovered_endpoints=scan.get("discovered_endpoints"))
+    return {"scan_id": scan_id, "attack_chains": chains}
+
+
+@router.get("/repositories/{repo_id}/attack-chains")
+async def get_repo_attack_graph(repo_id: str, db=Depends(deps.get_db)) -> dict[str, Any]:
+    repo = await db.repositories.find_one({"id": repo_id}, {"_id": 0})
+    if not repo:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    return await correlate_repo_attack_graph(db, repo_id)

@@ -131,7 +131,7 @@ const ScanConfigurationModal = ({ open, onClose, onStartScan, repository }) => {
           <TabsContent value="scanners" className="space-y-4 mt-4">
             <ScannerOption
               icon={Code}
-              name="Zero-Day Detector (AI)"
+              name="ML Pattern Detector (experimental)"
               description="Graph Neural Networks + CodeBERT for novel vulnerability detection"
               enabled={config.enable_zero_day}
               onToggle={() => handleToggle('enable_zero_day')}

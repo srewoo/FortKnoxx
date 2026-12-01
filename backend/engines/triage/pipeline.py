@@ -9,8 +9,9 @@ dict for the report.
 from __future__ import annotations
 
 import logging
-from typing import Any, Optional
+from typing import Any
 
+from .adversarial_verifier import adversarial_verify_findings
 from .cwe_map import canonical_cwe_family
 from .dedup import deduplicate
 from .ignore import apply_ignore_rules
@@ -32,7 +33,7 @@ async def run_triage(
     db=None,
     orchestrator=None,
     llm_provider: str = "anthropic",
-    llm_model: Optional[str] = None,
+    llm_model: str | None = None,
     enable_llm: bool = True,
 ) -> tuple[list[dict], dict[str, Any]]:
     """Apply the full triage pipeline.
@@ -59,10 +60,24 @@ async def run_triage(
             provider=llm_provider,
             model=llm_model,
         )
+        # 4. Cloudflare Separation Rule: adversarial disproof pass (cached)
+        kept = await adversarial_verify_findings(
+            kept,
+            db=db,
+            orchestrator=orchestrator,
+            provider=llm_provider,
+            model=llm_model,
+        )
 
     cache_hits = sum(1 for f in kept if (f.get("triage") or {}).get("cached"))
     llm_calls = sum(
         1 for f in kept if f.get("triage") and not (f.get("triage") or {}).get("cached")
+    )
+    adv_verified = sum(
+        1 for f in kept if (f.get("adversarial_triage") or {}).get("verdict") == "verified"
+    )
+    adv_disproved = sum(
+        1 for f in kept if (f.get("adversarial_triage") or {}).get("verdict") == "disproved"
     )
 
     meta = {
@@ -73,6 +88,8 @@ async def run_triage(
         "expired_rules": len(ignore_meta["expired_rules"]),
         "llm_calls": llm_calls,
         "llm_cache_hits": cache_hits,
+        "adversarial_verified": adv_verified,
+        "adversarial_disproved": adv_disproved,
     }
     logger.info("Triage complete: %s", meta)
     return kept, meta

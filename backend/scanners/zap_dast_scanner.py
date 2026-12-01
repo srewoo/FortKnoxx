@@ -299,10 +299,11 @@ def _url_to_endpoint(url: str) -> str:
 
 
 def _normalise_cwe(value: Any) -> str | None:
-    if value in (None, "", "-1", -1):
+    if value in (None, "", "-1", -1, "0", 0):
         return None
-    s = str(value).strip()
-    return s if s.upper().startswith("CWE-") else f"CWE-{s.lstrip('CWE').lstrip('-')}"
+    from engines.triage.cwe_map import normalise_cwe
+
+    return normalise_cwe(value)
 
 
 def _alert_to_owasp(alert: dict) -> str:

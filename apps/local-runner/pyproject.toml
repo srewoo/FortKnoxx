@@ -1,0 +1,13 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "fortknoxx-local-runner"
+version = "0.1.0"
+description = "Outbound-only private-network runner for FortKnoxx"
+requires-python = ">=3.11"
+dependencies = ["httpx>=0.27"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fortknoxx_runner"]

@@ -13,6 +13,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 
 from api import deps
+from engines.triage.evidence_gate import CONFIRMED_QUERY
 
 router = APIRouter(tags=["stats"])
 logger = logging.getLogger(__name__)
@@ -33,7 +34,7 @@ async def get_repository_stats(
             return {"message": "No completed scans found"}
 
         owasp_distribution: dict[str, int] = {}
-        vulns = await db.vulnerabilities.find({"scan_id": latest_scan["id"]}, {"_id": 0}).to_list(10000)
+        vulns = await db.vulnerabilities.find({**{"scan_id": latest_scan["id"]}, **CONFIRMED_QUERY}, {"_id": 0}).to_list(10000)
         for vuln in vulns:
             category = vuln.get("owasp_category", "unknown")
             owasp_distribution[category] = owasp_distribution.get(category, 0) + 1

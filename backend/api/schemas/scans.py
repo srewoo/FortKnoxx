@@ -60,6 +60,9 @@ class Vulnerability(BaseModel):
     cvss_score: float | None = None
     fix_recommendation: str | None = None
     detected_by: str
+    # Evidence gate: "needs_review" for heuristic / location-less findings.
+    triage_tier: str | None = None
+    review_reason: str | None = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     @field_validator("cwe", mode="before")
@@ -94,6 +97,9 @@ class Scan(BaseModel):
     completed_at: datetime | None = None
     total_files: int = 0
     vulnerabilities_count: int = 0
+    # Held back by the evidence gate / refuted by the dataflow verifier.
+    review_count: int = 0
+    suppressed_count: int = 0
     quality_issues_count: int = 0
     compliance_issues_count: int = 0
     critical_count: int = 0
