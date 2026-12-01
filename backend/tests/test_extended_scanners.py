@@ -39,6 +39,9 @@ WRAPPERS = [
 def test_wrapper_skips_when_binary_missing(scanner_cls, tmp_path, monkeypatch):
     """Each wrapper must return [] (never raise) when the CLI is absent."""
     monkeypatch.setattr("shutil.which", lambda _name: None)
+    # Hide isolated installs under backend/.tools too.
+    monkeypatch.setattr("scanners.schemathesis_scanner._TOOLS_BIN", tmp_path / "absent-st")
+    monkeypatch.delenv("FORTKNOXX_SCHEMATHESIS_BIN", raising=False)
     scanner = scanner_cls()
     # is_available() must report False under the patched env.
     assert asyncio.run(scanner.is_available()) is False

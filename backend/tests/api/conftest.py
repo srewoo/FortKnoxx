@@ -96,6 +96,13 @@ class FakeCollection:
         self._docs = [d for d in self._docs if not self._matches(d, query)]
         return type("Result", (), {"deleted_count": before - len(self._docs)})
 
+    async def update_one(self, query: dict[str, Any], update: dict[str, Any], upsert: bool = False):
+        for doc in self._docs:
+            if self._matches(doc, query):
+                doc.update(update.get("$set", {}))
+                return type("Result", (), {"matched_count": 1, "modified_count": 1})
+        return type("Result", (), {"matched_count": 0, "modified_count": 0})
+
     async def count_documents(self, query: dict[str, Any]) -> int:
         return len(self._match(query))
 

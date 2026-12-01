@@ -115,3 +115,14 @@ class ZapScanConfig:
     session_dir: str | None = None
 
     timeout_seconds: int = 600
+
+    # Extra URLs to request before the active scan. SPAs keep their API
+    # in JS bundles where ZAP's spiders can't see it; the orchestrator
+    # passes endpoints harvested from those bundles so they get attacked.
+    seed_urls: list[str] = field(default_factory=list)
+
+    # Enable the browser-driven DOM XSS active rule (40026). Forces the
+    # AJAX spider on, since the rule needs rendered DOM state.
+    enable_dom_xss: bool = False
+    # Raise active-scan coverage to include ZAP's beta active rules.
+    enable_beta_rules: bool = False

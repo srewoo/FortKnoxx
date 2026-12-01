@@ -98,14 +98,15 @@ async def test_dast_orchestrator_passes_auth_zap_and_schemathesis(monkeypatch):
         return httpx.Response(200, text="ok")
 
     class _FakeZap:
-        async def scan_target(self, target_url, scan_type="baseline", api_spec_path=None, auth_config=None):
+        async def scan_target(self, target_url, scan_type="baseline", api_spec_path=None, auth_config=None, seed_urls=None, enable_dom_xss=False, enable_beta_rules=False):
             assert auth_config["bearer_token"] == "tok-xyz"
             assert api_spec_path == "https://staging.example.com/openapi.json"
             return [{"title": "ZAP Finding", "severity": "medium", "detected_by": "ZAP"}]
 
     class _FakeSchemathesis:
-        async def scan(self, repo_path, base_url=None, spec_path=None):
+        async def scan(self, repo_path, base_url=None, spec_path=None, headers=None):
             assert spec_path == "https://staging.example.com/openapi.json"
+            assert headers == {"Authorization": "Bearer tok-xyz"}
             return [{"title": "Schema 500", "severity": "high", "detected_by": "Schemathesis"}]
 
     db = SimpleNamespace(scans=_MemCol(), vulnerabilities=_MemCol(), webhooks=_MemCol())
@@ -151,3 +152,73 @@ async def test_concurrent_crawler_dedups_parameterized_urls_and_scales():
     # 59 parameterized /items?id=* links collapse into 1 crawl; all 59 /page-* routes are crawled
     assert len(item_urls) == 1
     assert len(pages) == 61
+
+
+def test_csrf_hint_only_for_post_forms_without_token():
+    from services.dast_orchestrator import _post_form_without_csrf_token as f
+
+    assert f('<form method="post" action="/profile"><input name="firstName"></form>')
+    assert not f('<form method="get" role="search"><input name="q"></form>')
+    assert not f('<form method="POST"><input type="hidden" name="_csrf" value="x"></form>')
+    assert not f('<form action="/s"><input name="q"></form>')  # default method is GET
+
+
+@pytest.mark.asyncio
+async def test_run_dast_scan_invokes_nosql_jwt_and_write_probes(monkeypatch):
+    import socket
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        "services.target_guard.socket.getaddrinfo",
+        lambda host, port, *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))],
+    )
+
+    called = {"nosql": False, "jwt": False, "write": False}
+
+    class _P:
+        def __init__(self, key, **kw):
+            self.key = key
+
+        async def probe(self, *a, **k):
+            called[self.key] = True
+            return [{"title": f"{self.key} finding", "severity": "high", "category": "DAST",
+                     "url": "https://staging.example.com/x", "file_path": "/x", "detected_by": self.key,
+                     "runtime_verified": True, "cwe": "CWE-943", "owasp_category": "A03"}]
+
+    monkeypatch.setattr("engines.specialized.nosql_probe.NoSqlProbe",
+                        lambda **kw: _P("nosql"), raising=True)
+    monkeypatch.setattr("engines.specialized.jwt_probe.JwtProbe",
+                        lambda **kw: _P("jwt"), raising=True)
+    monkeypatch.setattr("engines.specialized.write_access_probe.WriteAccessProbe",
+                        lambda **kw: _P("write"), raising=True)
+    monkeypatch.setattr("engines.specialized.write_access_probe.collections_from_templates",
+                        lambda t: ["/api/Feedbacks"], raising=True)
+
+    async def _no_harvest(url, headers, client):
+        return ["/api/Feedbacks", "/api/Feedbacks/{id}"]
+
+    monkeypatch.setattr("services.dast_orchestrator._harvest_templates", _no_harvest)
+
+    def handler(request):
+        return httpx.Response(200, text="home")
+
+    db = SimpleNamespace(scans=_MemCol(), vulnerabilities=_MemCol(), webhooks=_MemCol())
+    db.scans.docs.append({"id": "s-probes", "repo_id": "r1", "status": "queued"})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        await run_dast_scan(
+            db, scan_id="s-probes", repo_id="r1", target_url="https://staging.example.com",
+            auth_config={"bearer_token": "a"}, secondary_auth_config={"bearer_token": "b"},
+            enable_nosql=True, enable_jwt_tampering=True, enable_write_access=True,
+            http_client=client)
+    assert called == {"nosql": True, "jwt": True, "write": True}
+    stored = {f["detected_by"] for f in db.vulnerabilities.docs}
+    assert {"nosql", "jwt", "write"} <= stored  # findings survived the evidence gate
+
+
+def test_get_form_endpoints_builds_param_urls_and_skips_post_forms():
+    from services.dast_orchestrator import _get_form_endpoints
+
+    html = ('<form action="/allocations/2" method="get"><input name="threshold"></form>'
+            '<form action="/profile" method="post"><input name="firstName"></form>')
+    urls = _get_form_endpoints("http://app/dashboard", html)
+    assert urls == ["http://app/allocations/2?threshold=1"]

@@ -78,6 +78,55 @@ test. Business-logic, access-control and data-file flaws (e.g. guessable
 security answers, hidden routes) are not statically detectable and are
 listed as misses in the full-scope recall (8/22 and 9/17).
 
+#### Live applications (DAST: ZAP + Nuclei + Schemathesis + multi-role probe)
+
+`POST /api/scans/{repo_id}/dast` against running apps in Docker (Colima),
+two logged-in test users, scored against ground truth fixed before scanning.
+Tier A = what an authenticated generic scanner should find; Tier B = needs
+business/role knowledge (forged writes, JWT forgery, XXE upload, CSRF flows…).
+
+| App | Tier A recall | Tier B recall | Main-list precision (TP / TP+hardening) | High-severity findings real |
+| --- | --- | --- | --- | --- |
+| Juice Shop v19.1.1 — *dev set* (shipped build) | 0/10 | 0/16 | 0% / 50% (4 findings) | — |
+| Juice Shop v19.1.1 — *dev set* (fixed, 2 runs) | 3–4/10 | 1/16 | 35% / 81% | 3/4 |
+| Juice Shop v19.1.1 — *dev set* (+ extra probes) | 3/10 | 2/16 | — | — |
+| NodeGoat — *held out* | 7/10 (8 incl. review) | 0/6 | 37% / 90% | 7/8 |
+| NodeGoat — *held out* (+ extra probes) | 8/10 (9 incl. review) | 0/6 | — | — |
+
+Juice Shop independently confirmed five exploits during the scan (its own
+challenge tracker marked *View Basket*, *Confidential Document*, *Exposed
+Metrics*, *Error Handling*, *Deluxe Fraud* solved) — the basket IDOR came from
+the multi-role prober reading another user's basket. ZAP's active scan is
+nondeterministic: login SQLi was found in one of two runs.
+
+As shipped, live scanning could not run at all: no API registered a target
+URL (every scan was rejected), Swagger-UI HTML was treated as a spec and
+crashed ZAP, ZAP's work dir wasn't mountable under Docker Desktop/Colima,
+the hard timeout (10 min) was shorter than ZAP's own budget (60 min),
+bearer/cookie auth never reached ZAP, the recon endpoint never ran Nuclei,
+and the Schemathesis wrapper used removed CLI flags.
+
+Extra opt-in live detectors (flags on `POST /api/scans/{repo_id}/dast`), each
+fires only when it has a control so permissive apps don't yield false positives:
+
+* `enable_write_access` — `WriteAccessProbe`: creates a resource as user A,
+  then checks whether user B can PUT/DELETE it or forge the owner field on
+  create (CWE-639/915). Benign payloads, self-cleaning. Found **6 real issues**
+  on Juice Shop incl. cross-user product tampering (`PUT /api/Products`).
+* `enable_nosql` — `NoSqlProbe`: Mongo-operator injection (`[$ne]`, `[$gt]`,
+  `$where`, `{$ne:null}` login bypass) into query params, discovered GET
+  search forms, and login JSON, each with a baseline (CWE-943). Caught
+  NodeGoat's held-out `$where` sink (N9).
+* `enable_jwt_tampering` — `JwtProbe`: forges `alg=none` and cracks weak HS256
+  keys, replayed against an endpoint proven to require auth (CWE-347/326).
+* `enable_dom_xss` — ZAP's browser-driven DOM XSS rule (40026) + forced AJAX
+  spider.
+* ZAP findings are relabelled from the authoritative plugin-id map, so a
+  code-injection finding is no longer mis-reported as SQL injection.
+
+Remaining gaps: reflected/DOM XSS on some SPA sinks, SSRF, XXE upload,
+session fixation, and business logic.
+
 Before this work the shipped product scored ~0 on all of the above: its
 pinned Semgrep could no longer parse the rule registry and every SAST scan
 silently returned zero results (see Troubleshooting).
@@ -275,6 +324,32 @@ provide it. Toggle them on in Settings, then supply:
 Secrets (LLM keys, cloud creds, kubeconfig) are read from the encrypted API-key
 store or ambient environment — never stored in `scanner_settings`. Enabling a
 scanner without its context is safe: it logs a skip and the scan continues.
+
+### Live DAST against a running app
+
+```bash
+# 1. Register the live URL for a repo (private IPs need explicit opt-in; loopback is always refused)
+curl -X PUT  $API/repositories/$REPO/dast-target -H "Authorization: Bearer $TOKEN" \
+     -d '{"target_url":"http://192.168.0.49:3000","allow_private":true}'
+# 2. Scan with two test users (bearer_token or cookie) so the multi-role IDOR probe can run
+curl -X POST $API/scans/$REPO/dast -H "Authorization: Bearer $TOKEN" -d '{
+  "profile":"full","enable_zap":true,"enable_nuclei":true,"enable_schemathesis":true,
+  "allow_private":true,
+  "auth_config":{"bearer_token":"<user A>"}, "secondary_auth_config":{"bearer_token":"<user B>"}}'
+```
+
+* ZAP runs in Docker (`ghcr.io/zaproxy/zaproxy:stable`); its work dir lives in
+  `~/.fortknoxx/zap-work` (override `FORTKNOXX_ZAP_WORKDIR`) because Docker
+  Desktop/Colima only share the home directory. Hard timeout:
+  `FORTKNOXX_ZAP_TIMEOUT_SECONDS` (default 1800); the active-scan budget is
+  derived from it so a report is always written.
+* API endpoints are harvested from the app's JS bundles and fed to both ZAP
+  (as seed requests) and the multi-role prober.
+* Schemathesis 4.x: install into `backend/.tools/schemathesis` (see
+  `scanners/schemathesis_scanner.py`) or set `FORTKNOXX_SCHEMATHESIS_BIN`.
+* Nuclei: `brew install nuclei`; templates from `~/nuclei-templates`
+  (override `FORTKNOXX_NUCLEI_TEMPLATES`), restricted to the safe allowlist
+  in `services/recon_guard.py`.
 
 ---
 

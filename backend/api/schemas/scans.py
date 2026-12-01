@@ -63,6 +63,13 @@ class Vulnerability(BaseModel):
     # Evidence gate: "needs_review" for heuristic / location-less findings.
     triage_tier: str | None = None
     review_reason: str | None = None
+    # Runtime (DAST) evidence: without these a ZAP/Nuclei finding cannot be
+    # reproduced from the API — they were silently dropped by extra="ignore".
+    url: str | None = None
+    method: str | None = None
+    param: str | None = None
+    evidence: str | None = None
+    runtime_verified: bool | None = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     @field_validator("cwe", mode="before")

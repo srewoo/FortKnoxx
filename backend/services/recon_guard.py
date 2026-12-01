@@ -15,7 +15,7 @@ ALLOWED_NUCLEI_TEMPLATE_PREFIXES: tuple[str, ...] = (
 def validate_nuclei_templates(templates: list[str] | None) -> list[str]:
     """Ensure requested Nuclei templates are non-destructive and allowlisted."""
     if not templates:
-        return ["http/technologies/", "http/misconfiguration/"]
+        return ["http/technologies/", "http/misconfiguration/", "http/exposures/"]
 
     validated: list[str] = []
     for tpl in templates:

@@ -175,3 +175,12 @@ def test_review_tier_is_excluded_by_default_and_served_separately(client, fake_d
     both = client.get("/api/vulnerabilities/scan-1?include_review=true").json()
     assert {v["id"] for v in both} == {"v-real", "v-lead"}
     assert [v["id"] for v in client.get("/api/vulnerabilities/repo/repo-1").json()] == ["v-real"]
+
+
+def test_should_return_dast_reproduction_evidence(client, fake_db):
+    _seed_vuln(fake_db, id="d1", detected_by="zap_dast", url="http://app/contributions",
+               method="POST", param="preTax", evidence="HTTP/1.1 500", runtime_verified=True)
+    body = client.get("/api/vulnerabilities/scan-1").json()
+    row = next(v for v in body if v["id"] == "d1")
+    assert (row["url"], row["method"], row["param"], row["evidence"]) == (
+        "http://app/contributions", "POST", "preTax", "HTTP/1.1 500")

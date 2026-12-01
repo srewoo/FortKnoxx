@@ -21,10 +21,12 @@ import logging
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 
 from api import deps
 from api.schemas import Repository
 from services.audit_writer import record_audit
+from services.target_guard import TargetGuardError, validate_target_url
 
 router = APIRouter(tags=["repositories"])
 logger = logging.getLogger(__name__)
@@ -71,6 +73,40 @@ async def get_repository(
     if isinstance(repo.get("created_at"), str):
         repo["created_at"] = datetime.fromisoformat(repo["created_at"])
     return repo
+
+
+class DastTargetRequest(BaseModel):
+    target_url: str = Field(min_length=8, max_length=2048)
+    allow_private: bool = False
+    openapi_url: str | None = Field(default=None, max_length=2048)
+
+
+@router.put("/repositories/{repo_id}/dast-target")
+async def set_dast_target(
+    repo_id: str,
+    payload: DastTargetRequest,
+    db=Depends(deps.get_db),
+) -> dict:
+    """Register the live URL that DAST scans of this repository may hit.
+
+    Without this the DAST guard compared every target against the repo's
+    git host (github.com) and rejected all real applications.
+    """
+    repo = await db.repositories.find_one({"id": repo_id}, {"_id": 0, "id": 1})
+    if not repo:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    try:
+        verified = validate_target_url(payload.target_url, allow_private=payload.allow_private)
+        spec = (
+            validate_target_url(payload.openapi_url, allow_private=payload.allow_private)
+            if payload.openapi_url
+            else None
+        )
+    except TargetGuardError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    update = {"target_url": verified, "allow_private_dast": payload.allow_private, "openapi_url": spec}
+    await db.repositories.update_one({"id": repo_id}, {"$set": update})
+    return {"repo_id": repo_id, **update}
 
 
 @router.delete("/repositories/{repo_id}")

@@ -29,16 +29,30 @@ CANDIDATE_PATHS = (
 )
 
 
-def _looks_like_spec(content_type: str, body: str) -> bool:
-    """Cheap heuristic — avoid full YAML/JSON parsing in the hot path."""
-    if not body:
+def is_openapi_document(body: str) -> bool:
+    """True only for a parsed OpenAPI/Swagger document.
+
+    A substring sniff accepted Swagger-UI HTML pages (which mention
+    "swagger"), and the scanner then tried to load HTML as a spec.
+    """
+    if not body or body.lstrip().startswith("<"):
         return False
-    head = body[:512].lower()
-    if "openapi" in head or "swagger" in head:
-        return True
-    # Some specs only declare the version inside `info:`; fall back to
-    # MIME type when the head sniff misses it.
-    return "yaml" in content_type or "json" in content_type and "paths" in head
+    try:
+        import json
+
+        doc = json.loads(body)
+    except ValueError:
+        try:
+            import yaml
+
+            doc = yaml.safe_load(body)
+        except Exception:  # noqa: BLE001 — any parse failure means "not a spec"
+            return False
+    return isinstance(doc, dict) and isinstance(doc.get("openapi") or doc.get("swagger"), (str, int, float))
+
+
+def _looks_like_spec(content_type: str, body: str) -> bool:  # kept for callers/tests
+    return is_openapi_document(body)
 
 
 async def _probe(client: httpx.AsyncClient, base_url: str, path: str) -> str | None:

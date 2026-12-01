@@ -53,10 +53,21 @@ def review_reason(finding: dict[str, Any]) -> str | None:
             return why
     if finding.get("detected_by") in HEURISTIC_ENGINES:
         return "heuristic engine without runtime verification"
+    if _is_runtime(finding):
+        # DAST findings are located by URL, not by source line.
+        if str(finding.get("severity") or "").lower() == "info":
+            return "informational alert (no vulnerability claimed)"
+        return None
     line = finding.get("line_start") or 0
     if line <= 1 and not str(finding.get("code_snippet") or "").strip():
         return "no source location (file-level claim)"
     return None
+
+
+def _is_runtime(finding: dict[str, Any]) -> bool:
+    path = str(finding.get("file_path") or "")
+    return bool(finding.get("url")) or path.startswith(("http://", "https://")) or \
+        str(finding.get("category") or "") in ("DAST", "api-contract")
 
 
 def apply_evidence_gate(findings: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:

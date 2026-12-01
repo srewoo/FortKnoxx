@@ -102,3 +102,82 @@ async def scan(repo_path: str) -> List[Dict]:
     except Exception as e:
         logger.error(f"Nuclei scan failed: {str(e)}")
         return []
+
+
+def _templates_root() -> str:
+    return os.environ.get("FORTKNOXX_NUCLEI_TEMPLATES") or os.path.expanduser("~/nuclei-templates")
+
+
+def _nuclei_binary() -> str | None:
+    import shutil
+
+    return shutil.which("nuclei") or next(
+        (p for p in ("/usr/local/bin/nuclei", "/opt/homebrew/bin/nuclei") if os.path.exists(p)), None
+    )
+
+
+def _live_finding(raw: Dict, target_url: str) -> Dict:
+    from urllib.parse import urlparse
+
+    info = raw.get("info", {}) or {}
+    classification = info.get("classification") or {}
+    cwe_ids = classification.get("cwe-id") or []
+    matched = raw.get("matched-at") or raw.get("url") or target_url
+    path = urlparse(matched).path or "/"
+    severity = (info.get("severity") or "info").lower()
+    return {
+        "title": info.get("name", "Nuclei finding"),
+        "description": info.get("description", ""),
+        "severity": "info" if severity == "unknown" else severity,
+        "file_path": path.rstrip("/") or "/",
+        "url": matched,
+        "line_start": 1,
+        "line_end": 1,
+        "detected_by": "nuclei",
+        "category": "DAST",
+        "type": raw.get("template-id", ""),
+        "template_id": raw.get("template-id", ""),
+        "matcher_name": raw.get("matcher-name", ""),
+        "evidence": ", ".join(raw.get("extracted-results") or [])[:200],
+        "cwe": cwe_ids[0].upper() if cwe_ids else None,
+        "owasp_category": "A05:2021 - Security Misconfiguration",
+    }
+
+
+async def scan_url(target_url: str, templates: List[str], *, timeout_s: int = 600) -> List[Dict]:
+    """Run allowlisted Nuclei templates against a LIVE target.
+
+    ``scan()`` above only ever pointed Nuclei at a repo directory, so the
+    "recon" scan type validated templates and then never sent a request.
+    ``templates`` must already be validated by ``services.recon_guard``.
+    """
+    import asyncio
+
+    binary = _nuclei_binary()
+    if not binary:
+        logger.error("Nuclei not installed — live recon skipped")
+        return []
+    root = _templates_root()
+    cmd = [binary, "-u", target_url, "-jsonl", "-silent", "-disable-update-check",
+           "-rate-limit", "50", "-timeout", "5", "-severity", "info,low,medium,high,critical"]
+    for tpl in templates:
+        cmd += ["-t", os.path.join(root, tpl)]
+    proc = await asyncio.create_subprocess_exec(
+        *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+    )
+    try:
+        out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout_s)
+    except asyncio.TimeoutError:
+        proc.kill()
+        logger.error("Nuclei live scan timed out after %ss", timeout_s)
+        return []
+    if proc.returncode != 0:
+        logger.error("Nuclei exited %s: %s", proc.returncode, err.decode(errors="replace")[-1000:])
+    findings = []
+    for line in out.decode(errors="replace").splitlines():
+        try:
+            findings.append(_live_finding(json.loads(line), target_url))
+        except json.JSONDecodeError:
+            continue
+    logger.info("Nuclei live scan produced %d findings", len(findings))
+    return findings

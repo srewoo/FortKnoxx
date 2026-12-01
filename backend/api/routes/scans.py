@@ -88,6 +88,13 @@ class GuardedDastScanRequest(BaseModel):
     secondary_auth_config: dict[str, Any] | None = None
     probe_paths: list[str] | None = None
     enable_zap: bool = False
+    enable_nuclei: bool = False
+    enable_schemathesis: bool = False
+    enable_dom_xss: bool = False
+    enable_nosql: bool = False
+    enable_jwt_tampering: bool = False
+    enable_write_access: bool = False
+    nuclei_templates: list[str] | None = None
 
 
 class VerifyFindingRequest(BaseModel):
@@ -172,6 +179,8 @@ async def start_guarded_dast_scan(
             payload.target_url,
             allow_private=payload.allow_private,
         )
+        if payload.enable_nuclei:
+            validate_nuclei_templates(payload.nuclei_templates)
     except TargetGuardError as exc:
         msg = str(exc)
         status_code = 404 if "not registered" in msg else 400
@@ -201,6 +210,14 @@ async def start_guarded_dast_scan(
         secondary_auth_config=payload.secondary_auth_config,
         probe_paths=payload.probe_paths,
         enable_zap=payload.enable_zap,
+        enable_nuclei=payload.enable_nuclei,
+        enable_schemathesis=payload.enable_schemathesis,
+        enable_dom_xss=payload.enable_dom_xss,
+        enable_nosql=payload.enable_nosql,
+        enable_jwt_tampering=payload.enable_jwt_tampering,
+        enable_write_access=payload.enable_write_access,
+        templates=payload.nuclei_templates,
+        openapi_url=repo.get("openapi_url"),
         allow_private=payload.allow_private,
     )
     return {

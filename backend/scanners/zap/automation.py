@@ -40,13 +40,18 @@ logger = logging.getLogger(__name__)
 # --------------------------------------------------------------------------- helpers
 
 
+# Requesting these ends the injected session and silently turns the rest
+# of an authenticated scan into an anonymous one.
+_SESSION_KILLERS = [".*/(logout|signout|sign-out|log-out)([/?#].*)?$"]
+
+
 def _context_dict(target_url: str, auth: AuthConfig | None, spider: SpiderConfig) -> dict[str, Any]:
     """Build the AF ``contexts[0]`` block — scope + auth + users."""
     ctx: dict[str, Any] = {
         "name": "fortknoxx",
         "urls": [target_url],
         "includePaths": list(spider.scope_includes) or [f"{target_url}.*"],
-        "excludePaths": list(spider.scope_excludes),
+        "excludePaths": list(spider.scope_excludes) + _SESSION_KILLERS,
     }
 
     if not auth or not auth.is_set:
@@ -74,26 +79,9 @@ def _context_dict(target_url: str, auth: AuthConfig | None, spider: SpiderConfig
         }]
         return ctx
 
-    if auth.jwt:
-        # JWT is a "static" header; ZAP calls this script-based auth.
-        # We use a built-in HTTP header script so the YAML stays portable.
-        ctx["authentication"] = {
-            "method": "script",
-            "parameters": {
-                "scriptName": "fortknoxx-jwt-header.js",
-                "scriptEngine": "Oracle Nashorn",
-            },
-            "verification": _verification_block(None, None),
-        }
-        ctx["users"] = [{
-            "name": "primary",
-            "credentials": {
-                "header": auth.jwt.header,
-                "value": f"{auth.jwt.scheme} {auth.jwt.token}",
-            },
-        }]
-        return ctx
-
+    # JWT / static bearer tokens are injected by a ``replacer`` job (see
+    # ``_replacer_job``), not by context authentication: ZAP's stable image
+    # ships no Nashorn engine, so the old header script never ran.
     if auth.oauth_client_credentials:
         cc = auth.oauth_client_credentials
         ctx["authentication"] = {
@@ -127,12 +115,44 @@ def _verification_block(logged_in_regex: str | None, logged_out_regex: str | Non
     return block
 
 
-def _spider_job(spider: SpiderConfig) -> dict[str, Any]:
+def _zap_user(auth: AuthConfig | None) -> str | None:
+    """ZAP user name for jobs, only when the context actually defines one.
+
+    Referencing an undefined user makes every AF job fail, which is what
+    unauthenticated and JWT scans used to do.
+    """
+    if auth and (auth.form or auth.oauth_client_credentials):
+        return "primary"
+    return None
+
+
+def _with_user(params: dict[str, Any], user: str | None) -> dict[str, Any]:
+    if user:
+        params["user"] = user
+    return params
+
+
+def _replacer_job(auth: AuthConfig | None) -> dict[str, Any] | None:
+    if not auth or not auth.jwt:
+        return None
+    return {
+        "type": "replacer",
+        "parameters": {"deleteAllRules": True},
+        "rules": [{
+            "description": "fortknoxx-auth-header",
+            "matchType": "req_header",
+            "matchString": auth.jwt.header,
+            "matchRegex": False,
+            "replacementString": f"{auth.jwt.scheme} {auth.jwt.token}".strip(),
+        }],
+    }
+
+
+def _spider_job(spider: SpiderConfig, user: str | None = None) -> dict[str, Any]:
     return {
         "type": "spider",
-        "parameters": {
+        "parameters": _with_user({
             "context": "fortknoxx",
-            "user": "primary",
             "url": "",  # use context's urls
             "maxDuration": spider.max_duration_minutes,
             "maxDepth": spider.max_depth,
@@ -140,59 +160,105 @@ def _spider_job(spider: SpiderConfig) -> dict[str, Any]:
             "threadCount": spider.threads,
             "userAgent": spider.user_agent,
             "requestWaitTime": spider.request_wait_ms,
-        },
+        }, user),
     }
 
 
-def _ajax_spider_job(spider: SpiderConfig) -> dict[str, Any]:
+def _ajax_spider_job(spider: SpiderConfig, user: str | None = None) -> dict[str, Any]:
     return {
         "type": "spiderAjax",
-        "parameters": {
+        "parameters": _with_user({
             "context": "fortknoxx",
-            "user": "primary",
             "browserId": spider.ajax_browser,
             "maxDuration": spider.ajax_max_duration_minutes,
             "maxCrawlDepth": spider.ajax_max_crawl_depth,
             "numberOfBrowsers": 1,
-            "runOnlyIfModern": True,
-        },
+            "runOnlyIfModern": False,
+        }, user),
     }
 
 
-def _openapi_job(openapi: OpenApiConfig, resolved_spec_url: str | None) -> dict[str, Any] | None:
+def _openapi_job(
+    openapi: OpenApiConfig, resolved_spec_url: str | None, user: str | None = None
+) -> dict[str, Any] | None:
     if openapi.spec_path:
         return {
             "type": "openapi",
-            "parameters": {
+            "parameters": _with_user({
                 "apiFile": "/zap/wrk/openapi-spec",   # mounted into the container
                 "context": "fortknoxx",
-                "user": "primary",
-            },
+            }, user),
         }
     spec_url = openapi.spec_url or resolved_spec_url
     if spec_url:
         return {
             "type": "openapi",
-            "parameters": {
-                "apiUrl": spec_url,
-                "context": "fortknoxx",
-                "user": "primary",
-            },
+            "parameters": _with_user({"apiUrl": spec_url, "context": "fortknoxx"}, user),
         }
     return None
 
 
-def _active_scan_job() -> dict[str, Any]:
-    return {
-        "type": "activeScan",
-        "parameters": {
-            "context": "fortknoxx",
-            "user": "primary",
-            "policy": "Default Policy",
-            "maxRuleDurationInMins": 5,
-            "maxScanDurationInMins": 60,
-        },
+# ZAP active-rule ids we explicitly turn on for high-signal classes.
+_DOM_XSS_RULE = 40026
+_INJECTION_BETA_RULES = (
+    40026,  # Cross Site Scripting (DOM Based)
+    90019,  # Server Side Code Injection
+    90020,  # Remote OS Command Injection
+    90035, 90036,  # Server Side Template Injection (+ blind)
+    90034,  # Server Side Request Forgery
+    40003,  # CRLF Injection
+    40042,  # Spring4Shell
+)
+
+
+def _active_scan_job(
+    user: str | None = None,
+    max_minutes: int = 60,
+    *,
+    enable_dom_xss: bool = False,
+    enable_beta_rules: bool = False,
+) -> dict[str, Any]:
+    params = _with_user({
+        "context": "fortknoxx",
+        "policy": "Default Policy",
+        "maxRuleDurationInMins": max(1, min(5, max_minutes // 4)),
+        "maxScanDurationInMins": max_minutes,
+    }, user)
+    job: dict[str, Any] = {"type": "activeScan", "parameters": params}
+    rules: list[dict[str, Any]] = []
+    if enable_beta_rules:
+        # Raise the whole policy's coverage, then force the key rules on.
+        params["defaultThreshold"] = "Medium"
+        for rid in _INJECTION_BETA_RULES:
+            rules.append({"id": rid, "strength": "High", "threshold": "Low"})
+    if enable_dom_xss and not any(r["id"] == _DOM_XSS_RULE for r in rules):
+        rules.append({"id": _DOM_XSS_RULE, "strength": "High", "threshold": "Low"})
+    if rules:
+        job["policyDefinition"] = {"rules": rules}
+    return job
+
+
+def active_scan_budget_minutes(config: ZapScanConfig, spa: bool) -> int:
+    """Fit the active scan inside the caller's hard timeout.
+
+    The runner kills ZAP at ``timeout_seconds``; a killed ZAP writes no
+    report, so every job must finish (with ~5 min slack for start-up,
+    passive wait and reporting) before that.
+    """
+    crawl = config.spider.max_duration_minutes
+    if spa or config.spider.enable_ajax_spider:
+        crawl += config.spider.ajax_max_duration_minutes
+    return max(2, config.timeout_seconds // 60 - crawl - 5)
+
+
+def _requestor_job(urls: list[str], user: str | None) -> dict[str, Any]:
+    job: dict[str, Any] = {
+        "type": "requestor",
+        "requests": [{"url": u, "method": "GET"} for u in urls[:300]],
     }
+    if user:
+        job["parameters"] = {"user": user}
+    return job
 
 
 def _passive_scan_config_job() -> dict[str, Any]:
@@ -232,21 +298,33 @@ def build_automation_plan(
     The caller serialises it to YAML — kept as a pure function so tests
     can assert on the structure without parsing YAML.
     """
+    user = _zap_user(config.auth)
     jobs: list[dict] = [_passive_scan_config_job()]
+    if (replacer := _replacer_job(config.auth)):
+        jobs.append(replacer)
 
     # OpenAPI runs *before* the spider so spec-derived URLs seed the
     # context, then the spider fans out from there.
-    if (job := _openapi_job(config.openapi, resolved_openapi_url)):
+    if (job := _openapi_job(config.openapi, resolved_openapi_url, user)):
         jobs.append(job)
 
     if config.scan_type in ("baseline", "full", "combined"):
-        jobs.append(_spider_job(config.spider))
-        if config.spider.enable_ajax_spider or spa_detected:
-            jobs.append(_ajax_spider_job(config.spider))
+        jobs.append(_spider_job(config.spider, user))
+        # The DOM XSS rule needs rendered DOM state, so the AJAX spider must run.
+        if config.spider.enable_ajax_spider or spa_detected or config.enable_dom_xss:
+            jobs.append(_ajax_spider_job(config.spider, user))
+
+    if config.seed_urls:
+        jobs.append(_requestor_job(config.seed_urls, user))
 
     # Baseline = passive only; full/combined/api also actively probe.
     if config.scan_type in ("full", "combined", "api"):
-        jobs.append(_active_scan_job())
+        jobs.append(_active_scan_job(
+            user,
+            active_scan_budget_minutes(config, spa_detected or config.enable_dom_xss),
+            enable_dom_xss=config.enable_dom_xss,
+            enable_beta_rules=config.enable_beta_rules,
+        ))
 
     jobs.append(_passive_scan_wait_job())
     jobs.append(_report_job(report_dir))

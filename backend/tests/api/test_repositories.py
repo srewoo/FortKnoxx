@@ -114,3 +114,36 @@ def test_delete_cascades_scans_and_findings(client, fake_db):
 
     # Caller-visible state: nothing left for repo-1 anywhere.
     assert client.get("/api/repositories/repo-1").status_code == 404
+
+
+def test_should_register_dast_target_for_existing_repo(client, fake_db):
+    _seed_repo(fake_db)
+    resp = client.put(
+        "/api/repositories/repo-1/dast-target",
+        json={"target_url": "http://10.0.0.5:3000", "allow_private": True},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["target_url"].startswith("http://10.0.0.5:3000")
+    assert body["allow_private_dast"] is True
+    assert fake_db.repositories._docs[0]["target_url"] == body["target_url"]
+
+
+def test_should_reject_private_dast_target_without_opt_in(client, fake_db):
+    _seed_repo(fake_db)
+    resp = client.put("/api/repositories/repo-1/dast-target", json={"target_url": "http://10.0.0.5:3000"})
+    assert resp.status_code == 400
+
+
+def test_should_reject_loopback_dast_target_even_with_opt_in(client, fake_db):
+    _seed_repo(fake_db)
+    resp = client.put(
+        "/api/repositories/repo-1/dast-target",
+        json={"target_url": "http://127.0.0.1:3000", "allow_private": True},
+    )
+    assert resp.status_code == 400
+
+
+def test_should_404_dast_target_for_unknown_repo(client):
+    resp = client.put("/api/repositories/nope/dast-target", json={"target_url": "https://app.example.com"})
+    assert resp.status_code == 404

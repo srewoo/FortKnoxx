@@ -73,3 +73,11 @@ def test_legacy_dedup_keeps_distinct_rules_sharing_a_cwe():
     b = _create_fingerprint({**base, "category": "express-cookie-session-default-name"})
     c = _create_fingerprint({**base, "line_start": 79, "category": "express-cookie-session-no-secure"})
     assert a != b and a == c
+
+
+def test_should_keep_dast_findings_located_by_url_and_hold_back_info_alerts():
+    dast = {"detected_by": "zap_dast", "category": "DAST", "url": "http://app/rest/user/login", "line_start": 1}
+    assert review_reason({**dast, "severity": "high"}) is None
+    assert review_reason({**dast, "severity": "info"}) == "informational alert (no vulnerability claimed)"
+    prober = {"detected_by": "MultiRoleProber", "file_path": "http://app/rest/basket/1", "line_start": 1, "severity": "high"}
+    assert review_reason(prober) is None

@@ -39,6 +39,7 @@ from .zap import (
     discover_openapi_spec_url,
 )
 from .zap.automation import build_automation_plan, render_yaml
+from .zap.plugin_map import canonical_for_plugin
 
 logger = logging.getLogger(__name__)
 
@@ -64,12 +65,25 @@ class ZAPDastScanner:
         scan_type: str = "baseline",
         api_spec_path: str | None = None,
         auth_config: dict | AuthConfig | None = None,
+        seed_urls: list[str] | None = None,
+        enable_dom_xss: bool = False,
+        enable_beta_rules: bool = False,
     ) -> list[dict]:
+        # Discovery hands us spec *URLs*; only local files may be mounted.
+        is_url = bool(api_spec_path) and urlparse(api_spec_path).scheme in ("http", "https")
         config = ZapScanConfig(
             target_url=target_url,
             scan_type=scan_type,
-            openapi=OpenApiConfig(spec_path=api_spec_path, auto_discover=api_spec_path is None),
+            openapi=OpenApiConfig(
+                spec_path=None if is_url else api_spec_path,
+                spec_url=api_spec_path if is_url else None,
+                auto_discover=api_spec_path is None,
+            ),
             auth=_coerce_auth(auth_config),
+            timeout_seconds=_timeout_seconds(),
+            seed_urls=list(seed_urls or []),
+            enable_dom_xss=enable_dom_xss,
+            enable_beta_rules=enable_beta_rules,
         )
         return await self.scan_with_config(config)
 
@@ -93,9 +107,14 @@ class ZAPDastScanner:
         ):
             resolved_spec_url = await discover_openapi_spec_url(config.target_url)
 
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_work_root()) as tmpdir:
             workdir = Path(tmpdir)
+            # ZAP runs as uid 1000 inside the container and must write
+            # its report here; the private 0700 parent keeps it from
+            # other local users.
+            os.chmod(workdir, 0o777)
             (workdir / "session").mkdir(exist_ok=True)
+            os.chmod(workdir / "session", 0o777)
 
             # Mount the user's persisted session dir into the container if
             # they specified one. Otherwise we still write into the temp
@@ -131,11 +150,18 @@ class ZAPDastScanner:
                     stderr=asyncio.subprocess.PIPE,
                 )
                 try:
-                    await asyncio.wait_for(proc.communicate(), timeout=config.timeout_seconds)
+                    stdout, stderr = await asyncio.wait_for(
+                        proc.communicate(), timeout=config.timeout_seconds
+                    )
                 except asyncio.TimeoutError:
                     proc.kill()
-                    logger.warning("ZAP scan timed out after %ss", config.timeout_seconds)
-                    return []
+                    logger.error("ZAP scan timed out after %ss", config.timeout_seconds)
+                    return _parse_report(workdir / "zap-report.json")
+                logger.info("ZAP output (tail): %s", (stdout or b"").decode(errors="replace")[-3000:])
+                if proc.returncode not in (0, 1, 2):
+                    logger.error(
+                        "ZAP exited %s: %s", proc.returncode, (stderr or b"").decode(errors="replace")[-2000:]
+                    )
             except Exception as exc:
                 logger.error("ZAP scan invocation failed: %s", exc)
                 return []
@@ -146,15 +172,13 @@ class ZAPDastScanner:
 
     @staticmethod
     def _write_auth_scripts(workdir: Path, auth: AuthConfig | None) -> None:
-        """Drop the JWT / OAuth helper scripts into the work dir.
+        """Drop the OAuth helper script into the work dir.
 
         ZAP picks these up because the AF YAML references them by name
         and the Nashorn engine searches ``/zap/wrk/`` first.
         """
         if not auth:
             return
-        if auth.jwt:
-            (workdir / "fortknoxx-jwt-header.js").write_text(_JWT_SCRIPT)
         if auth.oauth_client_credentials:
             (workdir / "fortknoxx-oauth-cc.js").write_text(_OAUTH_CC_SCRIPT)
 
@@ -179,6 +203,12 @@ def _coerce_auth(value: dict | AuthConfig | None) -> AuthConfig | None:
     )
 
     auth = AuthConfig()
+    if token := value.get("bearer_token"):
+        # Shape used by the DAST orchestrator and MultiRoleProber.
+        auth.jwt = JwtAuthConfig(token=str(token))
+    elif cookie := value.get("cookie"):
+        # Session-cookie apps: inject the operator's logged-in cookie.
+        auth.jwt = JwtAuthConfig(token=str(cookie), header="Cookie", scheme="")
     if jwt := value.get("jwt"):
         auth.jwt = JwtAuthConfig(**jwt)
     if form := value.get("form"):
@@ -186,6 +216,23 @@ def _coerce_auth(value: dict | AuthConfig | None) -> AuthConfig | None:
     if cc := value.get("oauth_client_credentials"):
         auth.oauth_client_credentials = OAuthClientCredentialsConfig(**cc)
     return auth if auth.is_set else None
+
+
+def _timeout_seconds() -> int:
+    return int(os.environ.get("FORTKNOXX_ZAP_TIMEOUT_SECONDS", "1800"))
+
+
+def _work_root() -> str:
+    """Directory the Docker VM can bind-mount.
+
+    Docker Desktop and Colima share the user's home directory but not
+    macOS's ``/var/folders`` temp dir, so a default ``TemporaryDirectory``
+    mounted as an empty folder and ZAP never found its plan.
+    """
+    root = Path(os.environ.get("FORTKNOXX_ZAP_WORKDIR") or Path.home() / ".fortknoxx" / "zap-work")
+    root.mkdir(parents=True, exist_ok=True)
+    os.chmod(root, 0o700)
+    return str(root)
 
 
 async def _docker_available() -> bool:
@@ -234,8 +281,14 @@ async def _looks_like_spa(target_url: str) -> bool:
     body = resp.text or ""
     if len(body) > 200_000:
         return False
-    has_root_div = 'id="root"' in body or 'id="app"' in body or 'id="__next"' in body
-    bundle_ref = ".js" in body and ("/static/" in body or "/_next/" in body or "/assets/" in body)
+    has_root_div = (
+        'id="root"' in body or 'id="app"' in body or 'id="__next"' in body
+        or "<app-root" in body or "ng-version" in body
+    )
+    bundle_ref = ".js" in body and (
+        "/static/" in body or "/_next/" in body or "/assets/" in body
+        or "main." in body or "runtime." in body
+    )
     return has_root_div and bundle_ref
 
 
@@ -256,13 +309,23 @@ def _parse_report(report_path: Path) -> list[dict]:
     for site in data.get("site", []):
         for alert in site.get("alerts", []):
             severity = _RISK_TO_SEVERITY.get(str(alert.get("riskcode", "0")), "info")
-            cwe = _normalise_cwe(alert.get("cweid"))
+            name = alert.get("name", "Unknown")
+            # Feature 5: trust the plugin id over the (sometimes wrong/generic)
+            # alert name and ZAP's occasionally-zero cweid.
+            canonical = canonical_for_plugin(alert.get("pluginid"), alert.get("alertRef"))
+            zap_cwe = _normalise_cwe(alert.get("cweid"))
+            if canonical:
+                vuln_type, cwe, owasp = canonical
+                corrected = zap_cwe is not None and zap_cwe != cwe
+            else:
+                vuln_type, cwe, owasp = (alert.get("alert", "web_vulnerability"), zap_cwe, _alert_to_owasp(alert))
+                corrected = False
             for inst in alert.get("instances", [])[:5]:
                 url = inst.get("uri") or inst.get("url") or alert.get("url") or ""
                 method = (inst.get("method") or "GET").upper()
                 param = inst.get("param") or ""
                 findings.append({
-                    "title": alert.get("name", "Unknown"),
+                    "title": name,
                     "description": alert.get("desc", ""),
                     "severity": severity,
                     # `file_path` carries the URL path so the triage
@@ -276,10 +339,12 @@ def _parse_report(report_path: Path) -> list[dict]:
                     "line_end": 1,
                     "detected_by": "zap_dast",
                     "category": "DAST",
-                    "type": alert.get("alert", "web_vulnerability"),
+                    "type": vuln_type,
                     "cwe": cwe,
                     "cwe_id": cwe,
-                    "owasp_category": _alert_to_owasp(alert),
+                    "zap_plugin_id": str(alert.get("pluginid") or ""),
+                    "cwe_corrected_from": zap_cwe if corrected else None,
+                    "owasp_category": owasp,
                     "confidence": alert.get("confidence", "Medium"),
                     "solution": alert.get("solution", ""),
                     "reference": alert.get("reference", ""),
@@ -345,24 +410,6 @@ async def scan(repo_path: str) -> list[dict]:
 
 # --------------------------------------------------------------------------- auth scripts (Nashorn)
 
-
-_JWT_SCRIPT = """\
-// fortknoxx-jwt-header.js
-// ZAP HTTP Sender script — injects a static bearer token on every
-// outbound request. Reads header/value from the active user's
-// credentials so multiple users can share one script.
-function sendingRequest(msg, initiator, helper) {
-    var ext = org.zaproxy.zap.extension.users.ExtensionUserManagement;
-    var users = control.getExtensionLoader().getExtension(ext.NAME).getContextUserAuthManager(1);
-    if (!users || !users.getUsers() || users.getUsers().size() == 0) return;
-    var user = users.getUsers().get(0);
-    var creds = user.getAuthenticationCredentials().getCredentials();
-    var header = creds["header"] || "Authorization";
-    var value = creds["value"] || "";
-    if (value !== "") msg.getRequestHeader().setHeader(header, value);
-}
-function responseReceived(msg, initiator, helper) {}
-"""
 
 _OAUTH_CC_SCRIPT = """\
 // fortknoxx-oauth-cc.js

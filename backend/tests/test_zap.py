@@ -111,14 +111,43 @@ def test_form_auth_emits_form_method():
     assert ctx["authentication"]["verification"]["loggedInRegex"] == "welcome"
 
 
-def test_jwt_auth_emits_script_method_with_header_credentials():
+def test_jwt_auth_injects_header_with_replacer_job_and_no_zap_user():
     auth = AuthConfig(jwt=JwtAuthConfig(token="abc.def.ghi", header="X-Auth"))
-    plan = build_automation_plan(_baseline_config(auth=auth))
-    ctx = plan["env"]["contexts"][0]
-    assert ctx["authentication"]["method"] == "script"
-    creds = ctx["users"][0]["credentials"]
-    assert creds["header"] == "X-Auth"
-    assert creds["value"].endswith("abc.def.ghi")
+    plan = build_automation_plan(_baseline_config(scan_type="full", auth=auth))
+    replacer = next(j for j in plan["jobs"] if j["type"] == "replacer")
+    rule = replacer["rules"][0]
+    assert rule["matchType"] == "req_header" and rule["matchString"] == "X-Auth"
+    assert rule["replacementString"] == "Bearer abc.def.ghi"
+    assert "authentication" not in plan["env"]["contexts"][0]
+    assert all("user" not in j.get("parameters", {}) for j in plan["jobs"])
+
+
+def test_unauthenticated_plan_never_references_an_undefined_user():
+    plan = build_automation_plan(_baseline_config(scan_type="full"), spa_detected=True)
+    assert all("user" not in j.get("parameters", {}) for j in plan["jobs"])
+
+
+def test_active_scan_fits_inside_runner_timeout():
+    cfg = _baseline_config(scan_type="full", timeout_seconds=1800)
+    plan = build_automation_plan(cfg, spa_detected=True)
+    active = next(j for j in plan["jobs"] if j["type"] == "activeScan")["parameters"]
+    crawl = cfg.spider.max_duration_minutes + cfg.spider.ajax_max_duration_minutes
+    assert active["maxScanDurationInMins"] + crawl < 30
+
+
+def test_spec_detection_rejects_swagger_ui_html_and_accepts_json_or_yaml():
+    from scanners.zap.openapi_discovery import is_openapi_document
+
+    assert not is_openapi_document('<html><title>Swagger UI</title><script src="swagger-ui.js">')
+    assert is_openapi_document('{"openapi": "3.0.0", "paths": {}}')
+    assert is_openapi_document("swagger: '2.0'\npaths: {}\n")
+
+
+def test_coerce_auth_maps_orchestrator_bearer_token_to_header_auth():
+    from scanners.zap_dast_scanner import _coerce_auth
+
+    auth = _coerce_auth({"bearer_token": "tok"})
+    assert auth is not None and auth.jwt.token == "tok"
 
 
 def test_oauth_cc_emits_script_with_token_endpoint():
@@ -240,3 +269,61 @@ def test_discover_openapi_returns_none_when_no_match(monkeypatch):
 
     monkeypatch.setattr(od.httpx, "AsyncClient", FakeClient)
     assert asyncio.run(od.discover_openapi_spec_url("http://app")) is None
+
+
+def test_seed_urls_are_requested_before_the_active_scan():
+    cfg = _baseline_config(scan_type="full", seed_urls=["http://app.local/rest/basket/1"])
+    types = [j["type"] for j in build_automation_plan(cfg)["jobs"]]
+    assert types.index("requestor") < types.index("activeScan")
+    job = build_automation_plan(cfg)["jobs"][types.index("requestor")]
+    assert job["requests"] == [{"url": "http://app.local/rest/basket/1", "method": "GET"}]
+
+
+def test_cookie_auth_is_injected_and_logout_is_out_of_scope():
+    from scanners.zap_dast_scanner import _coerce_auth
+
+    auth = _coerce_auth({"cookie": "connect.sid=abc"})
+    plan = build_automation_plan(_baseline_config(scan_type="full", auth=auth))
+    rule = next(j for j in plan["jobs"] if j["type"] == "replacer")["rules"][0]
+    assert rule["matchString"] == "Cookie" and rule["replacementString"] == "connect.sid=abc"
+    import re
+    excludes = plan["env"]["contexts"][0]["excludePaths"]
+    assert any(re.match(p, "http://app.local/logout") for p in excludes)
+    assert not any(re.match(p, "http://app.local/profile") for p in excludes)
+
+
+# --------------------------------------------------------------------------- DOM XSS / beta rules / type correction
+
+
+def test_dom_xss_forces_ajax_spider_and_enables_rule_40026():
+    cfg = _baseline_config(scan_type="full", enable_dom_xss=True)
+    plan = build_automation_plan(cfg)  # no spa_detected
+    types = [j["type"] for j in plan["jobs"]]
+    assert "spiderAjax" in types
+    active = next(j for j in plan["jobs"] if j["type"] == "activeScan")
+    rule_ids = {r["id"] for r in active["policyDefinition"]["rules"]}
+    assert 40026 in rule_ids
+
+
+def test_beta_rules_enable_injection_family_and_raise_threshold():
+    cfg = _baseline_config(scan_type="full", enable_beta_rules=True)
+    active = next(j for j in build_automation_plan(cfg)["jobs"] if j["type"] == "activeScan")
+    rule_ids = {r["id"] for r in active["policyDefinition"]["rules"]}
+    assert {90019, 90020, 90035, 90034} <= rule_ids  # code inj, OS cmd, SSTI, SSRF
+    assert active["parameters"]["defaultThreshold"] == "Medium"
+
+
+def test_no_policy_definition_when_no_extra_rules_requested():
+    active = next(j for j in build_automation_plan(_baseline_config(scan_type="full"))["jobs"]
+                 if j["type"] == "activeScan")
+    assert "policyDefinition" not in active
+
+
+def test_plugin_map_corrects_generic_type_and_cwe():
+    from scanners.zap.plugin_map import canonical_for_plugin
+
+    # Code injection plugin, even if ZAP displayed it under a wrong name.
+    assert canonical_for_plugin("90019") == ("Server-Side Code Injection", "CWE-94", "A03:2021 - Injection")
+    # alertRef suffix resolves to its base plugin.
+    assert canonical_for_plugin("40012", "40012-1")[1] == "CWE-79"
+    assert canonical_for_plugin("99999") is None
