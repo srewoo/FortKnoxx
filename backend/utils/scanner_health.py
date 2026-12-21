@@ -302,7 +302,8 @@ class ScanExecutionReport:
         findings_count: int = 0,
         error_message: str = None,
         skipped: bool = False,
-        skip_reason: str = None
+        skip_reason: str = None,
+        duration_ms: int = 0,
     ):
         """Record the result of a scanner execution"""
         self.scanners_attempted += 1
@@ -322,7 +323,8 @@ class ScanExecutionReport:
             "status": status,
             "findings_count": findings_count,
             "error_message": error_message,
-            "skip_reason": skip_reason
+            "skip_reason": skip_reason,
+            "duration_ms": duration_ms,
         }
 
     def get_failure_rate(self) -> float:

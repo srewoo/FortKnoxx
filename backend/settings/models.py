@@ -259,6 +259,13 @@ class ScannerSettings(BaseModel):
     enable_prowler: bool = Field(default=False, description="Prowler - Cloud security audit (requires cloud creds)")
     enable_kube_bench: bool = Field(default=False, description="kube-bench - K8s CIS benchmark")
     enable_kube_hunter: bool = Field(default=False, description="kube-hunter - K8s runtime probing")
+    # SIE P2/P3 scanners. KICS / Kubescape need their binaries; the agent-skill
+    # scanner uses Cisco skill-scanner when installed, built-in checks otherwise.
+    enable_kics: bool = Field(default=False, description="KICS - IaC misconfiguration scanner (Checkmarx)")
+    enable_kubescape: bool = Field(default=False, description="Kubescape - Kubernetes manifest/Helm posture")
+    enable_agent_skill_scanner: bool = Field(
+        default=True, description="AI agent skills & MCP config scanner (Cisco skill-scanner + built-in rules)"
+    )
 
     # Extended scanner config inputs (non-secret). Secrets (LLM keys, cloud
     # creds, kubeconfig) are taken from the API-key store / ambient env, not
@@ -360,6 +367,9 @@ class UpdateScannerSettingsRequest(BaseModel):
     enable_prowler: Optional[bool] = None
     enable_kube_bench: Optional[bool] = None
     enable_kube_hunter: Optional[bool] = None
+    enable_kics: Optional[bool] = None
+    enable_kubescape: Optional[bool] = None
+    enable_agent_skill_scanner: Optional[bool] = None
 
     # Extended scanner config inputs (non-secret)
     schemathesis_base_url: Optional[str] = None

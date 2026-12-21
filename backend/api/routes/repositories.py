@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -79,6 +80,8 @@ class DastTargetRequest(BaseModel):
     target_url: str = Field(min_length=8, max_length=2048)
     allow_private: bool = False
     openapi_url: str | None = Field(default=None, max_length=2048)
+    # Production targets need a stored approval for every DAST/verify run.
+    environment: Literal["development", "staging", "production"] = "staging"
 
 
 @router.put("/repositories/{repo_id}/dast-target")
@@ -104,7 +107,12 @@ async def set_dast_target(
         )
     except TargetGuardError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    update = {"target_url": verified, "allow_private_dast": payload.allow_private, "openapi_url": spec}
+    update = {
+        "target_url": verified,
+        "allow_private_dast": payload.allow_private,
+        "openapi_url": spec,
+        "target_environment": payload.environment,
+    }
     await db.repositories.update_one({"id": repo_id}, {"$set": update})
     return {"repo_id": repo_id, **update}
 

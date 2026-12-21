@@ -20,10 +20,13 @@ from pydantic import BaseModel, Field
 from api import deps
 from engines.triage.evidence_gate import CONFIRMED_QUERY
 from api.schemas import Scan
+from services.approvals import ApprovalError, require_approval
 from services.attack_chain import correlate_attack_chains, correlate_repo_attack_graph
 from services.coverage_ledger import build_coverage_ledger
 from services.dast_orchestrator import run_dast_scan
 from services.recon_guard import validate_nuclei_templates
+from services.release_gate import DEFAULT_POLICY
+from services.scan_state import ScanState, is_terminal, normalize_status, scanner_runs_from_details
 from services.target_guard import TargetGuardError, verify_registered_dast_target
 from services.verify_sandbox import execute_non_destructive_verification
 
@@ -95,6 +98,8 @@ class GuardedDastScanRequest(BaseModel):
     enable_jwt_tampering: bool = False
     enable_write_access: bool = False
     nuclei_templates: list[str] | None = None
+    # Required when the registered target is a production environment.
+    authorization_id: str | None = None
 
 
 class VerifyFindingRequest(BaseModel):
@@ -136,7 +141,8 @@ async def get_scan_coverage(
         return scan["coverage_ledger"]
 
     vulns = await db.vulnerabilities.find({**{"scan_id": scan_id}, **CONFIRMED_QUERY}, {"_id": 0}).to_list(10000)
-    scanner_runs = scan.get("scanner_runs") or [
+    exec_details = (scan.get("execution_report") or {}).get("scanner_details") or {}
+    scanner_runs = scan.get("scanner_runs") or scanner_runs_from_details(exec_details) or [
         {
             "name": name,
             "status": "completed",
@@ -151,17 +157,31 @@ async def get_scan_coverage(
         tier=scan.get("tier", "auto"),
         scanner_runs=scanner_runs,
         findings=vulns,
+        completeness=_completeness_from_status(scan.get("status")),
     )
+
+
+def _completeness_from_status(status: str | None) -> str | None:
+    """A terminal scan's own verdict outranks re-deriving it from scanner runs."""
+    state = normalize_status(status)
+    if state == ScanState.COMPLETED:
+        # Optional scanners that were not installed are listed in the ledger
+        # but did not stop the scan from being complete for its profile.
+        return "COMPLETE"
+    if is_terminal(status):
+        return "PARTIAL"
+    return None
 
 
 @router.get("/policies/active")
 async def get_active_policies() -> dict[str, Any]:
     return {
-        "fail_on_severities": ["critical", "high"],
+        **DEFAULT_POLICY,
         "require_all_scanners": True,
-        "allow_ai_suppression": False,
         "dast_require_registered_target": True,
         "dast_block_ssrf": True,
+        "production_requires_approval": True,
+        "gate_endpoint": "/api/scans/detail/{scan_id}/gate",
     }
 
 
@@ -185,6 +205,9 @@ async def start_guarded_dast_scan(
         msg = str(exc)
         status_code = 404 if "not registered" in msg else 400
         raise HTTPException(status_code=status_code, detail=msg) from exc
+    await _enforce_production_approval(
+        db, repo, claimed_environment=None, authorization_id=payload.authorization_id, action="dast"
+    )
 
     scan_id = str(uuid.uuid4())
     scan_doc = {
@@ -229,13 +252,37 @@ async def start_guarded_dast_scan(
     }
 
 
+async def _enforce_production_approval(
+    db: Any,
+    repo: dict[str, Any],
+    *,
+    claimed_environment: str | None,
+    authorization_id: str | None,
+    action: str,
+) -> None:
+    """Production needs a stored approval, whatever environment the client claims.
+
+    The repository's registered ``target_environment`` wins over the request
+    body, so a caller cannot label a production target "staging" to skip it.
+    """
+    registered = repo.get("target_environment")
+    if "production" not in {registered, claimed_environment}:
+        return
+    try:
+        await require_approval(
+            db, authorization_id, repo_id=repo["id"], environment="production", action=action
+        )
+    except ApprovalError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+
 @router.post("/scans/{scan_id}/cancel")
 async def cancel_scan(scan_id: str, db=Depends(deps.get_db)) -> dict[str, Any]:
     scan = await db.scans.find_one({"id": scan_id}, {"_id": 0})
     if not scan:
         raise HTTPException(status_code=404, detail="Scan not found")
-    if scan.get("status") in {"completed", "failed", "cancelled"}:
-        return {"scan_id": scan_id, "status": scan["status"], "changed": False}
+    if is_terminal(scan.get("status")):
+        return {"scan_id": scan_id, "status": normalize_status(scan.get("status")).value, "changed": False}
     await db.scans.update_one({"id": scan_id}, {"$set": {"status": "cancelled"}})
     await db.scan_jobs.update_many({"scan_id": scan_id}, {"$set": {"status": "cancelled"}})
     return {"scan_id": scan_id, "status": "cancelled", "changed": True}
@@ -250,12 +297,18 @@ async def verify_scan_findings(
 ) -> dict[str, Any]:
     if payload.verification_mode != "non_destructive":
         raise HTTPException(status_code=400, detail="Only non_destructive verification is permitted")
-    if payload.environment == "production" and not payload.authorization_id:
-        raise HTTPException(status_code=403, detail="authorization_id required for production verification")
 
     scan = await db.scans.find_one({"id": scan_id}, {"_id": 0})
     if not scan:
         raise HTTPException(status_code=404, detail="Scan not found")
+    repo = await db.repositories.find_one({"id": scan.get("repo_id")}, {"_id": 0}) or {"id": scan.get("repo_id")}
+    await _enforce_production_approval(
+        db,
+        repo,
+        claimed_environment=payload.environment,
+        authorization_id=payload.authorization_id,
+        action="verify",
+    )
 
     await db.vulnerabilities.update_many(
         {"scan_id": scan_id, "id": {"$in": payload.finding_ids}},

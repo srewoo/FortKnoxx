@@ -93,7 +93,7 @@ class TestVulnerabilityNormalisers:
 class TestScan:
     def test_defaults(self):
         s = Scan(repo_id="r")
-        assert s.status == "pending"
+        assert s.status == "queued"  # canonical SIE state; legacy "pending" maps to it
         assert s.security_score == 0
         assert s.scan_results == {}
 

@@ -26,6 +26,7 @@ from pymongo import ReturnDocument
 
 from api import deps
 from auth.api_auth import hash_token
+from services.job_signing import build_signed_envelope, public_key_b64, runner_can_run
 
 router = APIRouter(tags=["runners"])
 
@@ -39,6 +40,7 @@ _FINDING_FIELDS = {
     "fingerprint", "remediation", "references", "code_snippet", "snippet", "raw_evidence",
 }
 _ZONE = r"^[a-z0-9][a-z0-9_-]{0,63}$"
+_CLAIM_CANDIDATES = 50
 
 
 class _Strict(BaseModel):
@@ -115,7 +117,15 @@ async def enroll_runner(payload: RunnerEnrollRequest, db=Depends(deps.get_db)) -
         "status": "online",
         "last_heartbeat_at": datetime.now(UTC).isoformat(),
     })
-    return {"runner_id": runner_id, "runner_token": runner_token, "heartbeat_interval_seconds": 30, "status": "online"}
+    return {
+        "runner_id": runner_id,
+        "runner_token": runner_token,
+        "heartbeat_interval_seconds": 30,
+        "status": "online",
+        # Pinned by the runner; every job envelope must verify against it.
+        "job_signing_public_key": public_key_b64(),
+        "signature_alg": "ed25519",
+    }
 
 
 @router.post("/runners/heartbeat")
@@ -143,15 +153,30 @@ async def claim_runner_job(
     payload: RunnerJobClaimRequest, runner=Depends(current_runner), db=Depends(deps.get_db)
 ) -> dict[str, Any]:
     lease_expires = (datetime.now(UTC) + timedelta(seconds=_LEASE_SECONDS)).isoformat()
-    # Single atomic transition queued -> assigned: two runners polling at once
-    # can never both receive the same job (find-then-update could).
-    job = await db.scan_jobs.find_one_and_update(
-        {"status": "queued", "network_zone": runner.get("network_zone", "internal")},
-        {"$set": {"status": "assigned", "runner_id": runner["id"], "lease_expires_at": lease_expires}},
-        projection={"_id": 0},
-        return_document=ReturnDocument.AFTER,
-    )
-    return {"job": job}
+    active = await db.scan_jobs.count_documents({"runner_id": runner["id"], "status": {"$in": ["assigned", "running"]}})
+    if active >= int(runner.get("max_concurrent_jobs", 2)):
+        return {"job": None, "envelope": None, "reason": "max_concurrent_jobs reached"}
+
+    # Capability match (SIE §4.4): only jobs whose required scanners and
+    # capabilities this runner declared at enrollment, in its own zone.
+    candidates = await db.scan_jobs.find(
+        {"status": "queued", "network_zone": runner.get("network_zone", "internal")}, {"_id": 0}
+    ).sort("created_at", 1).limit(_CLAIM_CANDIDATES).to_list(_CLAIM_CANDIDATES)
+    for candidate in candidates:
+        if not runner_can_run(runner, candidate):
+            continue
+        # Conditional update keeps the claim atomic: if another runner won the
+        # race the status is no longer "queued" and we try the next candidate.
+        job = await db.scan_jobs.find_one_and_update(
+            {"id": candidate["id"], "status": "queued"},
+            {"$set": {"status": "assigned", "runner_id": runner["id"], "lease_expires_at": lease_expires}},
+            projection={"_id": 0},
+            return_document=ReturnDocument.AFTER,
+        )
+        if job:
+            await db.scans.update_one({"id": job["scan_id"]}, {"$set": {"status": "assigned", "runner_id": runner["id"]}})
+            return {"job": job, "envelope": build_signed_envelope(job, runner["id"])}
+    return {"job": None, "envelope": None}
 
 
 def _sanitise_findings(findings: list[dict[str, Any]], job: dict[str, Any], mode: str, runner_id: str) -> list[dict[str, Any]]:

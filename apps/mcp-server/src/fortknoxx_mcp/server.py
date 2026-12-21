@@ -18,10 +18,12 @@ from mcp.types import (
     PromptArgument,
     PromptMessage,
     Resource,
+    ResourceTemplate,
     TextContent,
     Tool,
 )
 
+from . import sie_tools
 from .api_client import ApiClient
 from .config import Settings, load_settings
 
@@ -276,6 +278,7 @@ def build_server(settings: Settings | None = None) -> tuple[Server, ApiClient]:
                     description="Retrieve correlated multi-step attack chains for a scan.",
                     inputSchema=_CANCEL_SCAN_SCHEMA,
                 ),
+                *sie_tools.TOOLS,
             ]
         )
 
@@ -295,12 +298,20 @@ def build_server(settings: Settings | None = None) -> tuple[Server, ApiClient]:
                     description="12-category OWASP Web Security Testing Guide reference.",
                     mimeType="application/json",
                 ),
+                *sie_tools.RESOURCES,
             ]
         )
+
+    @server.list_resource_templates()
+    async def _list_resource_templates() -> list[ResourceTemplate]:
+        return list(sie_tools.RESOURCE_TEMPLATES)
 
     @server.read_resource()
     async def _read_resource(uri: Any) -> str:
         uri_str = str(uri)
+        handled = await sie_tools.read_resource(api, uri_str)
+        if handled is not None:
+            return handled
         if uri_str == "fortknoxx://policies/active":
             return json.dumps(await api.get_active_policies(), indent=2)
         if uri_str == "fortknoxx://standards/wstg":
@@ -412,6 +423,9 @@ def build_server(settings: Settings | None = None) -> tuple[Server, ApiClient]:
             if name == "fortknoxx.get_attack_chains":
                 chains = await api.get_attack_chains(arguments["scan_id"])
                 return _as_text(json.dumps(chains, indent=2, default=str))
+            handled = await sie_tools.call_tool(api, name, arguments)
+            if handled is not None:
+                return _as_text(handled)
         except Exception as exc:  # noqa: BLE001 — surfaced to IDE.
             logger.exception("Tool %s failed", name)
             return _as_text(f"❌ {name} failed: {exc}")
@@ -443,12 +457,16 @@ def build_server(settings: Settings | None = None) -> tuple[Server, ApiClient]:
                         PromptArgument(name="repo_id", description="Registered asset id", required=True),
                     ],
                 ),
+                *sie_tools.PROMPTS,
             ]
         )
 
     @server.get_prompt()
     async def _get_prompt(name: str, arguments: dict[str, str] | None = None) -> GetPromptResult:
         args = arguments or {}
+        sie_prompt = sie_tools.get_prompt(name, args)
+        if sie_prompt is not None:
+            return sie_prompt
         repo_id = args.get("repo_id", "<repo_id>")
         if name == "wstg_assessment_playbook":
             text = (
@@ -521,32 +539,15 @@ async def _handle_suggest_fix(api: ApiClient, arguments: dict[str, Any]) -> str:
 
 
 async def _handle_policy_check(api: ApiClient, scan_id: str) -> str:
-    policies = await api.get_active_policies()
-    coverage = await api.get_scan_coverage(scan_id)
-    findings = await api.list_findings(scan_id)
+    """Relay the server's deterministic release gate verbatim.
 
-    reasons: list[str] = []
-    completeness = coverage.get("scan_completeness", "COMPLETE")
-    if policies.get("require_all_scanners", True) and completeness == "PARTIAL":
-        failed = [s.get("name") for s in coverage.get("scanners_failed_or_skipped", [])]
-        reasons.append(f"Scan is PARTIAL (failed/skipped scanners: {', '.join(failed) or 'unknown'})")
-
-    fail_on = {s.lower() for s in policies.get("fail_on_severities", ["critical", "high"])}
-    breaches = [f for f in findings if str(f.get("severity", "")).lower() in fail_on]
-    if breaches:
-        reasons.append(f"{len(breaches)} finding(s) match fail_on severities {sorted(fail_on)}")
-
-    passed = len(reasons) == 0
-    return json.dumps(
-        {
-            "scan_id": scan_id,
-            "passed": passed,
-            "scan_completeness": completeness,
-            "breach_count": len(breaches),
-            "reasons": reasons,
-        },
-        indent=2,
-    )
+    The verdict is computed server-side (scan state, triage, KEV, profile
+    policy) so the agent, CI and the UI can never disagree about it.
+    """
+    gate = await api.get_release_gate(scan_id)
+    keys = ("scan_id", "passed", "scan_status", "scan_completeness", "breach_count",
+            "exempted_count", "reasons", "breaches")
+    return json.dumps({k: gate.get(k) for k in keys}, indent=2, default=str)
 
 
 def _as_text(value: str) -> list[TextContent]:

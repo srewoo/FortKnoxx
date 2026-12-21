@@ -41,6 +41,7 @@ FAST_SCANNERS: frozenset[str] = frozenset({
     "enable_pylint",
     "enable_flake8",
     "enable_sqlfluff",
+    "enable_agent_skill_scanner",  # file-pattern match on SKILL.md / mcp.json only
 })
 
 # Heavy / slow / network-bound scanners — DEEP-only.
@@ -73,6 +74,8 @@ ALWAYS_ON: frozenset[str] = frozenset({
     "enable_osv_scanner",  # offline OSV DB
     "enable_license_scanner",
     "enable_cyclonedx",
+    "enable_kics",         # IaC pattern match, like Checkov
+    "enable_kubescape",    # local manifests only (--keep-local)
 })
 
 

@@ -53,21 +53,26 @@ class ApiClient:
         resp.raise_for_status()
         return resp.json()
 
-    async def _post(self, path: str, json: dict[str, Any] | None = None) -> Any:
+    async def _post(
+        self, path: str, json: dict[str, Any] | None = None, params: dict[str, Any] | None = None
+    ) -> Any:
         if not self._settings.pat:
             raise RuntimeError(
                 "FORTKNOXX_PAT is not set. Configure your Personal Access Token "
                 "in the IDE secret store before invoking FortKnoxx tools."
             )
         client = self._ensure_client()
-        resp = await client.post(path, json=json or {})
+        resp = await client.post(path, json=json or {}, params=params or None)
         resp.raise_for_status()
         return resp.json()
 
     # ---- Public surface used by the tool layer ---------------------- #
 
-    async def trigger_scan(self, repo_id: str) -> dict[str, Any]:
-        return await self._post(f"/api/scans/{repo_id}")
+    async def trigger_scan(
+        self, repo_id: str, profile: str | None = None, categories: list[str] | None = None
+    ) -> dict[str, Any]:
+        params = {k: v for k, v in {"profile": profile, "categories": ",".join(categories or [])}.items() if v}
+        return await self._post(f"/api/scans/{repo_id}", params=params)
 
     async def list_scans(self, repo_id: str) -> list[dict[str, Any]]:
         return await self._get(f"/api/scans/{repo_id}")
@@ -214,3 +219,27 @@ class ApiClient:
 
     async def get_repository_stats(self, repo_id: str) -> dict[str, Any]:
         return await self._get(f"/api/stats/{repo_id}")
+
+    # ---- SIE gap-closure endpoints ----------------------------------- #
+
+    async def get_release_gate(self, scan_id: str) -> dict[str, Any]:
+        return await self._get(f"/api/scans/detail/{scan_id}/gate")
+
+    async def prioritize_findings(self, scan_id: str, limit: int = 25) -> dict[str, Any]:
+        return await self._post(f"/api/scans/detail/{scan_id}/prioritize", params={"limit": limit})
+
+    async def search_findings(self, **filters: Any) -> dict[str, Any]:
+        params = {k: (",".join(v) if isinstance(v, list) else v) for k, v in filters.items() if v}
+        return await self._get("/api/findings", **params)
+
+    async def list_assets(self) -> dict[str, Any]:
+        return await self._get("/api/assets")
+
+    async def get_asset(self, asset_id: str) -> dict[str, Any]:
+        return await self._get(f"/api/assets/{asset_id}")
+
+    async def get_asset_history(self, asset_id: str) -> dict[str, Any]:
+        return await self._get(f"/api/assets/{asset_id}/history")
+
+    async def list_scan_profiles(self) -> dict[str, Any]:
+        return await self._get("/api/policies")

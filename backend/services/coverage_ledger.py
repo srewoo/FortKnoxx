@@ -16,8 +16,14 @@ def build_coverage_ledger(
     scanner_runs: list[dict[str, Any]],
     findings: list[dict[str, Any]],
     triage_meta: dict[str, Any] | None = None,
+    completeness: str | None = None,
 ) -> dict[str, Any]:
-    """Build a machine-readable coverage ledger for a completed or partial scan."""
+    """Build a machine-readable coverage ledger for a completed or partial scan.
+
+    ``completeness`` lets the caller pass the scan's own verdict (derived by
+    ``services.scan_state``), which knows which scanners the profile required;
+    without it, any non-completed scanner run marks the ledger PARTIAL.
+    """
     executed: list[dict[str, Any]] = []
     failed_or_skipped: list[dict[str, Any]] = []
 
@@ -37,7 +43,8 @@ def build_coverage_ledger(
         else:
             failed_or_skipped.append(entry)
 
-    completeness = "COMPLETE" if not failed_or_skipped else "PARTIAL"
+    if completeness not in {"COMPLETE", "PARTIAL"}:
+        completeness = "COMPLETE" if not failed_or_skipped else "PARTIAL"
 
     owasp_categories = sorted(
         {

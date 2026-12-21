@@ -25,6 +25,9 @@ from contextlib import asynccontextmanager
 from scanners.bandit_scanner import BanditScanner
 from scanners.trufflehog_scanner import TruffleHogScanner
 from scanners.grype_scanner import GrypeScanner
+from scanners.kics_scanner import KICSScanner
+from scanners.kubescape_scanner import KubescapeScanner
+from scanners.agent_skill_scanner import AgentSkillScanner
 from scanners.eslint_scanner import ESLintSecurityScanner
 from scanners.codeql_scanner import CodeQLScanner
 from scanners import brakeman_scanner
@@ -270,9 +273,14 @@ async def lifespan(app: FastAPI):
     else:
         logger.info("POSTGRES_DSN not set; Phase 2 (Postgres) inactive — Mongo path only.")
 
+    from services.finding_triage import run_expiry_sweeper
+
+    expiry_sweeper = asyncio.create_task(run_expiry_sweeper(db))
+
     yield
 
-    # Shutdown: stop update service, dispose Postgres pool, close Mongo.
+    # Shutdown: stop the expiry sweeper and update service, dispose Postgres pool, close Mongo.
+    expiry_sweeper.cancel()
     if update_service:
         await update_service.stop()
     if pg_engine_loaded:
@@ -336,6 +344,9 @@ from api.schemas import (
 )
 from api import deps as api_deps
 from services.result_safety import safe_findings
+from services.scan_state import ScanState, derive_terminal_status, scanner_runs_from_details
+from services.scan_profiles import UnknownProfileError, get_profile as get_scan_profile
+from services.scan_categories import UnknownCategoryError, apply_categories, parse_categories, required_for
 
 # NOTE: APIKeysUpdate removed - duplicate of UpdateAPIKeysRequest from settings.models
 
@@ -459,96 +470,89 @@ def _resolve_semgrep() -> Optional[str]:
 
 async def run_semgrep_scan(repo_path: str) -> List[Dict]:
     """Run Semgrep SAST scan with comprehensive rulesets"""
+    # Raises instead of returning [] so the execution report can tell a
+    # crashed scanner from a clean result (see services.scan_state).
     semgrep_bin = _resolve_semgrep()
     if not semgrep_bin:
-        logger.warning("No runnable Semgrep found, skipping scan")
-        return []
+        raise RuntimeError("Semgrep not available")
 
-    try:
-        # Shared with the benchmark harness so published metrics describe
-        # exactly this rule set (registry packs + FortKnoxx custom pack).
-        from engines.sast_config import run_semgrep
+    # Shared with the benchmark harness so published metrics describe
+    # exactly this rule set (registry packs + FortKnoxx custom pack).
+    from engines.sast_config import run_semgrep
 
-        results, _errors = await asyncio.to_thread(run_semgrep, semgrep_bin, repo_path)
-        return results
-    except Exception as e:
-        logger.error(f"Semgrep scan error: {str(e)}")
-        return []
+    results, _errors = await asyncio.to_thread(run_semgrep, semgrep_bin, repo_path)
+    return results
 
 async def run_gitleaks_scan(repo_path: str) -> List[Dict]:
     """Run Gitleaks secret detection"""
     if not shutil.which("gitleaks"):
-        logger.warning("Gitleaks not found, skipping scan")
-        return []
+        raise RuntimeError("Gitleaks not available")
 
-    try:
-        output_file = f"{repo_path}/gitleaks-report.json"
-        cmd = [
-            "gitleaks",
-            "detect",
-            "--source", repo_path,
-            "--report-path", output_file,
-            "--report-format", "json",
-            "--no-git"
-        ]
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
-        
-        if os.path.exists(output_file):
-            with open(output_file, 'r') as f:
-                data = json.load(f)
-                return data if isinstance(data, list) else []
+    output_file = f"{repo_path}/gitleaks-report.json"
+    cmd = [
+        "gitleaks",
+        "detect",
+        "--source", repo_path,
+        "--report-path", output_file,
+        "--report-format", "json",
+        "--no-git"
+    ]
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    # Exit 1 means "leaks found"; anything else without a report is a crash.
+    if not os.path.exists(output_file):
+        if result.returncode not in (0, 1):
+            raise RuntimeError(f"Gitleaks exited {result.returncode}: {result.stderr[:300]}")
         return []
-    except Exception as e:
-        logger.error(f"Gitleaks scan error: {str(e)}")
-        return []
+    with open(output_file, 'r') as f:
+        data = json.load(f)
+    return data if isinstance(data, list) else []
 
 async def run_trivy_scan(repo_path: str) -> List[Dict]:
     """Run Trivy dependency scan"""
     if not shutil.which("trivy"):
-        logger.warning("Trivy not found, skipping scan")
-        return []
+        raise RuntimeError("Trivy not available")
 
-    try:
-        cmd = [
-            "trivy",
-            "fs",
-            "--format", "json",
-            "--quiet",
-            repo_path
-        ]
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
-        if result.returncode == 0:
-            data = json.loads(result.stdout)
-            vulnerabilities = []
-            for result_item in data.get("Results", []):
-                vulnerabilities.extend(result_item.get("Vulnerabilities", []))
-            return vulnerabilities
-        return []
-    except Exception as e:
-        logger.error(f"Trivy scan error: {str(e)}")
-        return []
+    cmd = [
+        "trivy",
+        "fs",
+        "--format", "json",
+        "--quiet",
+        repo_path
+    ]
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    if result.returncode != 0:
+        raise RuntimeError(f"Trivy exited {result.returncode}: {result.stderr[:300]}")
+    data = json.loads(result.stdout or "{}")
+    vulnerabilities = []
+    for result_item in data.get("Results", []) or []:
+        vulnerabilities.extend(result_item.get("Vulnerabilities", []) or [])
+    return vulnerabilities
 
 async def run_checkov_scan(repo_path: str) -> List[Dict]:
     """Run Checkov IaC scan"""
     if not shutil.which("checkov"):
-        logger.warning("Checkov not found, skipping scan")
-        return []
+        raise RuntimeError("Checkov not available")
 
-    try:
-        cmd = [
-            "checkov",
-            "-d", repo_path,
-            "-o", "json",
-            "--quiet"
-        ]
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
-        if result.stdout:
-            data = json.loads(result.stdout)
-            return data.get("results", {}).get("failed_checks", [])
+    cmd = [
+        "checkov",
+        "-d", repo_path,
+        "-o", "json",
+        "--quiet"
+    ]
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    # Exit 1 = failed checks found; >1 = Checkov itself broke.
+    if result.returncode not in (0, 1):
+        raise RuntimeError(f"Checkov exited {result.returncode}: {result.stderr[:300]}")
+    if not result.stdout.strip():
         return []
-    except Exception as e:
-        logger.error(f"Checkov scan error: {str(e)}")
-        return []
+    data = json.loads(result.stdout)
+    # One framework -> a dict; several (e.g. terraform + dockerfile) -> a list.
+    reports = data if isinstance(data, list) else [data]
+    failed: list = []
+    for report in reports:
+        if isinstance(report, dict):
+            failed.extend((report.get("results") or {}).get("failed_checks", []) or [])
+    return failed
 
 # Severity / OWASP normalisation moved to services.normalisation (Phase 1.5).
 from services.normalisation import map_to_owasp, normalize_severity  # noqa: E402,F401
@@ -560,17 +564,28 @@ from services.scoring import (
     calculate_security_score,
 )
 
-async def process_scan_with_timeout(repo_id: str, scan_id: str, repo_path: str, tier: str | None = None):
+async def process_scan_with_timeout(
+    repo_id: str,
+    scan_id: str,
+    repo_path: str,
+    tier: str | None = None,
+    required_scanners: tuple[str, ...] = (),
+    timeout_override: int | None = None,
+    categories: tuple[str, ...] = (),
+):
     """
     Wrapper function that enforces total scan timeout.
     This prevents scans from running indefinitely.
     """
     scan_limits = get_scan_limits()
-    total_timeout = scan_limits.total_scan_timeout  # Default: 3600 seconds (1 hour)
+    total_timeout = timeout_override or scan_limits.total_scan_timeout  # Default: 3600 seconds (1 hour)
 
     try:
         await asyncio.wait_for(
-            process_scan_results(repo_id, scan_id, repo_path, tier=tier),
+            process_scan_results(
+                repo_id, scan_id, repo_path, tier=tier,
+                required_scanners=required_scanners, categories=categories,
+            ),
             timeout=total_timeout
         )
     except asyncio.TimeoutError:
@@ -579,14 +594,14 @@ async def process_scan_with_timeout(repo_id: str, scan_id: str, repo_path: str, 
         await db.scans.update_one(
             {"id": scan_id},
             {"$set": {
-                "status": "timeout",
+                "status": ScanState.TIMED_OUT.value,
                 "completed_at": datetime.now(timezone.utc).isoformat(),
                 "error_message": f"Scan exceeded maximum allowed time ({total_timeout}s)"
             }}
         )
         await db.repositories.update_one(
             {"id": repo_id},
-            {"$set": {"scan_status": "timeout"}}
+            {"$set": {"scan_status": ScanState.TIMED_OUT.value}}
         )
         # Cleanup
         if os.path.exists(repo_path):
@@ -624,6 +639,11 @@ async def run_scanner_with_tracking(
         logger.warning(f"{scanner_name}: Scanner not available")
         return []
 
+    started = asyncio.get_event_loop().time()
+
+    def _elapsed_ms() -> int:
+        return int((asyncio.get_event_loop().time() - started) * 1000)
+
     try:
         results = await asyncio.wait_for(scanner_func(), timeout=timeout_seconds)
         results = results if results is not None else []
@@ -634,27 +654,35 @@ async def run_scanner_with_tracking(
             results = [results] if results else []
 
         execution_report.record_scanner_result(
-            scanner_name, success=True, findings_count=len(results)
+            scanner_name, success=True, findings_count=len(results), duration_ms=_elapsed_ms()
         )
         logger.info(f"{scanner_name} completed: {len(results)} findings")
         return results
 
     except asyncio.TimeoutError:
         execution_report.record_scanner_result(
-            scanner_name, success=False, error_message=f"Timed out after {timeout_seconds}s"
+            scanner_name, success=False, error_message=f"Timed out after {timeout_seconds}s",
+            duration_ms=_elapsed_ms(),
         )
         logger.error(f"{scanner_name}: Timed out after {timeout_seconds}s")
         return []
 
     except Exception as e:
         execution_report.record_scanner_result(
-            scanner_name, success=False, error_message=str(e)
+            scanner_name, success=False, error_message=str(e), duration_ms=_elapsed_ms()
         )
         logger.error(f"{scanner_name} failed: {str(e)}")
         return []
 
 
-async def process_scan_results(repo_id: str, scan_id: str, repo_path: str, tier: str | None = None):
+async def process_scan_results(
+    repo_id: str,
+    scan_id: str,
+    repo_path: str,
+    tier: str | None = None,
+    required_scanners: tuple[str, ...] = (),
+    categories: tuple[str, ...] = (),
+):
     """Process all scan results and store vulnerabilities.
 
     ``tier`` ∈ {"fast", "deep", "auto", None}. When set, scanners outside
@@ -673,7 +701,7 @@ async def process_scan_results(repo_id: str, scan_id: str, repo_path: str, tier:
         # Update scan status
         await db.scans.update_one(
             {"id": scan_id},
-            {"$set": {"status": "scanning"}}
+            {"$set": {"status": ScanState.RUNNING.value}}
         )
 
         # Initialize scan limits and progress tracking
@@ -738,34 +766,30 @@ async def process_scan_results(repo_id: str, scan_id: str, repo_path: str, tier:
                 }},
             )
 
-        # Run all scanners (conditionally based on settings)
-        semgrep_results = []
-        if scanner_settings.enable_semgrep:
-            semgrep_results = await run_semgrep_scan(repo_path)
-            logger.info(f"Semgrep scan completed: {len(semgrep_results)} issues found")
-        else:
-            logger.info("Semgrep: Disabled in settings")
+        if categories:
+            # Category-scoped scan (MCP scan_secrets / scan_iac / ...): only
+            # those scanners run; never enables one the user turned off.
+            scanner_settings = apply_categories(scanner_settings, categories)
+            await db.scans.update_one({"id": scan_id}, {"$set": {"categories": list(categories)}})
 
-        gitleaks_results = []
-        if scanner_settings.enable_gitleaks:
-            gitleaks_results = await run_gitleaks_scan(repo_path)
-            logger.info(f"Gitleaks scan completed: {len(gitleaks_results)} secrets found")
-        else:
-            logger.info("Gitleaks: Disabled in settings")
-
-        trivy_results = []
-        if scanner_settings.enable_trivy:
-            trivy_results = await run_trivy_scan(repo_path)
-            logger.info(f"Trivy scan completed: {len(trivy_results)} vulnerabilities found")
-        else:
-            logger.info("Trivy: Disabled in settings")
-
-        checkov_results = []
-        if scanner_settings.enable_checkov:
-            checkov_results = await run_checkov_scan(repo_path)
-            logger.info(f"Checkov scan completed: {len(checkov_results)} IaC issues found")
-        else:
-            logger.info("Checkov: Disabled in settings")
+        # Core scanners run through run_scanner_with_tracking so a crash or a
+        # missing binary is recorded and the scan ends PARTIAL, not "clean".
+        semgrep_results = await run_scanner_with_tracking(
+            "semgrep", lambda: run_semgrep_scan(repo_path), execution_report,
+            enabled=scanner_settings.enable_semgrep, timeout_seconds=1800,
+        )
+        gitleaks_results = await run_scanner_with_tracking(
+            "gitleaks", lambda: run_gitleaks_scan(repo_path), execution_report,
+            enabled=scanner_settings.enable_gitleaks, timeout_seconds=600,
+        )
+        trivy_results = await run_scanner_with_tracking(
+            "trivy", lambda: run_trivy_scan(repo_path), execution_report,
+            enabled=scanner_settings.enable_trivy, timeout_seconds=900,
+        )
+        checkov_results = await run_scanner_with_tracking(
+            "checkov", lambda: run_checkov_scan(repo_path), execution_report,
+            enabled=scanner_settings.enable_checkov, timeout_seconds=900,
+        )
 
         # Run new free security scanners
         bandit_scanner = BanditScanner()
@@ -778,26 +802,38 @@ async def process_scan_results(repo_id: str, scan_id: str, repo_path: str, tier:
         grype_results = []
         eslint_results = []
 
-        # Run Bandit if enabled and available (Python security)
-        if scanner_settings.enable_bandit and await bandit_scanner.is_available():
-            bandit_results = await bandit_scanner.scan(repo_path)
-            logger.info(f"Bandit scan completed: {len(bandit_results)} issues found")
-        elif not scanner_settings.enable_bandit:
-            logger.info("Bandit: Disabled in settings")
+        bandit_results = await run_scanner_with_tracking(
+            "bandit", lambda: bandit_scanner.scan(repo_path), execution_report,
+            enabled=scanner_settings.enable_bandit, available=await bandit_scanner.is_available(),
+            timeout_seconds=900,
+        )
+        trufflehog_results = await run_scanner_with_tracking(
+            "trufflehog", lambda: trufflehog_scanner.scan(repo_path, scan_history=True), execution_report,
+            enabled=scanner_settings.enable_trufflehog, available=await trufflehog_scanner.is_available(),
+            timeout_seconds=900,
+        )
+        grype_results = await run_scanner_with_tracking(
+            "grype", lambda: grype_scanner.scan(repo_path), execution_report,
+            enabled=scanner_settings.enable_grype, available=await grype_scanner.is_available(),
+            timeout_seconds=900,
+        )
 
-        # Run TruffleHog if enabled and available (secret detection)
-        if scanner_settings.enable_trufflehog and await trufflehog_scanner.is_available():
-            trufflehog_results = await trufflehog_scanner.scan(repo_path, scan_history=True)
-            logger.info(f"TruffleHog scan completed: {len(trufflehog_results)} secrets found")
-        elif not scanner_settings.enable_trufflehog:
-            logger.info("TruffleHog: Disabled in settings")
-
-        # Run Grype if enabled and available (dependency vulnerabilities)
-        if scanner_settings.enable_grype and await grype_scanner.is_available():
-            grype_results = await grype_scanner.scan(repo_path)
-            logger.info(f"Grype scan completed: {len(grype_results)} vulnerabilities found")
-        elif not scanner_settings.enable_grype:
-            logger.info("Grype: Disabled in settings")
+        # SIE P2/P3 scanners: KICS (IaC), Kubescape (K8s manifests), agent skills / MCP configs.
+        kics_scanner, kubescape_scanner, skill_scanner = KICSScanner(), KubescapeScanner(), AgentSkillScanner()
+        kics_results = await run_scanner_with_tracking(
+            "kics", lambda: kics_scanner.scan(repo_path), execution_report,
+            enabled=scanner_settings.enable_kics, available=await kics_scanner.is_available(),
+            timeout_seconds=900,
+        )
+        kubescape_results = await run_scanner_with_tracking(
+            "kubescape", lambda: kubescape_scanner.scan(repo_path), execution_report,
+            enabled=scanner_settings.enable_kubescape, available=await kubescape_scanner.is_available(),
+            timeout_seconds=900,
+        )
+        agent_skill_results = await run_scanner_with_tracking(
+            "agent_skill_scanner", lambda: skill_scanner.scan(repo_path), execution_report,
+            enabled=scanner_settings.enable_agent_skill_scanner, timeout_seconds=600,
+        )
 
         # Run ESLint if enabled and available (JavaScript/TypeScript security)
         if scanner_settings.enable_eslint and await eslint_scanner.is_available():
@@ -1229,6 +1265,7 @@ async def process_scan_results(repo_id: str, scan_id: str, repo_path: str, tier:
         from services.scan_aggregator import ScanAggregator
 
         aggregator = ScanAggregator(repo_id=repo_id, scan_id=scan_id)
+        await db.scans.update_one({"id": scan_id}, {"$set": {"status": ScanState.NORMALIZING.value}})
 
         # Structured-output scanners.
         aggregator.add_semgrep(semgrep_results)
@@ -1242,7 +1279,7 @@ async def process_scan_results(repo_id: str, scan_id: str, repo_path: str, tier:
         # file boundaries, which Semgrep OSS taint (intraprocedural) cannot.
         # Same rollback switch as the verifier.
         dataflow_results: list = []
-        if os.environ.get("FORTKNOXX_DATAFLOW_VERIFY", "1") != "0":
+        if os.environ.get("FORTKNOXX_DATAFLOW_VERIFY", "1") != "0" and (not categories or "sast" in categories):
             try:
                 from engines.triage.dataflow.detector import scan_java
                 dataflow_results = await asyncio.to_thread(scan_java, repo_path)
@@ -1265,7 +1302,8 @@ async def process_scan_results(repo_id: str, scan_id: str, repo_path: str, tier:
             spotbugs_results + pyre_results + zap_results + api_fuzzer_results + horusec_results +
             # Extended-coverage runtime scanners (skip to [] without context).
             schemathesis_results + garak_results + promptfoo_results +
-            prowler_results + kube_bench_results + kube_hunter_results
+            prowler_results + kube_bench_results + kube_hunter_results +
+            kics_results + kubescape_results + agent_skill_results
         )
         aggregator.add_dep_audit(pip_audit_results + npm_audit_results)
         aggregator.add_compliance(syft_results)
@@ -1456,20 +1494,22 @@ async def process_scan_results(repo_id: str, scan_id: str, repo_path: str, tier:
         # Count files
         total_files = sum(1 for _ in Path(repo_path).rglob("*") if _.is_file())
 
-        # Check for high scanner failure rate and warn
-        if execution_report.should_warn_about_failures(threshold=50.0):
-            logger.warning(execution_report.get_summary_message())
-            # Mark scan as having issues but still completed
-            scan_status = "completed_with_warnings"
-        else:
-            scan_status = "completed"
-            logger.info(execution_report.get_summary_message())
+        # Terminal verdict from real per-scanner outcomes (SIE §7.7): a scan
+        # with a crashed or missing required scanner is PARTIAL, never clean.
+        terminal_state, status_reasons = derive_terminal_status(
+            execution_report.scanner_details, required_scanners=required_scanners
+        )
+        scan_status = terminal_state.value
+        log = logger.warning if terminal_state != ScanState.COMPLETED else logger.info
+        log("%s (scan %s -> %s)", execution_report.get_summary_message(), scan_id, scan_status)
 
         # Update scan with execution report
         await db.scans.update_one(
             {"id": scan_id},
             {"$set": {
                 "status": scan_status,
+                "status_reasons": status_reasons,
+                "scanner_runs": scanner_runs_from_details(execution_report.scanner_details),
                 "completed_at": datetime.now(timezone.utc).isoformat(),
                 "total_files": total_files,
                 "vulnerabilities_count": len(vulnerabilities),
@@ -1515,6 +1555,9 @@ async def process_scan_results(repo_id: str, scan_id: str, repo_path: str, tier:
                     "pip_audit": len(pip_audit_results),
                     "npm_audit": len(npm_audit_results),
                     "syft": len(syft_results),
+                    "kics": len(kics_results),
+                    "kubescape": len(kubescape_results),
+                    "agent_skill_scanner": len(agent_skill_results),
                     # AI-Powered Scanners
                     "zero_day": len(zero_day_results),
                     "business_logic": len(business_logic_results),
@@ -1546,7 +1589,7 @@ async def process_scan_results(repo_id: str, scan_id: str, repo_path: str, tier:
         await db.scans.update_one(
             {"id": scan_id},
             {"$set": {
-                "status": "timeout",
+                "status": ScanState.TIMED_OUT.value,
                 "completed_at": datetime.now(timezone.utc).isoformat(),
                 "error_message": "Scan exceeded maximum allowed time",
                 "execution_report": execution_report.to_dict() if execution_report else None
@@ -1554,7 +1597,7 @@ async def process_scan_results(repo_id: str, scan_id: str, repo_path: str, tier:
         )
         await db.repositories.update_one(
             {"id": repo_id},
-            {"$set": {"scan_status": "timeout"}}
+            {"$set": {"scan_status": ScanState.TIMED_OUT.value}}
         )
         # Cleanup on timeout
         if os.path.exists(repo_path):
@@ -1594,14 +1637,40 @@ from api.routes import repositories as _repository_routes
 api_router.include_router(_repository_routes.router)
 
 @api_router.post("/scans/{repo_id}")
-async def start_scan(repo_id: str, background_tasks: BackgroundTasks, tier: str = "auto"):
+async def start_scan(
+    repo_id: str,
+    background_tasks: BackgroundTasks,
+    tier: str = "auto",
+    profile: str | None = None,
+    categories: str | None = None,
+):
     """Start a security scan for a repository.
 
     ``tier`` query param:
       • ``fast``  — secrets + linters + Semgrep/Bandit/ESLint (~seconds).
       • ``deep``  — full sweep including ML, DAST, runtime probes (minutes).
       • ``auto``  — pick fast for small diffs, deep for large/release branches.
+
+    ``profile`` (quick | standard | comprehensive, see GET /api/policies)
+    overrides ``tier`` and adds required scanners, a time limit, and the
+    release-gate policy for this scan.
     """
+    required_scanners: tuple[str, ...] = ()
+    timeout_override: int | None = None
+    try:
+        scan_categories = parse_categories(categories)
+    except UnknownCategoryError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if profile:
+        try:
+            scan_profile = get_scan_profile(profile)
+        except UnknownProfileError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        tier = scan_profile.tier
+        required_scanners = scan_profile.required_scanners
+        timeout_override = scan_profile.max_duration_minutes * 60
+    # The scanners a category needs also define "complete" for this scan.
+    required_scanners = tuple(sorted(set(required_scanners) | set(required_for(scan_categories))))
     try:
         # Get repository
         repo = await db.repositories.find_one({"id": repo_id}, {"_id": 0})
@@ -1609,7 +1678,7 @@ async def start_scan(repo_id: str, background_tasks: BackgroundTasks, tier: str 
             raise HTTPException(status_code=404, detail="Repository not found")
         
         # Create scan record
-        scan = Scan(repo_id=repo_id)
+        scan = Scan(repo_id=repo_id, profile=profile)
         scan_doc = scan.model_dump()
         scan_doc['started_at'] = scan_doc['started_at'].isoformat()
         await db.scans.insert_one(scan_doc)
@@ -1632,15 +1701,23 @@ async def start_scan(repo_id: str, background_tasks: BackgroundTasks, tier: str 
             raise HTTPException(status_code=500, detail="Failed to clone repository")
         
         # Start background scan with timeout enforcement
-        background_tasks.add_task(process_scan_with_timeout, repo_id, scan.id, repo_path, tier)
+        background_tasks.add_task(
+            process_scan_with_timeout, repo_id, scan.id, repo_path, tier,
+            required_scanners, timeout_override, scan_categories,
+        )
 
         return {
             "scan_id": scan.id,
-            "status": "started",
+            "status": ScanState.QUEUED.value,
             "tier": tier,
+            "profile": profile,
+            "categories": list(scan_categories),
+            "status_url": f"/api/scans/detail/{scan.id}",
             "message": "Scan initiated successfully",
         }
-    
+
+    except HTTPException:
+        raise  # keep 404s as 404s instead of folding them into a 500
     except Exception as e:
         logger.error(f"Error starting scan: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -1650,6 +1727,18 @@ async def start_scan(repo_id: str, background_tasks: BackgroundTasks, tier: str 
 # scan orchestrator service is extracted in Phase 1.6.
 from api.routes import scans as _scan_routes
 api_router.include_router(_scan_routes.router)
+from api.routes import policies as _policy_routes  # noqa: E402
+api_router.include_router(_policy_routes.router)
+from api.routes import approvals as _approval_routes  # noqa: E402
+api_router.include_router(_approval_routes.router)
+from api.routes import triage as _triage_routes  # noqa: E402
+api_router.include_router(_triage_routes.router)
+from api.routes import risk as _risk_routes  # noqa: E402
+api_router.include_router(_risk_routes.router)
+from api.routes import runner_jobs as _runner_job_routes  # noqa: E402
+api_router.include_router(_runner_job_routes.router)
+from api.routes import assets as _asset_routes  # noqa: E402
+api_router.include_router(_asset_routes.router)
 
 # Findings list/summary/sbom routes moved to api.routes.findings (Phase 1.5).
 from api.routes import findings as _findings_routes
@@ -2209,6 +2298,10 @@ async def scan_repository(repo_id: str, branch: str = None):
 # Include the routers in the main app
 app.include_router(public_router)
 app.include_router(api_router)
+
+# /api/v1/* is an alias of /api/* (SIE §7): one route table, two prefixes.
+from api.versioning import ApiV1AliasMiddleware  # noqa: E402
+app.add_middleware(ApiV1AliasMiddleware)
 
 
 def _cors_origins() -> list[str]:
