@@ -97,6 +97,8 @@ class GuardedDastScanRequest(BaseModel):
     enable_nosql: bool = False
     enable_jwt_tampering: bool = False
     enable_write_access: bool = False
+    enable_access_suite: bool = False
+    admin_auth_config: dict[str, Any] | None = None
     nuclei_templates: list[str] | None = None
     # Required when the registered target is a production environment.
     authorization_id: str | None = None
@@ -120,6 +122,8 @@ class ApiScanRequest(BaseModel):
     target_url: str | None = None
     allow_private: bool = False
     auth_config: dict[str, Any] | None = None
+    # A second user: Schemathesis runs once per configured identity.
+    secondary_auth_config: dict[str, Any] | None = None
     enable_schemathesis: bool = True
 
 
@@ -239,6 +243,8 @@ async def start_guarded_dast_scan(
         enable_nosql=payload.enable_nosql,
         enable_jwt_tampering=payload.enable_jwt_tampering,
         enable_write_access=payload.enable_write_access,
+        enable_access_suite=payload.enable_access_suite,
+        admin_auth_config=payload.admin_auth_config,
         templates=payload.nuclei_templates,
         openapi_url=repo.get("openapi_url"),
         allow_private=payload.allow_private,
@@ -400,6 +406,7 @@ async def start_api_scan(
         scan_type="api_schemathesis",
         openapi_url=payload.openapi_url,
         auth_config=payload.auth_config,
+        secondary_auth_config=payload.secondary_auth_config,
         enable_schemathesis=payload.enable_schemathesis,
         allow_private=payload.allow_private,
     )

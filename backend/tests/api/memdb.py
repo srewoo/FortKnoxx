@@ -138,6 +138,11 @@ class MemCollection:
             if matches(d, query):
                 self._apply(d, update)
                 return SimpleNamespace(matched_count=1, modified_count=1)
+        if upsert:  # Mongo semantics: seed from the query's equality fields, then apply
+            doc = {k: v for k, v in query.items() if not k.startswith("$") and not isinstance(v, dict)}
+            self._apply(doc, update)
+            self.docs.append(doc)
+            return SimpleNamespace(matched_count=0, modified_count=0, upserted_id=id(doc))
         return SimpleNamespace(matched_count=0, modified_count=0)
 
     async def update_many(self, query, update) -> SimpleNamespace:

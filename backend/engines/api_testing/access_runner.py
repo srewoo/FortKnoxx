@@ -1,0 +1,146 @@
+"""Phase 3 access-control runner (task 3.2, ties 3.1/3.3/3.4 together).
+
+Orchestration only — the oracles and attack steps live in the ``checks``
+and ``proofs_*`` modules. The runner:
+
+1. runs a read-only discovery pass so the context engine learns ownership;
+2. seeds a canary per identity (skipped on ``production``);
+3. builds the fixed grid — every ID-bearing route × {owner, each other
+   user, anonymous, admin} — from the context facts and known routes;
+4. runs each ``ProofTest`` through ``run_proof``;
+5. deletes every seeded/created object and verifies none survive;
+6. collects canary hits, guessable-id findings and the intended-policy join.
+
+Only ``confirmed`` results become main-list findings; the rest carry
+``triage_tier=needs_review``.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+from typing import Any
+
+import httpx
+
+from engines.api_testing import canary as canary_mod
+from engines.api_testing.checks import bfla, bl_read, bl_write
+from engines.api_testing.context import ContextEngine
+from engines.api_testing.discovery_pass import explore
+from engines.api_testing.http import add_observer
+from engines.api_testing.identities import Identity, IdentitySession, identity_from_auth_config
+from engines.api_testing.proof import ProofResult, ProofTest, run_proof
+
+logger = logging.getLogger(__name__)
+MAX_TESTS = 400
+
+
+@dataclass
+class AccessRunConfig:
+    base_url: str
+    routes: list[tuple[str, str]]
+    primary_auth: dict[str, Any] | None
+    secondary_auth: dict[str, Any] | None
+    admin_auth: dict[str, Any] | None = None
+    guards: dict[tuple[str, str], list[str]] = field(default_factory=dict)
+    is_production: bool = False
+    seed_canaries: bool = True
+
+
+def _sessions(cfg: AccessRunConfig, client: httpx.AsyncClient) -> dict[str, IdentitySession]:
+    out = {
+        "primary": IdentitySession(identity_from_auth_config("primary", cfg.primary_auth), client),
+        "secondary": IdentitySession(identity_from_auth_config("secondary", cfg.secondary_auth), client),
+        "anonymous": IdentitySession(Identity("anonymous", role="anonymous"), client),
+    }
+    if cfg.admin_auth:
+        out["admin"] = IdentitySession(identity_from_auth_config("admin", cfg.admin_auth, role="admin"), client)
+    return out
+
+
+def _real_users(sessions: dict[str, IdentitySession]) -> list[str]:
+    return [n for n, s in sessions.items() if not s.is_anonymous]
+
+
+def _build_grid(cfg: AccessRunConfig, engine: ContextEngine, sessions: dict[str, IdentitySession],
+                registry: canary_mod.CanaryRegistry | None) -> list[ProofTest]:
+    """The fixed access grid, as ProofTests. Deterministic — not model discretion."""
+    tests: list[ProofTest] = []
+    users = _real_users(sessions)
+    # Reads: every ID-bearing GET × each identity that is not the owner.
+    for case in bl_read.read_cases(engine, cfg.routes, cfg.base_url):
+        attackers = [u for u in users if u != case.owner] + ["anonymous"]
+        tests += [bl_read.build_read_test(case, a, sessions, engine, registry) for a in attackers]
+    # Writes: owner is primary, attacker is secondary (both must exist).
+    if {"primary", "secondary"} <= set(sessions):
+        owner_id = next(iter(engine.self_values.get("primary", {""})), None)
+        tests += bl_write.write_tests(cfg.routes, cfg.base_url, sessions["primary"], sessions["secondary"], owner_id)
+        tests += bl_write.profile_update_tests(engine, cfg.routes, cfg.base_url, sessions, "primary", "secondary")
+    return tests[:MAX_TESTS]
+
+
+async def _bfla_tests(cfg: AccessRunConfig, sessions: dict[str, IdentitySession]) -> list[ProofTest]:
+    candidates = bfla.candidate_routes(cfg.routes, cfg.guards)
+    if not candidates:
+        return []
+    catch_all = await bfla.learn_catch_all(cfg.base_url, sessions["anonymous"])
+    user = sessions.get("secondary") or sessions.get("primary")
+    if user is None:
+        return []
+    return [bfla.bfla_test(t, cfg.base_url, sessions.get("admin"), user, sessions["anonymous"], catch_all)
+            for t in candidates]
+
+
+async def run_access_tests(cfg: AccessRunConfig, client: httpx.AsyncClient) -> dict[str, Any]:
+    """Run the full access grid; returns findings plus a summary."""
+    sessions = _sessions(cfg, client)
+    engine = ContextEngine()
+
+    registry: canary_mod.CanaryRegistry | None = None
+    if cfg.seed_canaries and not cfg.is_production:
+        registry = canary_mod.CanaryRegistry()
+        add_observer(client, registry)
+        for name in _real_users(sessions):
+            await sessions[name].ensure()
+            for coll in bl_write.writable_collections(cfg.routes)[:5]:
+                seeded = await canary_mod.seed(
+                    registry, sessions[name], cfg.base_url.rstrip("/") + "/" + coll.lstrip("/"))
+                if seeded is not None:  # the scan owns these objects: a known cross-user read target
+                    engine.add_self(name, sessions[name].identity.user_id)
+                    engine._claim(seeded.collection_url.replace(cfg.base_url.rstrip("/"), "") or coll,
+                                  seeded.rid, name, "created_by", 0.9)
+
+    await explore(engine, sessions, cfg.base_url, cfg.routes)
+
+    tests = _build_grid(cfg, engine, sessions, registry) + await _bfla_tests(cfg, sessions)
+    results: list[ProofResult] = [await run_proof(t) for t in tests]
+    findings = [f for r in results if (f := r.to_finding())]
+    guessable = bfla.guessable_id_findings(engine)
+    bola_collections = {f.get("file_path", "").rsplit("/{", 1)[0]
+                        for f in findings if f.get("proof_outcome") == "confirmed"
+                        and f.get("test_id", "").startswith("FK-BL")}
+    for lead in guessable:
+        if lead.get("collection") in bola_collections:
+            lead.update(proof_outcome="confirmed", runtime_verified=True)
+            lead.pop("triage_tier", None)
+    findings += guessable
+
+    cleanup_failed = 0
+    survivors: list[str] = []
+    if registry is not None:
+        cleanup_failed = await canary_mod.cleanup(registry, sessions)
+        survivors = await canary_mod.verify_clean(registry, sessions)
+        findings += registry.findings()
+
+    confirmed = [f for f in findings if f.get("proof_outcome") == "confirmed"]
+    return {
+        "findings": findings,
+        "context_facts": [vars(f) for f in engine.facts()],
+        "summary": {
+            "tests_run": len(tests),
+            "confirmed": len(confirmed),
+            "needs_review": len(findings) - len(confirmed),
+            "canary_cleanup_failed": cleanup_failed,
+            "canary_survivors": survivors,
+        },
+    }

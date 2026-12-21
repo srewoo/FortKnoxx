@@ -15,6 +15,7 @@ from .adversarial_verifier import adversarial_verify_findings
 from .cwe_map import canonical_cwe_family
 from .dedup import deduplicate
 from .ignore import apply_ignore_rules
+from .llm_evidence import enforce_llm_evidence
 from .llm_triage import triage_findings
 
 logger = logging.getLogger(__name__)
@@ -43,6 +44,7 @@ async def run_triage(
       llm_calls, llm_cache_hits.
     """
     original_count = len(findings)
+    evidence_downgrades = 0
 
     # 1. fingerprint + cwe_family + dedup
     deduped = deduplicate(findings, repo_path=repo_path)
@@ -60,6 +62,9 @@ async def run_triage(
             provider=llm_provider,
             model=llm_model,
         )
+        # 3b. A true_positive must cite code that exists; checked before it
+        # selects candidates for the adversarial pass.
+        evidence_downgrades = enforce_llm_evidence(kept, repo_path)
         # 4. Cloudflare Separation Rule: adversarial disproof pass (cached)
         kept = await adversarial_verify_findings(
             kept,
@@ -68,6 +73,7 @@ async def run_triage(
             provider=llm_provider,
             model=llm_model,
         )
+        evidence_downgrades += enforce_llm_evidence(kept, repo_path)
 
     cache_hits = sum(1 for f in kept if (f.get("triage") or {}).get("cached"))
     llm_calls = sum(
@@ -90,6 +96,7 @@ async def run_triage(
         "llm_cache_hits": cache_hits,
         "adversarial_verified": adv_verified,
         "adversarial_disproved": adv_disproved,
+        "llm_evidence_downgraded": evidence_downgrades,
     }
     logger.info("Triage complete: %s", meta)
     return kept, meta

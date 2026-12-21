@@ -28,9 +28,12 @@ import os
 import re
 import subprocess
 import tempfile
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Optional
+
+from engines.triage.llm_evidence import check_diff_scope
+from services.result_safety import lint_llm_code
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +64,8 @@ class AutofixResult:
     provider: str
     model: Optional[str]
     error: Optional[str] = None
+    # PoC linter hits on the added lines (task 1.6). Non-empty → never auto-apply.
+    safety_warnings: list = field(default_factory=list)
 
 
 # ----------------------------------------------------------------- internals
@@ -180,6 +185,7 @@ async def generate_autofix(
                 cached=True,
                 provider=doc.get("provider", chosen_provider),
                 model=doc.get("model"),
+                safety_warnings=lint_llm_code(doc["diff"], diff=True),
             )
 
     if orchestrator is None:
@@ -220,7 +226,17 @@ async def generate_autofix(
             model=model, error="LLM did not return a unified diff",
         )
 
-    # 3. Validate with git apply --check.
+    # 3a. Scope check: an LLM fix may only touch the finding's own file.
+    scope_error = check_diff_scope(diff, rel_path)
+    if scope_error:
+        logger.warning("Autofix diff rejected by scope check: %s", scope_error)
+        return AutofixResult(
+            fingerprint=fingerprint, file_hash=file_hash, diff=diff,
+            applies_cleanly=False, cached=False, provider=chosen_provider,
+            model=model, error=f"evidence check: {scope_error}",
+        )
+
+    # 3b. Validate with git apply --check.
     applies_cleanly, apply_err = _git_apply_check(repo_path, diff)
     if not applies_cleanly:
         logger.info("Autofix diff failed git apply --check: %s", apply_err)
@@ -234,7 +250,11 @@ async def generate_autofix(
         provider=chosen_provider,
         model=model,
         error=None if applies_cleanly else f"git apply --check: {apply_err}",
+        safety_warnings=lint_llm_code(diff, diff=True),
     )
+    if result.safety_warnings:
+        logger.warning("Autofix diff flagged by PoC linter: %s",
+                       sorted({w["rule"] for w in result.safety_warnings}))
 
     # 4. Persist (only when the diff applies — never poison the cache).
     if db is not None and applies_cleanly:

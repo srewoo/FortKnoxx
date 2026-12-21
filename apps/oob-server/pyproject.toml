@@ -1,0 +1,47 @@
+# FortKnoxx OOB (out-of-band) interaction server. Packaged separately from the
+# backend so it can be deployed as its own small service.
+# Versions mirror backend/requirements-base.txt.
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "fortknoxx-oob"
+version = "0.1.0"
+description = "Self-hosted out-of-band callback server for FortKnoxx scanners"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Proprietary" }
+dependencies = [
+  "fastapi==0.110.1",
+  "starlette==0.37.2",
+  "uvicorn==0.27.1",
+  "pydantic>=2.10.0",
+]
+
+[project.scripts]
+fortknoxx-oob = "fortknoxx_oob.__main__:main"
+
+[project.optional-dependencies]
+dev = ["pytest>=7.4", "httpx==0.28.1", "ruff>=0.7"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fortknoxx_oob"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "C4", "SIM"]
+ignore = ["E501", "B008", "S101"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = ["--strict-markers", "-ra"]

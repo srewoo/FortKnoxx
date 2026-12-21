@@ -28,6 +28,8 @@ from scanners.grype_scanner import GrypeScanner
 from scanners.kics_scanner import KICSScanner
 from scanners.kubescape_scanner import KubescapeScanner
 from scanners.agent_skill_scanner import AgentSkillScanner
+from scanners.ci_workflow_scanner import CIWorkflowScanner
+from scanners.dependency_confusion_scanner import DependencyConfusionScanner
 from scanners.eslint_scanner import ESLintSecurityScanner
 from scanners.codeql_scanner import CodeQLScanner
 from scanners import brakeman_scanner
@@ -172,6 +174,9 @@ async def lifespan(app: FastAPI):
         logger.error(f"❌ MongoDB connection failed: {e}")
         logger.error("Please check your MONGO_URL environment variable and ensure MongoDB is running")
         raise SystemExit(1)
+
+    from engines.api_testing.indexes import ensure_api_testing_indexes
+    await ensure_api_testing_indexes(db)
 
     # Startup: Initialize settings manager
     settings_manager.set_db(db)
@@ -834,6 +839,27 @@ async def process_scan_results(
             "agent_skill_scanner", lambda: skill_scanner.scan(repo_path), execution_report,
             enabled=scanner_settings.enable_agent_skill_scanner, timeout_seconds=600,
         )
+        ci_workflow_results = await run_scanner_with_tracking(
+            "ci_workflow_scanner", lambda: CIWorkflowScanner().scan(repo_path), execution_report,
+            enabled=scanner_settings.enable_ci_workflow_scanner, timeout_seconds=600,
+        )
+        dependency_confusion_results = await run_scanner_with_tracking(
+            "dependency_confusion_scanner",
+            lambda: DependencyConfusionScanner().scan(
+                repo_path,
+                registry_lookup=scanner_settings.dependency_confusion_registry_lookup,
+                mirrors=scanner_settings.dependency_confusion_mirrors,
+            ),
+            execution_report,
+            enabled=scanner_settings.enable_dependency_confusion_scanner, timeout_seconds=600,
+        )
+        # Route inventory for live API tests and the catalogue (tasks 2.4, 2.5).
+        try:
+            from services.api_catalog import refresh_code_routes
+            route_counts = await refresh_code_routes(db, repo_id, repo_path)
+            logger.info("API route inventory refreshed: %s", route_counts)
+        except Exception as exc:  # noqa: BLE001 — inventory is best-effort, never fails a scan
+            logger.warning("API route inventory refresh failed: %s", exc)
 
         # Run ESLint if enabled and available (JavaScript/TypeScript security)
         if scanner_settings.enable_eslint and await eslint_scanner.is_available():
@@ -1303,7 +1329,8 @@ async def process_scan_results(
             # Extended-coverage runtime scanners (skip to [] without context).
             schemathesis_results + garak_results + promptfoo_results +
             prowler_results + kube_bench_results + kube_hunter_results +
-            kics_results + kubescape_results + agent_skill_results
+            kics_results + kubescape_results + agent_skill_results + ci_workflow_results +
+            dependency_confusion_results
         )
         aggregator.add_dep_audit(pip_audit_results + npm_audit_results)
         aggregator.add_compliance(syft_results)
@@ -1440,6 +1467,10 @@ async def process_scan_results(
         review_findings: list = []
         if vulnerabilities:
             from engines.triage import evidence_gate
+            from engines.triage.severity_floors import apply_severity_floors
+
+            # CWE floors: an LLM-assigned severity can be raised, never lowered.
+            apply_severity_floors(vulnerabilities)
             if evidence_gate.enabled():
                 vulnerabilities, review_findings = evidence_gate.apply_evidence_gate(vulnerabilities)
         aggregator.vulnerabilities = vulnerabilities
@@ -1558,6 +1589,8 @@ async def process_scan_results(
                     "kics": len(kics_results),
                     "kubescape": len(kubescape_results),
                     "agent_skill_scanner": len(agent_skill_results),
+                    "ci_workflow_scanner": len(ci_workflow_results),
+                    "dependency_confusion_scanner": len(dependency_confusion_results),
                     # AI-Powered Scanners
                     "zero_day": len(zero_day_results),
                     "business_logic": len(business_logic_results),
@@ -1731,6 +1764,14 @@ from api.routes import policies as _policy_routes  # noqa: E402
 api_router.include_router(_policy_routes.router)
 from api.routes import approvals as _approval_routes  # noqa: E402
 api_router.include_router(_approval_routes.router)
+from api.routes import identities as _identity_routes  # noqa: E402
+api_router.include_router(_identity_routes.router)
+from api.routes import catalog as _catalog_routes  # noqa: E402
+api_router.include_router(_catalog_routes.router)
+from api.routes import ingest as _ingest_routes  # noqa: E402
+api_router.include_router(_ingest_routes.router)
+from api.routes import retest as _retest_routes  # noqa: E402
+api_router.include_router(_retest_routes.router)
 from api.routes import triage as _triage_routes  # noqa: E402
 api_router.include_router(_triage_routes.router)
 from api.routes import risk as _risk_routes  # noqa: E402
@@ -1787,17 +1828,25 @@ Format your response in markdown."""
             vulnerability=vuln
         )
         
+        # PoC linter (task 1.6): stored with warnings, never executed.
+        from urllib.parse import urlparse as _urlparse
+
+        from services.result_safety import lint_llm_code
+        target_host = _urlparse(str(vuln.get("url") or "")).hostname
+        safety_warnings = lint_llm_code(response or "", markdown=True, allowed_hosts={target_host} - {None})
+
         # Update vulnerability with fix recommendation
         await db.vulnerabilities.update_one(
             {"id": request.vulnerability_id},
-            {"$set": {"fix_recommendation": response}}
+            {"$set": {"fix_recommendation": response, "fix_recommendation_safety": safety_warnings}}
         )
-        
+
         return {
             "vulnerability_id": request.vulnerability_id,
             "provider": request.provider,
             "model": request.model,
-            "recommendation": response
+            "recommendation": response,
+            "safety_warnings": safety_warnings,
         }
     
     except Exception as e:

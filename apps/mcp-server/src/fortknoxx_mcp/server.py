@@ -23,7 +23,7 @@ from mcp.types import (
     Tool,
 )
 
-from . import sie_tools
+from . import sie_tools, skills
 from .api_client import ApiClient
 from .config import Settings, load_settings
 
@@ -279,6 +279,7 @@ def build_server(settings: Settings | None = None) -> tuple[Server, ApiClient]:
                     inputSchema=_CANCEL_SCAN_SCHEMA,
                 ),
                 *sie_tools.TOOLS,
+                *skills.TOOLS,
             ]
         )
 
@@ -299,16 +300,20 @@ def build_server(settings: Settings | None = None) -> tuple[Server, ApiClient]:
                     mimeType="application/json",
                 ),
                 *sie_tools.RESOURCES,
+                *skills.list_resources(),
             ]
         )
 
     @server.list_resource_templates()
     async def _list_resource_templates() -> list[ResourceTemplate]:
-        return list(sie_tools.RESOURCE_TEMPLATES)
+        return [*sie_tools.RESOURCE_TEMPLATES, *skills.RESOURCE_TEMPLATES]
 
     @server.read_resource()
     async def _read_resource(uri: Any) -> str:
         uri_str = str(uri)
+        skill_doc = skills.read_resource(uri_str)
+        if skill_doc is not None:
+            return skill_doc
         handled = await sie_tools.read_resource(api, uri_str)
         if handled is not None:
             return handled
@@ -423,6 +428,9 @@ def build_server(settings: Settings | None = None) -> tuple[Server, ApiClient]:
             if name == "fortknoxx.get_attack_chains":
                 chains = await api.get_attack_chains(arguments["scan_id"])
                 return _as_text(json.dumps(chains, indent=2, default=str))
+            skill_out = skills.call_tool(name, arguments)
+            if skill_out is not None:
+                return _as_text(skill_out)
             handled = await sie_tools.call_tool(api, name, arguments)
             if handled is not None:
                 return _as_text(handled)

@@ -13,13 +13,21 @@ from urllib.parse import parse_qs, urlencode, urljoin, urlparse
 
 import httpx
 
+from engines.api_testing.ledger import tagged
+from engines.api_testing.probe_confirm import confirm_probe_findings
+from engines.api_testing.scan_support import (  # noqa: F401 — schemathesis_identities re-exported
+    new_request_ledger,
+    record_route_coverage,
+    scan_http_client,
+    schemathesis_identities,
+)
 from engines.payloads.contextual_selector import detect_tech_stack
 from engines.specialized.graphql_ws_scanner import GraphQLScanner
 from engines.specialized.multi_role_probe import MultiRoleProber
-from scanners.zap.openapi_discovery import is_openapi_document
 from engines.triage.evidence_gate import apply_evidence_gate
 from engines.triage.evidence_gate import enabled as evidence_gate_enabled
 from engines.triage.validation_gate import apply_validation_gate
+from scanners.zap.openapi_discovery import is_openapi_document
 from services.attack_chain import correlate_attack_chains
 from services.coverage_ledger import build_coverage_ledger
 from services.recon_guard import validate_nuclei_templates
@@ -362,6 +370,9 @@ async def run_dast_scan(
     enable_nosql: bool = False,
     enable_jwt_tampering: bool = False,
     enable_write_access: bool = False,
+    enable_access_suite: bool = False,
+    repo_path: str | None = None,
+    admin_auth_config: dict[str, Any] | None = None,
     zap_scanner: Any = None,
     schemathesis_scanner: Any = None,
     allow_private: bool = False,
@@ -372,6 +383,13 @@ async def run_dast_scan(
     scanner_runs: list[dict[str, Any]] = []
     raw_findings: list[dict[str, Any]] = []
     auth_headers = _build_auth_headers(auth_config)
+    # Task 2.6: every in-process probe request goes through one guarded client
+    # (allowlist, DNS pinning, rate limit, X-FortKnoxx-Scan marker). External
+    # tools (ZAP, Schemathesis, Nuclei) run as separate processes and are not covered.
+    owns_client = http_client is None
+    request_ledger = await new_request_ledger(db, repo_id)  # task 2.3
+    if owns_client:
+        http_client = scan_http_client(scan_id, target_url, allow_private=allow_private, ledger=request_ledger)
 
     try:
         nuclei_templates = (
@@ -455,16 +473,19 @@ async def run_dast_scan(
         if discovery["graphql_urls"] and not all_probe_paths:
             all_probe_paths.append("/graphql")
         harvested = await _harvest_templates(target_url, auth_headers, http_client)
+        request_ledger.add_templates(harvested)
         if (all_probe_paths or harvested) and (auth_config or secondary_auth_config):
             prober = MultiRoleProber(allow_private=allow_private)
-            mr_findings = await prober.probe(
+            mr_findings = await tagged("authz_read", prober.probe(
                 target_url,
                 paths=all_probe_paths,
                 templates=harvested,
                 primary_auth=auth_config,
                 secondary_auth=secondary_auth_config,
                 http_client=http_client,
-            )
+            ))
+            # Task 2.2: candidates are re-decided by the proof protocol.
+            mr_findings = await tagged("authz_read", confirm_probe_findings(mr_findings, http_client, auth_config, secondary_auth_config))
             raw_findings.extend(mr_findings)
             scanner_runs.append(
                 {
@@ -487,13 +508,13 @@ async def run_dast_scan(
             from engines.specialized.nosql_probe import NoSqlProbe
 
             login_paths = ["/rest/user/login", "/login", "/api/login"]
-            nosql_findings = await NoSqlProbe(allow_private=allow_private).probe(
+            nosql_findings = await tagged("injection_nosql", NoSqlProbe(allow_private=allow_private).probe(
                 target_url,
                 get_endpoints=form_urls + get_urls + list(probe_paths or []),
                 login_paths=login_paths,
                 headers=auth_headers or None,
                 http_client=http_client,
-            )
+            ))
             raw_findings.extend(nosql_findings)
             scanner_runs.append({"name": "NoSqlProbe", "status": "completed",
                                  "duration_ms": 0, "findings_count": len(nosql_findings)})
@@ -501,12 +522,14 @@ async def run_dast_scan(
         if enable_jwt_tampering and auth_config:
             from engines.specialized.jwt_probe import JwtProbe
 
-            jwt_findings = await JwtProbe(allow_private=allow_private).probe(
+            jwt_findings = await tagged("auth_bypass", JwtProbe(allow_private=allow_private).probe(
                 target_url,
                 protected_paths=get_urls + list(probe_paths or []),
                 primary_auth=auth_config,
                 http_client=http_client,
-            )
+            ))
+            from engines.api_testing.checks.auth_bypass import relabel_jwt_findings
+            relabel_jwt_findings(jwt_findings)  # task 3.5: stable FK-AB ids
             raw_findings.extend(jwt_findings)
             scanner_runs.append({"name": "JwtProbe", "status": "completed",
                                  "duration_ms": 0, "findings_count": len(jwt_findings)})
@@ -515,23 +538,38 @@ async def run_dast_scan(
             from engines.specialized.write_access_probe import WriteAccessProbe, collections_from_templates
 
             collections = collections_from_templates(harvested)
-            wa_findings = await WriteAccessProbe(allow_private=allow_private).probe(
+            wa_findings = await tagged("authz_write", WriteAccessProbe(allow_private=allow_private).probe(
                 target_url,
                 collections=collections,
                 primary_auth=auth_config,
                 secondary_auth=secondary_auth_config,
                 http_client=http_client,
-            )
+            ))
+            wa_findings = await tagged("authz_write", confirm_probe_findings(
+                wa_findings, http_client, auth_config, secondary_auth_config))
             raw_findings.extend(wa_findings)
             scanner_runs.append({"name": "WriteAccessProbe", "status": "completed",
                                  "duration_ms": 0, "findings_count": len(wa_findings)})
+
+        if enable_access_suite and auth_config and secondary_auth_config:
+            from engines.api_testing.scan_access import run_access_suite
+
+            environment = str((await db.repositories.find_one({"id": repo_id}, {"_id": 0}) or {})
+                              .get("target_environment") or "").lower()
+            access = await run_access_suite(
+                db, repo_id=repo_id, repo_path=repo_path, scan_id=scan_id, base_url=target_url,
+                http_client=http_client, primary_auth=auth_config, secondary_auth=secondary_auth_config,
+                admin_auth=admin_auth_config, is_production=environment == "production")
+            raw_findings.extend(access["findings"])
+            scanner_runs.append({"name": "AccessSuite", "status": "completed", "duration_ms": 0,
+                                 "findings_count": len(access["findings"])})
 
         if discovery["graphql_urls"]:
             gql = GraphQLScanner(allow_private=allow_private)
             gql_total: list[dict[str, Any]] = []
             for gql_url in discovery["graphql_urls"]:
                 gql_total.extend(
-                    await gql.scan(gql_url, headers=auth_headers or None, http_client=http_client)
+                    await tagged("graphql", gql.scan(gql_url, headers=auth_headers or None, http_client=http_client))
                 )
             raw_findings.extend(gql_total)
             scanner_runs.append(
@@ -573,16 +611,20 @@ async def run_dast_scan(
             from scanners.schemathesis_scanner import SchemathesisScanner
 
             st = schemathesis_scanner or SchemathesisScanner()
-            st_findings = await st.scan(
-                repo_path=".", base_url=target_url, spec_path=spec_target, headers=auth_headers or None
+            st_run = await st.scan_identities(
+                repo_path=".",
+                identities=schemathesis_identities(auth_config, secondary_auth_config),
+                base_url=target_url,
+                spec_path=spec_target,
             )
-            raw_findings.extend(st_findings)
+            raw_findings.extend(st_run["findings"])
             scanner_runs.append(
                 {
                     "name": "Schemathesis",
                     "status": "completed",
                     "duration_ms": 0,
-                    "findings_count": len(st_findings),
+                    "findings_count": len(st_run["findings"]),
+                    "executability": st_run["executability"],
                 }
             )
 
@@ -618,6 +660,7 @@ async def run_dast_scan(
             scanner_runs=scanner_runs,
             findings=stamped,
         )
+        ledger["route_coverage"] = await record_route_coverage(db, repo_id, scan_id, request_ledger, harvested)
         attack_chains = correlate_attack_chains(stamped, discovered_endpoints=discovery)
         final_status = "completed" if ledger["scan_completeness"] == "COMPLETE" else "partial"
         await db.scans.update_one(
@@ -660,3 +703,6 @@ async def run_dast_scan(
             {"$set": {"status": "failed", "error": str(exc), "completed_at": datetime.now(UTC).isoformat()}},
         )
         return {"scan_id": scan_id, "status": "failed", "error": str(exc)}
+    finally:
+        if owns_client:
+            await http_client.aclose()

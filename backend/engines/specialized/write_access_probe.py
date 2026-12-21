@@ -152,19 +152,20 @@ class WriteAccessProbe:
         # B tries to overwrite A's resource.
         put = await self._send(client, "PUT", item, s_hdrs, {**_BENIGN, "comment": "fortknoxx-probe-B"})
         if put is not None and put.status_code < 300:
-            out.append(_finding(
+            out.append({**_finding(
                 item, "PUT", "cross-user write", "CWE-639",
                 f"User {b_id} overwrote resource {rid} created by user {a_id} (HTTP {put.status_code}).",
-                f"PUT {put.status_code}"))
+                f"PUT {put.status_code}"), "replay": {"kind": "bola_update", "collection_url": url, "template": coll}})
 
         # B tries to delete A's resource (do this last; it also cleans up).
         delete = await self._send(client, "DELETE", item, s_hdrs)
         deleted_by_b = delete is not None and delete.status_code < 300
         if deleted_by_b:
-            out.append(_finding(
+            out.append({**_finding(
                 item, "DELETE", "cross-user delete", "CWE-639",
                 f"User {b_id} deleted resource {rid} created by user {a_id} (HTTP {delete.status_code}).",
-                f"DELETE {delete.status_code}"))
+                f"DELETE {delete.status_code}"), "replay": {"kind": "bola_delete", "collection_url": url,
+                                                            "template": coll}})
 
         # Forged-owner create (mass assignment): B posts an object owned by A.
         if a_id is not None:
@@ -179,11 +180,12 @@ class WriteAccessProbe:
                     pass
                 if stored_owner == str(a_id):
                     fid = self._created_id(forged)
-                    out.append(_finding(
+                    out.append({**_finding(
                         url, "POST", "forged owner (mass assignment)", "CWE-915",
                         f"User {b_id} created a resource stored as owned by user {a_id} by sending an explicit "
                         "UserId — ownership is client-controlled.",
-                        f"stored UserId={stored_owner}"))
+                        f"stored UserId={stored_owner}"), "replay": {"kind": "forged_owner", "collection_url": url,
+                                                                     "template": coll, "owner_id": str(a_id)}})
                     if fid:
                         await self._send(client, "DELETE", f"{url.rstrip('/')}/{fid}", p_hdrs)
 

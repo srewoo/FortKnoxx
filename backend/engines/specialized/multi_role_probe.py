@@ -211,9 +211,12 @@ class _ProbeRun:
             return None
         anon_owner = _owner_of(anon.text) if self._real(anon) else None
         if anon_owner is not None:
-            return _finding(
+            found = _finding(
                 "Unauthenticated Access to User-Owned Data", "unauthenticated-access", "CWE-306", target,
                 f"{template}: anonymous request returned an object owned by user {anon_owner}.", anon.text)
+            found["replay"] = {"kind": "unauth_read", "url": target, "template": template,
+                               "owner_id": anon_owner, "base_url": self.base}
+            return found
         if self._real(anon):
             return None  # public resource: readable by anyone, nothing to authorise
         for hdrs, me in ((self.s_hdrs, self.s_id), (self.p_hdrs, self.p_id)):
@@ -222,8 +225,12 @@ class _ProbeRun:
             resp = await self._get(target, hdrs)
             owner = _owner_of(resp.text) if self._real(resp) else None
             if owner is not None and owner != me:
-                return _finding(
+                found = _finding(
                     "Broken Object Level Authorization (IDOR)", "cross-tenant-idor", "CWE-639", target,
                     f"{template}: user {me} read an object owned by user {owner}; anonymous access is denied, "
                     "so the endpoint authenticates but does not check ownership.", resp.text)
+                found["replay"] = {"kind": "bola_read", "url": target, "template": template, "owner_id": owner,
+                                   "attacker": "secondary" if hdrs is self.s_hdrs else "primary",
+                                   "attacker_id": me}
+                return found
         return None

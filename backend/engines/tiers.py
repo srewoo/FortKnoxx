@@ -42,6 +42,8 @@ FAST_SCANNERS: frozenset[str] = frozenset({
     "enable_flake8",
     "enable_sqlfluff",
     "enable_agent_skill_scanner",  # file-pattern match on SKILL.md / mcp.json only
+    "enable_ci_workflow_scanner",  # static match on workflow files; zizmor runs --offline
+    "enable_dependency_confusion_scanner",  # local config lint; registry lookup is opt-in
 })
 
 # Heavy / slow / network-bound scanners — DEEP-only.

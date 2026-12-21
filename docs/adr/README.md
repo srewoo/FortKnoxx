@@ -20,6 +20,9 @@ and the reasoning behind it. We follow the framework in CLAUDE.md §17:
 | 006 | Accepted | BYO-Key — per-tenant envelope encryption with Vault        |
 | 007 | Accepted | Service-account auth — Kubernetes auth method for Vault    |
 | 008 | Accepted | Data-store split — Postgres for state, Mongo for findings  |
+| 009 | Accepted | Repository is the "Application" for live API testing     |
+| 010 | Accepted | Test-identity credential storage (Fernet behind interface) |
+| 011 | Accepted | Patent freedom-to-operate gate for F1, F3, F6              |
 
 ## How to add a new ADR
 

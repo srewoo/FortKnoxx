@@ -1,0 +1,36 @@
+# CWE → minimum severity for LLM-assigned findings (PRD Part II task 1.5).
+#
+# WHY: an LLM can talk itself into "low" on a SQL injection. These floors are
+# applied in code after triage and can only RAISE a severity, never lower it.
+# They apply to findings whose severity came from an LLM (detected_by ending
+# "(AI)" or severity_source: llm); deterministic scanners keep their own rating.
+#
+# Keep entries to classes whose worst realistic outcome justifies the floor
+# regardless of context. Rollback: FORTKNOXX_SEVERITY_FLOORS=0.
+critical:
+  - CWE-77    # command injection
+  - CWE-78    # OS command injection
+  - CWE-94    # code injection
+  - CWE-502   # unsafe deserialization
+  - CWE-917   # expression language injection
+high:
+  - CWE-22    # path traversal
+  - CWE-89    # SQL injection
+  - CWE-90    # LDAP injection
+  - CWE-287   # improper authentication
+  - CWE-306   # missing authentication for critical function
+  - CWE-347   # improper signature verification (JWT)
+  - CWE-434   # unrestricted file upload
+  - CWE-611   # XXE
+  - CWE-639   # authorization bypass via user-controlled key (IDOR/BOLA)
+  - CWE-798   # hard-coded credentials
+  - CWE-862   # missing authorization
+  - CWE-863   # incorrect authorization
+  - CWE-918   # SSRF
+  - CWE-943   # NoSQL injection
+  - CWE-1336  # server-side template injection
+medium:
+  - CWE-79    # cross-site scripting
+  - CWE-352   # CSRF
+  - CWE-601   # open redirect
+  - CWE-915   # mass assignment

@@ -266,6 +266,19 @@ class ScannerSettings(BaseModel):
     enable_agent_skill_scanner: bool = Field(
         default=True, description="AI agent skills & MCP config scanner (Cisco skill-scanner + built-in rules)"
     )
+    enable_ci_workflow_scanner: bool = Field(
+        default=True, description="CI workflow security (zizmor for GitHub Actions + built-in GitLab/Jenkins rules)"
+    )
+    enable_dependency_confusion_scanner: bool = Field(
+        default=True, description="Dependency confusion config lint (pip, npm, NuGet, Maven/Gradle)"
+    )
+    # Off by default: the lookup sends internal package names to the registry.
+    dependency_confusion_registry_lookup: bool = Field(
+        default=False, description="Ask public registries whether internal package names are unclaimed"
+    )
+    dependency_confusion_mirrors: dict[str, str] = Field(
+        default_factory=dict, description="Registry mirrors for the unclaimed-name check, e.g. {'npm': url, 'pypi': url}"
+    )
 
     # Extended scanner config inputs (non-secret). Secrets (LLM keys, cloud
     # creds, kubeconfig) are taken from the API-key store / ambient env, not
@@ -370,6 +383,10 @@ class UpdateScannerSettingsRequest(BaseModel):
     enable_kics: Optional[bool] = None
     enable_kubescape: Optional[bool] = None
     enable_agent_skill_scanner: Optional[bool] = None
+    enable_ci_workflow_scanner: Optional[bool] = None
+    enable_dependency_confusion_scanner: Optional[bool] = None
+    dependency_confusion_registry_lookup: Optional[bool] = None
+    dependency_confusion_mirrors: Optional[dict[str, str]] = None
 
     # Extended scanner config inputs (non-secret)
     schemathesis_base_url: Optional[str] = None

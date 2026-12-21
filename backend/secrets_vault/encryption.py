@@ -24,6 +24,7 @@ class EncryptionService:
         Args:
             master_key: Base64-encoded Fernet key. If None, generates or uses from env
         """
+        self.ephemeral = False
         if master_key:
             self.key = master_key.encode()
         else:
@@ -34,11 +35,13 @@ class EncryptionService:
             else:
                 # Generate a new key (in production, store this securely!)
                 self.key = Fernet.generate_key()
+                # Never log the key: anything encrypted with it is lost on
+                # restart, and a key in the logs defeats the encryption.
                 logger.warning(
-                    "No master key found. Generated new key. "
-                    "Store this securely: %s",
-                    self.key.decode()
+                    "ENCRYPTION_MASTER_KEY is not set: using an ephemeral key. "
+                    "Data encrypted now cannot be decrypted after a restart."
                 )
+                self.ephemeral = True
 
         self.cipher = Fernet(self.key)
 

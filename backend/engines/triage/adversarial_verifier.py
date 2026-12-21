@@ -17,6 +17,8 @@ import logging
 import re
 from typing import Any
 
+from .llm_evidence import EVIDENCE_PROMPT, parse_evidence
+
 logger = logging.getLogger(__name__)
 
 _CACHE_COLLECTION = "triage_cache"
@@ -30,6 +32,7 @@ _SYSTEM_PROMPT = (
     "an entry point, and (4) is there a concrete security impact? Respond ONLY "
     'with JSON: {"verdict": "verified"|"disproved"|"needs_validation", '
     '"confidence": 0.0-1.0, "reason": "<=200 chars"}.'
+    + EVIDENCE_PROMPT.format(raising="verified")
 )
 
 
@@ -69,7 +72,11 @@ def _parse_adversarial_verdict(raw: str) -> dict[str, Any]:
     except (TypeError, ValueError):
         confidence = 0.5
     reason = str(data.get("reason", ""))[:200]
-    return {"verdict": verdict, "confidence": confidence, "reason": reason}
+    parsed: dict[str, Any] = {"verdict": verdict, "confidence": confidence, "reason": reason}
+    evidence = parse_evidence(data)
+    if evidence:
+        parsed["evidence"] = evidence
+    return parsed
 
 
 def _is_candidate(finding: dict[str, Any]) -> bool:
@@ -107,13 +114,17 @@ async def adversarial_verify_findings(
                 {"fingerprint": fp, "adversarial_verdict": {"$exists": True}},
                 {"_id": 0},
             )
-            if cached:
+            stale = cached and cached.get("adversarial_verdict") == "verified" \
+                and not cached.get("adversarial_evidence")  # cached before evidence citations
+            if cached and not stale:
                 finding["adversarial_triage"] = {
                     "verdict": cached.get("adversarial_verdict", "needs_validation"),
                     "confidence": cached.get("adversarial_confidence", 0.5),
                     "reason": cached.get("adversarial_reason", ""),
                     "cached": True,
                 }
+                if isinstance(cached.get("adversarial_evidence"), dict):
+                    finding["adversarial_triage"]["evidence"] = cached["adversarial_evidence"]
                 continue
 
         prompt = (
@@ -142,6 +153,7 @@ async def adversarial_verify_findings(
                         "adversarial_verdict": parsed["verdict"],
                         "adversarial_confidence": parsed["confidence"],
                         "adversarial_reason": parsed["reason"],
+                        "adversarial_evidence": parsed.get("evidence"),
                     }
                 },
                 upsert=True,

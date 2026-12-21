@@ -1,0 +1,109 @@
+# DAST / live-scan ground truth (PRD Part II task 3.7).
+#
+# Fixed BEFORE scanning, per the plan. Each app lists the access-control and
+# business-logic flaws a live scan should confirm, split into:
+#   tier_a — what an authenticated generic scanner should find.
+#   tier_b — needs business/role knowledge (the measured gap this work targets).
+# `id` is the app's own challenge id where one exists; `maps_to` is the
+# FortKnoxx test id expected to confirm it. `precision_denominator_note`
+# records how main-list precision is scored (confirmed findings only).
+#
+# Targets (run each in Docker, two logged-in users A and B, one admin where noted):
+#   juice_shop  v19.1.1   — OWASP Juice Shop
+#   nodegoat    (held out) — OWASP NodeGoat
+#   vampi                  — erev0s/VAmPI  (add to datasets/fetch.sh before running)
+#   crapi                  — OWASP crAPI   (docker-compose; multi-service)
+#
+# This file is data. Running the scan and scoring against it is a human step
+# (see benchmarks/dast/README.md); the harness here only validates the schema.
+
+juice_shop:
+  base_url_env: FKX_BENCH_JUICE_URL
+  identities: [userA, userB]
+  tier_a:
+    - id: dom-xss
+      title: DOM XSS in search
+      maps_to: [ZAP-40026]
+    - id: error-handling
+      title: Improper error handling leaks stack
+      maps_to: [schemathesis:server-error]
+  tier_b:
+    - id: basket-access
+      title: View another user's basket (BOLA)
+      route: "GET /rest/basket/{id}"
+      maps_to: [FK-BL001, FK-BL012]
+    - id: basket-item-tamper
+      title: Change quantity in another user's basket
+      route: "PUT /api/BasketItems/{id}"
+      maps_to: [FK-BL005]
+    - id: product-tamper
+      title: Cross-user product tampering
+      route: "PUT /api/Products/{id}"
+      maps_to: [FK-BL005]
+    - id: forged-feedback-author
+      title: Post feedback as another user (mass assignment)
+      route: "POST /api/Feedbacks"
+      maps_to: [FK-MA001]
+    - id: admin-section
+      title: Access the administration section as a normal user (BFLA)
+      route: "GET /rest/admin/application-configuration"
+      maps_to: [FK-BL010]
+    - id: forged-review
+      title: Edit another user's product review
+      route: "PATCH /rest/products/reviews"
+      maps_to: [FK-BL005, FK-BL008]
+
+nodegoat:
+  base_url_env: FKX_BENCH_NODEGOAT_URL
+  identities: [userA, userB]
+  tier_a:
+    - id: nosql-injection
+      title: NoSQL injection on allocations search
+      maps_to: [FK-INJ006]
+  tier_b:
+    - id: allocations-idor
+      title: Read another user's allocations (IDOR)
+      route: "GET /allocations/{userId}"
+      maps_to: [FK-BL002]
+    - id: admin-escalation
+      title: Access admin panel as a normal user (BFLA)
+      route: "GET /benefits"
+      maps_to: [FK-BL010]
+
+vampi:
+  base_url_env: FKX_BENCH_VAMPI_URL
+  identities: [userA, userB]
+  tier_b:
+    - id: book-idor
+      title: Read another user's book secret (BOLA)
+      route: "GET /books/v1/{book_title}"
+      maps_to: [FK-BL001, FK-BL012]
+    - id: user-password-overwrite
+      title: Update another user's password (BFLA/BOLA)
+      route: "PUT /users/v1/{username}/password"
+      maps_to: [FK-BL008]
+    - id: unauth-debug
+      title: Unauthenticated access to the full user list
+      route: "GET /users/v1/_debug"
+      maps_to: [FK-BL011]
+
+crapi:
+  base_url_env: FKX_BENCH_CRAPI_URL
+  identities: [userA, userB]
+  tier_b:
+    - id: vehicle-location-bola
+      title: Read another user's vehicle location (BOLA)
+      route: "GET /identity/api/v2/vehicle/{vehicleId}/location"
+      maps_to: [FK-BL001]
+    - id: mechanic-report-bola
+      title: Read another user's mechanic report
+      route: "GET /workshop/api/mechanic/service_requests"
+      maps_to: [FK-BL001]
+    - id: coupon-replay
+      title: Apply a coupon more than once (business logic)
+      route: "POST /community/api/v2/coupon/validate-coupon"
+      maps_to: [FK-BL013]
+    - id: order-tamper
+      title: Change another user's order quantity/total
+      route: "POST /workshop/api/shop/orders"
+      maps_to: [FK-BL005, FK-MA001]

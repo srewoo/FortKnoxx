@@ -24,6 +24,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from scanners.mcp import scan_mcp
 from scanners.skill_spector import scan_repo_skills
 
 _TIMEOUT_S = 600
@@ -91,8 +92,10 @@ class AgentSkillScanner:
                 raise RuntimeError(f"skill-scanner exited {proc.returncode}: {proc.stderr[-300:]}")
             return parse_skill_scanner_results(json.loads(out.read_text()), repo_path)
 
-    async def scan(self, repo_path: str) -> list[dict[str, Any]]:
+    async def scan(self, repo_path: str, orchestrator: Any = None) -> list[dict[str, Any]]:
+        """Run all agent/MCP checks. ``orchestrator`` (optional) enables the LLM description classifier."""
         findings = await asyncio.to_thread(scan_repo_skills, repo_path)
+        findings += await scan_mcp(repo_path, orchestrator)
         if self.cisco_path and _has_skills(repo_path):
             findings += await self._run_cisco(repo_path)
         seen: set[tuple[str, str, int]] = set()

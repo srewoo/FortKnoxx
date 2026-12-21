@@ -1,0 +1,190 @@
+"""Proof protocol for live tests (PRD F14 + negative control; task 2.2).
+
+Every live test (BL, AB, MA, INJ…) is a ``ProofTest`` with four parts:
+
+* ``baseline`` — the legitimate request must succeed; otherwise the test
+  is skipped and the reason recorded (we cannot test what we cannot reach).
+* ``control``  — the *nearest legitimate request* evaluated with the same
+  oracle. If the oracle passes here, the oracle passes on anything and the
+  test is rejected (``invalid_oracle``), never reported.
+* ``attack``   — repeated ``repeats`` times; the oracle decides each run.
+* ``oracle``   — a deterministic check: marker, read-back, callback,
+  timing (≥ 3× baseline p95, twice) or content signature.
+
+Outcomes: ``confirmed`` (every attack run passed and the control failed),
+``likely`` (some runs passed), ``informational`` (oracle rejected or the
+attack never passed but something is worth noting), ``skipped``. Only
+``confirmed`` findings reach the main list.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import statistics
+import time
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+import httpx
+
+from engines.api_testing.evidence import Step, build_evidence
+
+Outcome = Literal["confirmed", "likely", "informational", "skipped", "not_vulnerable"]
+_ERROR_KEYS = ("error", "errors", "err", "exception", "fault")
+_ERROR_TEXT = re.compile(r"\b(?:access denied|forbidden|unauthori[sz]ed|not found|permission denied|"
+                         r"invalid token|not allowed)\b", re.IGNORECASE)
+
+
+def is_real_success(resp: httpx.Response | None) -> bool:
+    """2xx whose body is not an error envelope (a 200 with ``{"error": …}`` is a failure)."""
+    if resp is None or not 200 <= resp.status_code < 300:
+        return False
+    text = resp.text.strip()
+    try:
+        doc = json.loads(text) if text else None
+    except ValueError:
+        return not _ERROR_TEXT.search(text[:500])
+    if isinstance(doc, dict):
+        if any(doc.get(k) for k in _ERROR_KEYS):
+            return False
+        if doc.get("success") is False or str(doc.get("status", "")).lower() in {"error", "fail", "failed"}:
+            return False
+    return True
+
+
+@dataclass
+class Verdict:
+    passed: bool
+    kind: str  # marker | read_back | callback | timing | signature
+    detail: str = ""
+
+
+@dataclass
+class Run:
+    """One step's outcome: the steps it took and the oracle verdict."""
+
+    steps: list[Step] = field(default_factory=list)
+    ok: bool = True
+    verdict: Verdict | None = None
+    elapsed_s: float = 0.0
+
+
+Phase = Callable[[], Awaitable[Run]]
+
+
+@dataclass
+class ProofTest:
+    test_id: str
+    title: str
+    cwe: str
+    severity: str
+    target: str  # templated route or URL, for the finding location
+    baseline: Phase
+    control: Phase
+    attack: Phase
+    cleanup: Callable[[], Awaitable[None]] | None = None
+    description: str = ""
+    repeats: int = 2
+    # Cap for tests whose premise is weaker (e.g. privacy of the object not
+    # established): a passing run is reported as "likely", never "confirmed".
+    max_outcome: Outcome = "confirmed"
+
+
+@dataclass
+class ProofResult:
+    test: ProofTest
+    outcome: Outcome
+    reason: str
+    steps: list[Step]
+    attack_passes: int = 0
+
+    def to_finding_evidence(self) -> dict[str, Any]:
+        return build_evidence(self.steps)
+
+    def to_finding(self) -> dict[str, Any] | None:
+        if self.outcome in ("skipped", "not_vulnerable"):
+            return None
+        t = self.test
+        confirmed = self.outcome == "confirmed"
+        return {
+            "title": t.title,
+            "test_id": t.test_id,
+            "rule_id": t.test_id,
+            "severity": t.severity if confirmed else "info",
+            "cwe": t.cwe,
+            "owasp_category": "A01:2021 - Broken Access Control",
+            "category": "DAST",
+            "description": t.description or t.title,
+            "file_path": t.target,
+            "method": getattr(t, "method", None),
+            "url": t.target,
+            "line_start": 1,
+            "line_end": 1,
+            "detected_by": "FortKnoxx Proof Protocol",
+            "proof_outcome": self.outcome,
+            "proof_reason": self.reason,
+            "runtime_verified": confirmed,
+            "evidence_bundle": build_evidence(self.steps),
+            **({} if confirmed else {"triage_tier": "needs_review"}),
+        }
+
+
+async def run_proof(test: ProofTest) -> ProofResult:
+    """Run baseline → control → attack × repeats; always runs cleanup."""
+    steps: list[Step] = []
+    try:
+        base = await test.baseline()
+        steps += base.steps
+        if not base.ok:
+            return ProofResult(test, "skipped", "baseline did not succeed", steps)
+        control = await test.control()
+        steps += control.steps
+        if control.verdict and control.verdict.passed:
+            return ProofResult(test, "informational", "invalid_oracle: oracle passed on the negative control",
+                               steps)
+        passes = 0
+        for _ in range(max(1, test.repeats)):
+            attack = await test.attack()
+            steps += attack.steps
+            passes += bool(attack.verdict and attack.verdict.passed)
+        if passes == test.repeats and test.max_outcome == "confirmed":
+            return ProofResult(test, "confirmed", f"oracle passed {passes}/{test.repeats}, control failed",
+                               steps, passes)
+        if passes == test.repeats:
+            return ProofResult(test, "likely", f"oracle passed {passes}/{test.repeats}; capped: {test.description}",
+                               steps, passes)
+        if passes:
+            return ProofResult(test, "likely", f"oracle passed {passes}/{test.repeats}", steps, passes)
+        return ProofResult(test, "not_vulnerable", "oracle never passed", steps)
+    finally:
+        if test.cleanup:
+            await test.cleanup()
+
+
+# ---------------------------------------------------------------- oracles
+
+def marker_oracle(resp: httpx.Response | None, marker: str) -> Verdict:
+    hit = bool(resp is not None and is_real_success(resp) and marker in resp.text)
+    return Verdict(hit, "marker", f"marker {'found' if hit else 'absent'}")
+
+
+def signature_oracle(resp: httpx.Response | None, pattern: re.Pattern[str]) -> Verdict:
+    hit = bool(resp is not None and pattern.search(resp.text or ""))
+    return Verdict(hit, "signature", pattern.pattern[:80])
+
+
+def timing_oracle(baseline_s: list[float], attack_s: list[float]) -> Verdict:
+    """Passes when every attack sample is ≥ 3× the baseline p95 (needs ≥ 2 attack samples)."""
+    if len(baseline_s) < 2 or len(attack_s) < 2:
+        return Verdict(False, "timing", "not enough samples")
+    p95 = statistics.quantiles(baseline_s, n=20)[-1] if len(baseline_s) >= 3 else max(baseline_s)
+    hit = all(s >= 3 * p95 for s in attack_s)
+    return Verdict(hit, "timing", f"p95={p95:.3f}s attack={[round(s, 3) for s in attack_s]}")
+
+
+async def timed(fn: Callable[[], Awaitable[httpx.Response]]) -> tuple[httpx.Response, float]:
+    start = time.perf_counter()
+    resp = await fn()
+    return resp, time.perf_counter() - start

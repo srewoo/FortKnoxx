@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -83,3 +84,73 @@ def build_coverage_ledger(
         "adversarial_triage_summary": adversarial_summary,
         "triage_meta": triage_meta or {},
     }
+
+
+# ------------------------------------------------------- route coverage (v2)
+# PRD Part II task 2.3. Rows keyed by (repo_id, method, template), persisted
+# across scans in ``coverage_routes`` (index: repo_id, method, template).
+# Built from requests the guarded transport actually sent
+# (``engines.api_testing.ledger``), never from a test's own claims.
+
+ROUTE_COLLECTION = "coverage_routes"
+_PARAM = re.compile(r"\{[^}]+\}")
+
+
+def _norm(template: str) -> str:
+    """Parameter names differ across sources (``{userId}`` vs ``{id}``); compare shapes."""
+    return _PARAM.sub("{id}", template.rstrip("/") or "/")
+
+
+async def persist_route_coverage(db: Any, repo_id: str, scan_id: str, rows: list[dict[str, Any]]) -> int:
+    """Merge one scan's ledger rows into the repository's cumulative coverage."""
+    for row in rows:
+        key = {"repo_id": repo_id, "method": row["method"], "template": row["template"]}
+        existing = await db[ROUTE_COLLECTION].find_one(key, {"_id": 0}) or {}
+        merged = {
+            **key,
+            "attack_classes": sorted(set(existing.get("attack_classes", [])) | set(row["attack_classes"])),
+            "identities": sorted(set(existing.get("identities", [])) | set(row["identities"])),
+            "requests": int(existing.get("requests", 0)) + int(row["requests"]),
+            "last_tested": row["last_tested"],
+            "last_scan_id": scan_id,
+        }
+        await db[ROUTE_COLLECTION].update_one(key, {"$set": merged}, upsert=True)
+    return len(rows)
+
+
+async def route_coverage_report(
+    db: Any,
+    repo_id: str,
+    known_routes: list[tuple[str, str]],
+    *,
+    attack_classes: tuple[str, ...],
+    least_tested_n: int = 20,
+) -> dict[str, Any]:
+    """"Not tested", "least tested" and "classes never tried" for the report and the next run.
+
+    ``known_routes`` is every (method, template) the scan knows about from the
+    spec, source routes and harvested JS; a method of ``ANY`` matches any row.
+    """
+    rows = await db[ROUTE_COLLECTION].find({"repo_id": repo_id}, {"_id": 0}).to_list(10_000)
+    by_template: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        by_template.setdefault(_norm(row["template"]), []).append(row)
+
+    def tested(method: str, template: str) -> list[dict[str, Any]]:
+        return [r for r in by_template.get(_norm(template), []) if method in ("ANY", r["method"])]
+
+    not_tested = sorted({f"{m} {t}" for m, t in known_routes if not tested(m, t)})
+    tried = {c for r in rows for c in r.get("attack_classes", [])}
+    least = sorted(rows, key=lambda r: (len(r.get("attack_classes", [])), r.get("requests", 0)))
+    return {
+        "known_routes": len(set(known_routes)),
+        "tested_routes": len(rows),
+        "not_tested": not_tested,
+        "least_tested": [
+            {"route": f"{r['method']} {r['template']}", "attack_classes": r.get("attack_classes", []),
+             "classes_never_tried": sorted(set(attack_classes) - set(r.get("attack_classes", [])))}
+            for r in least[:least_tested_n]
+        ],
+        "classes_never_tried": sorted(set(attack_classes) - tried),
+    }
+

@@ -57,3 +57,24 @@ with the PAT it was started with.
 PATs are stored in the IDE's secret store (Cursor / Claude Code both
 provide one). Rotation procedure is documented in
 `docs/runbooks/mcp-pat-rotation.md` (TODO).
+
+## Defensive skills
+
+Four review skills ship inside the package (`src/fortknoxx_mcp/skills/<name>/SKILL.md`):
+`fortknoxx-authz-review`, `fortknoxx-jwt-review`, `fortknoxx-ci-workflow-review` and
+`fortknoxx-llm-tool-safety`. Each has `name`, `description` and `rule_ids` frontmatter, then the
+sections Quick workflow, Checklist, Defender view, Remediation and Notes for retest. They are
+written from the defender's side: code patterns and pass/fail checks, not attack walkthroughs.
+
+| Surface | Name | Purpose |
+| ------- | ---- | ------- |
+| Resource | `fortknoxx://skills/{name}` | Skill markdown (one resource per skill) |
+| Tool | `fortknoxx.get_skill` | Return a skill by name |
+| Tool | `fortknoxx.skills_for_rule` | Skill names for a rule ID; prefix match, `FKX-GHA-*` style wildcards allowed |
+
+`tests/test_skills.py` lints every skill folder in CI: folder name equals `name`, description is
+present and at most 1024 characters, `rule_ids` is a non-empty list, all required sections appear
+in order and none is empty.
+
+The skill template shape (workflow, checklist, defender view, remediation) was inspired by
+[SnailSploit/Claude-Red](https://github.com/SnailSploit/Claude-Red) (MIT). The content here is original.

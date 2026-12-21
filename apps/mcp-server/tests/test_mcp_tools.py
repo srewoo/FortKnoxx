@@ -23,14 +23,14 @@ def _settings() -> Settings:
 
 
 @pytest.mark.asyncio
-async def test_list_tools_exposes_26_tools_and_excludes_suppress_finding():
+async def test_list_tools_exposes_28_tools_and_excludes_suppress_finding():
     server, api = build_server(_settings())
     from mcp.types import ListPromptsRequest, ListToolsRequest
 
     handler = server.request_handlers[ListToolsRequest]
     res = await handler(ListToolsRequest())
     names = {t.name for t in res.root.tools}
-    assert len(names) == 26
+    assert len(names) == 28
     assert "fortknoxx.suppress_finding" not in names
     assert not any("triage" in n or "dismiss" in n for n in names)  # AI cannot change triage
     assert "fortknoxx.run_nuclei" in names

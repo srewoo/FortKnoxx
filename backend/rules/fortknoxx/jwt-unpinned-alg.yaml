@@ -1,0 +1,86 @@
+# FortKnoxx custom Semgrep pack — JWT verified without a pinned algorithm list (CWE-347).
+#
+# WHY: when the verifier lets the token's own `alg` header choose the
+# algorithm, an attacker can switch RS256 → HS256 and sign with the public key,
+# or (old libraries) send `alg: none`. Pinning `algorithms=[...]` closes both.
+# PRD Part II task 1.2b. Fixtures: jwt-unpinned-alg.py / jwt-unpinned-alg.js.
+rules:
+  - id: fortknoxx-jwt-unpinned-alg-python
+    languages: [python]
+    severity: WARNING
+    message: >-
+      jwt.decode() verifies a token without an explicit `algorithms=` list, so
+      the token header picks the algorithm (algorithm confusion, `alg: none` on
+      older libraries). Pass `algorithms=["RS256"]` (or the one algorithm you issue).
+    metadata:
+      cwe: "CWE-347: Improper Verification of Cryptographic Signature"
+      owasp: "A02:2021 - Cryptographic Failures"
+      category: security
+      confidence: MEDIUM
+      source: fortknoxx
+      references:
+        - https://pyjwt.readthedocs.io/en/stable/api.html#jwt.decode
+    patterns:
+      - pattern-either:
+          - pattern: jwt.decode($TOKEN, ...)
+          # Semgrep resolves `from jose import jwt as alias` to this name.
+          - pattern: jose.jwt.decode($TOKEN, ...)
+      # Third positional argument is `algorithms` in both PyJWT and python-jose.
+      - pattern-not: $DECODE($TOKEN, $KEY, $ALGS, ...)
+      - pattern-not: $DECODE(..., algorithms=$ALGS, ...)
+      # Signature checking switched off is a different (worse) problem, not this one.
+      - pattern-not: '$DECODE(..., options={..., "verify_signature": False, ...}, ...)'
+      - pattern-not: $DECODE(..., verify=False, ...)
+    paths:
+      exclude:
+        - "*_test.py"
+        - "test_*.py"
+        - tests/
+
+  - id: fortknoxx-jwt-unpinned-alg-jsonwebtoken
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      jsonwebtoken verify() is called without an `algorithms` option, so the
+      token header picks the algorithm. Pass `{ algorithms: ['RS256'] }`.
+    metadata:
+      cwe: "CWE-347: Improper Verification of Cryptographic Signature"
+      owasp: "A02:2021 - Cryptographic Failures"
+      category: security
+      confidence: MEDIUM
+      source: fortknoxx
+      references:
+        - https://github.com/auth0/node-jsonwebtoken#jwtverifytoken-secretorpublickey-options-callback
+    patterns:
+      - pattern-either:
+          - pattern: $JWT.verify($TOKEN, $KEY)
+          - pattern: $JWT.verify($TOKEN, $KEY, function (...) {...})
+          - pattern: $JWT.verify($TOKEN, $KEY, (...) => {...})
+          - pattern: $JWT.verify($TOKEN, $KEY, {...})
+          - pattern: $JWT.verify($TOKEN, $KEY, {...}, $CB)
+      - pattern-not: '$JWT.verify($TOKEN, $KEY, {..., algorithms: $ALGS, ...}, ...)'
+      - metavariable-regex:
+          metavariable: $JWT
+          regex: ^(jwt|JWT|jsonwebtoken)$
+
+  - id: fortknoxx-jwt-unpinned-alg-jose
+    languages: [javascript, typescript]
+    severity: INFO
+    message: >-
+      jose jwtVerify() is called without an `algorithms` option. jose limits
+      algorithms by key type, but a shared secret still accepts every HS*
+      variant. Pin `{ algorithms: ['HS256'] }` to the one you issue.
+    metadata:
+      cwe: "CWE-347: Improper Verification of Cryptographic Signature"
+      owasp: "A02:2021 - Cryptographic Failures"
+      category: security
+      confidence: LOW
+      source: fortknoxx
+    patterns:
+      - pattern-either:
+          - pattern: jwtVerify($TOKEN, $KEY)
+          - pattern: jwtVerify($TOKEN, $KEY, {...})
+          - pattern: $JOSE.jwtVerify($TOKEN, $KEY)
+          - pattern: $JOSE.jwtVerify($TOKEN, $KEY, {...})
+      - pattern-not: 'jwtVerify($TOKEN, $KEY, {..., algorithms: $ALGS, ...})'
+      - pattern-not: '$JOSE.jwtVerify($TOKEN, $KEY, {..., algorithms: $ALGS, ...})'

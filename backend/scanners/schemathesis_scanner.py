@@ -8,11 +8,19 @@ ever produced, so it silently returned nothing.
 
 Install (isolated):  python3.13 -m venv .tools/schemathesis && \
     .tools/schemathesis/bin/pip install schemathesis==4.20.3
+
+Identities: ``scan_identities`` runs the suite once per auth profile and tags
+each finding with the identity that produced it. That is NOT a cross-user
+authorisation test (user A's token on user B's object) — those come from the
+F6 probes. It does report *spec executability* per identity: the share of
+operations for which at least one request reached a 2xx, read from the
+NDJSON event log of requests actually sent.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -64,21 +72,69 @@ class SchemathesisScanner:
         max_examples: int = 25,
         timeout_s: int = 900,
     ) -> list[dict[str, Any]]:
+        """Single-identity run; kept for callers that only need findings."""
+        run = await self._run(repo_path, base_url, spec_path, headers, max_examples, timeout_s)
+        return run[0] if run else []
+
+    async def scan_identities(
+        self,
+        repo_path: str,
+        identities: list[dict[str, Any]],
+        base_url: str | None = None,
+        spec_path: str | None = None,
+        max_examples: int = 25,
+        timeout_s: int = 900,
+    ) -> dict[str, Any]:
+        """Run once per ``{"name", "headers"}`` identity.
+
+        Returns ``{"findings": [...], "executability": {name: {...}}}``. Each
+        finding carries ``identity``. An identity whose run failed is reported
+        with ``status: "error"`` rather than silently omitted.
+        """
+        findings: list[dict[str, Any]] = []
+        executability: dict[str, dict[str, Any]] = {}
+        for identity in identities or [{"name": "anonymous", "headers": {}}]:
+            name = str(identity.get("name") or "anonymous")
+            run = await self._run(
+                repo_path, base_url, spec_path, identity.get("headers") or None, max_examples, timeout_s
+            )
+            if run is None:
+                executability[name] = {"status": "error", "operations": 0, "reached_2xx": 0, "ratio": None}
+                continue
+            run_findings, stats = run
+            for finding in run_findings:
+                finding["identity"] = name
+                finding["title"] = f"{finding['title']} (as {name})"
+            findings.extend(run_findings)
+            executability[name] = {"status": "completed", **stats}
+        return {"findings": findings, "executability": executability}
+
+    async def _run(
+        self,
+        repo_path: str,
+        base_url: str | None,
+        spec_path: str | None,
+        headers: dict[str, str] | None,
+        max_examples: int,
+        timeout_s: int,
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]] | None:
+        """One ``st run``. ``None`` means the run did not happen or produced no report."""
         if not await self.is_available():
             logger.error("schemathesis not installed; API fuzzing skipped (see module docstring)")
-            return []
+            return None
         spec = spec_path or _autodetect_spec(repo_path)
         if not spec or not base_url:
             logger.info("schemathesis: needs both a spec and base_url (spec=%s)", bool(spec))
-            return []
+            return None
 
         api_base = _api_base_url(spec, base_url)
         with tempfile.TemporaryDirectory() as tmp:
-            junit = Path(tmp) / "junit.xml"
+            junit, events = Path(tmp) / "junit.xml", Path(tmp) / "events.ndjson"
             cmd = [
                 self.binary, "run", spec, "--url", api_base,
                 "--checks", "all", "--max-examples", str(max_examples),
-                "--request-timeout", "10", "--report", "junit", "--report-junit-path", str(junit),
+                "--request-timeout", "10", "--report", "junit,ndjson",
+                "--report-junit-path", str(junit), "--report-ndjson-path", str(events),
             ]
             for name, value in (headers or {}).items():
                 cmd += ["--header", f"{name}: {value}"]
@@ -87,16 +143,48 @@ class SchemathesisScanner:
             )
             try:
                 out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout_s)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 proc.kill()
                 logger.error("schemathesis timed out after %ss", timeout_s)
-                return []
+                return None
             # Exit 1 = failures found (normal). Anything else with no report is an error.
             if not junit.exists():
-                logger.error("schemathesis produced no report (exit %s): %s",
-                             proc.returncode, out.decode(errors="replace")[-1500:])
-                return []
-            return parse_junit(junit.read_text(), api_base)
+                # Output is not logged verbatim: it can echo the --header values.
+                logger.error("schemathesis produced no report (exit %s)", proc.returncode)
+                return None
+            stats = parse_executability(events.read_text()) if events.exists() else _EMPTY_STATS
+            return parse_junit(junit.read_text(), api_base), dict(stats)
+
+
+_EMPTY_STATS: dict[str, Any] = {"operations": 0, "reached_2xx": 0, "ratio": None}
+
+
+def parse_executability(ndjson_text: str) -> dict[str, Any]:
+    """Share of operations with at least one 2xx response, from the NDJSON event log.
+
+    Uses ``ScenarioFinished.recorder``: ``label`` is the operation
+    (``"GET /users/{id}"``) and ``interactions`` holds every request sent.
+    """
+    seen: set[str] = set()
+    ok: set[str] = set()
+    for line in ndjson_text.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        recorder = (event.get("ScenarioFinished") or {}).get("recorder") or {}
+        label = recorder.get("label")
+        interactions = recorder.get("interactions") or {}
+        if not label or not interactions:
+            continue
+        seen.add(label)
+        for interaction in interactions.values():
+            status = ((interaction or {}).get("response") or {}).get("status_code") or 0
+            if 200 <= int(status) < 300:
+                ok.add(label)
+                break
+    ratio = round(len(ok) / len(seen), 3) if seen else None
+    return {"operations": len(seen), "reached_2xx": len(ok), "ratio": ratio}
 
 
 def parse_junit(xml_text: str, api_base: str) -> list[dict[str, Any]]:

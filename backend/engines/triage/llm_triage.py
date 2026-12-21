@@ -26,6 +26,8 @@ import logging
 import re
 from typing import Any, Optional
 
+from .llm_evidence import EVIDENCE_PROMPT, parse_evidence
+
 logger = logging.getLogger(__name__)
 
 _CACHE_COLLECTION = "triage_cache"
@@ -38,6 +40,7 @@ _SYSTEM_PROMPT = (
     "unsure, return needs_context. Respond ONLY with a single JSON object: "
     '{"verdict": "true_positive"|"likely_fp"|"needs_context", '
     '"confidence": 0.0-1.0, "reason": "<=200 chars"}.'
+    + EVIDENCE_PROMPT.format(raising="true_positive")
 )
 
 _JSON_RE = re.compile(r"\{.*\}", re.DOTALL)
@@ -85,7 +88,11 @@ def _parse_verdict(raw: str) -> dict[str, Any]:
     except (TypeError, ValueError):
         confidence = 0.5
     reason = str(data.get("reason", ""))[:200]
-    return {"verdict": verdict, "confidence": max(0.0, min(1.0, confidence)), "reason": reason}
+    parsed: dict[str, Any] = {"verdict": verdict, "confidence": max(0.0, min(1.0, confidence)), "reason": reason}
+    evidence = parse_evidence(data)
+    if evidence:
+        parsed["evidence"] = evidence
+    return parsed
 
 
 async def _cached_verdict(db, fingerprint: str) -> Optional[dict]:
@@ -127,7 +134,7 @@ async def _ask_llm(
             messages=[{"role": "user", "content": _summarise(finding)}],
             system_message=_SYSTEM_PROMPT,
             temperature=0.0,
-            max_tokens=200,
+            max_tokens=400,
         )
     except Exception as exc:
         logger.warning("LLM triage call failed: %s", exc)
@@ -170,13 +177,18 @@ async def triage_findings(
             return
 
         cached = await _cached_verdict(db, fp)
-        if cached and "verdict" in cached:
+        # A true_positive cached before evidence citations existed is stale:
+        # re-ask once rather than let the evidence check downgrade it forever.
+        stale = cached and cached.get("verdict") == "true_positive" and not cached.get("evidence")
+        if cached and "verdict" in cached and not stale:
             f["triage"] = {
                 "verdict": cached["verdict"],
                 "confidence": cached.get("confidence", 0.5),
                 "reason": cached.get("reason", ""),
                 "cached": True,
             }
+            if isinstance(cached.get("evidence"), dict):
+                f["triage"]["evidence"] = cached["evidence"]
             return
 
         async with sem:

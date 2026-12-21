@@ -104,10 +104,15 @@ async def test_dast_orchestrator_passes_auth_zap_and_schemathesis(monkeypatch):
             return [{"title": "ZAP Finding", "severity": "medium", "detected_by": "ZAP"}]
 
     class _FakeSchemathesis:
-        async def scan(self, repo_path, base_url=None, spec_path=None, headers=None):
+        async def scan_identities(self, repo_path, identities, base_url=None, spec_path=None):
             assert spec_path == "https://staging.example.com/openapi.json"
-            assert headers == {"Authorization": "Bearer tok-xyz"}
-            return [{"title": "Schema 500", "severity": "high", "detected_by": "Schemathesis"}]
+            assert identities == [{"name": "primary", "headers": {"Authorization": "Bearer tok-xyz"}}]
+            return {
+                "findings": [{"title": "Schema 500", "severity": "high", "detected_by": "Schemathesis",
+                              "identity": "primary"}],
+                "executability": {"primary": {"status": "completed", "operations": 2,
+                                              "reached_2xx": 1, "ratio": 0.5}},
+            }
 
     db = SimpleNamespace(scans=_MemCol(), vulnerabilities=_MemCol(), webhooks=_MemCol())
     db.scans.docs.append({"id": "scan-auth", "repo_id": "repo-1", "status": "queued"})
