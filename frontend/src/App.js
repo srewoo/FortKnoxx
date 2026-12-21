@@ -158,8 +158,14 @@ const Dashboard = () => {
   const getSeverityColor = (status) => {
     switch (status) {
       case "completed": return "bg-emerald-500";
-      case "scanning": return "bg-blue-500";
-      case "failed": return "bg-red-500";
+      case "scanning":
+      case "queued":
+      case "running":
+      case "normalizing": return "bg-blue-500";
+      // Some scanners failed or were missing: results are incomplete, not clean.
+      case "partial": return "bg-amber-500";
+      case "failed":
+      case "timed_out": return "bg-red-500";
       default: return "bg-gray-500";
     }
   };
@@ -1059,8 +1065,8 @@ const RepositoryDetail = () => {
                             <div className="flex items-center gap-3 mb-2">
                               <Activity className="h-5 w-5" />
                               <span className="font-semibold">Scan ID: {scan.id.slice(0, 8)}</span>
-                              <Badge variant={scan.status === "completed" ? "default" : scan.status === "scanning" ? "outline" : "secondary"} data-testid={`scan-status-${scan.id}`}>
-                                {scan.status === "scanning" && <Clock className="h-3 w-3 mr-1 animate-spin" />}
+                              <Badge variant={scan.status === "completed" ? "default" : ["running", "queued", "normalizing"].includes(scan.status) ? "outline" : "secondary"} data-testid={`scan-status-${scan.id}`}>
+                                {["running", "queued", "normalizing"].includes(scan.status) && <Clock className="h-3 w-3 mr-1 animate-spin" />}
                                 {scan.status}
                               </Badge>
                             </div>

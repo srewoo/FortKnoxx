@@ -175,6 +175,7 @@ class ScanAggregator:
                     code_snippet=f"{dep.get('PkgName', '')}@{dep.get('InstalledVersion', '')}",
                     cwe=cwe,
                     cvss_score=cvss_score,
+                    cve_id=dep.get("VulnerabilityID"),
                     detected_by="Trivy",
                 )
                 self.vulnerabilities.append(vuln.model_dump())

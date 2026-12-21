@@ -1,0 +1,31 @@
+# Scan profiles (SIE spec §16). Version-controlled on purpose: changing what
+# "standard" means is a reviewed code change, not an API call.
+#
+#   tier               fast | deep  (see engines/tiers.py)
+#   required_scanners  if any of these is missing or crashes, the scan ends
+#                      PARTIAL and cannot pass the release gate
+#   max_duration_minutes  hard wall-clock limit for the whole scan
+#   gate               release-gate policy applied to scans run with this profile
+version: 1
+profiles:
+  quick:
+    description: Pre-commit / PR feedback in seconds. SAST + secrets only.
+    tier: fast
+    required_scanners: [semgrep, gitleaks]
+    max_duration_minutes: 15
+    gate:
+      fail_on_severities: [critical]
+  standard:
+    description: Default for merge requests. SAST, secrets, dependencies and IaC.
+    tier: fast
+    required_scanners: [semgrep, gitleaks, trivy, checkov]
+    max_duration_minutes: 60
+    gate:
+      fail_on_severities: [critical, high]
+  comprehensive:
+    description: Nightly / release. Every enabled scanner, including ML and runtime engines.
+    tier: deep
+    required_scanners: [semgrep, gitleaks, trufflehog, trivy, grype, checkov]
+    max_duration_minutes: 180
+    gate:
+      fail_on_severities: [critical, high]

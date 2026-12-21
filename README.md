@@ -23,6 +23,7 @@ Shipped on top of the v1.0 scanner platform:
 | **Benchmark harness** | `make benchmark` against OWASP Benchmark / NIST Juliet / SecurityEval → precision / recall / F1 / Youden | [`docs/benchmarks/latest.md`](docs/benchmarks/latest.md) |
 | **Risk + trends + owners** | EPSS-weighted risk score, `git blame` owner attribution, trend dashboard, SOC2/PCI evidence ZIP | [`docs/reporting.md`](docs/reporting.md) |
 | **CNAPP-lite + OTel** | Code↔cloud correlation via IaC resources; OpenTelemetry tracing on FastAPI + scanner / LLM spans | [`docs/cnapp-and-otel.md`](docs/cnapp-and-otel.md) |
+| **SIE gap closure** | Stored approvals for production actions, human triage lifecycle with expiring risk acceptance, PARTIAL scans + server-side release gate, signed runner jobs, scan profiles, six-factor risk with CISA KEV, 10 more MCP tools, `/api/v1` + `/ready`, KICS / Kubescape / agent-skill scanners | [`docs/sie-gap-closure.md`](docs/sie-gap-closure.md) |
 | **ZAP DAST overhaul** | Automation Framework YAML, real auth (form / JWT / OAuth2-cc), AJAX spider, OpenAPI auto-discovery, session reuse, triage dedup | [`docs/zap-dast.md`](docs/zap-dast.md) |
 
 **Tests:** `cd backend && venv/bin/python -m pytest tests` (backend, incl. API

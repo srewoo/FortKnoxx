@@ -8,6 +8,8 @@ from typing import Any
 
 import httpx
 
+from .envelope import JobVerificationError, verify_envelope
+
 logger = logging.getLogger(__name__)
 
 
@@ -18,6 +20,12 @@ class RunnerConfig:
     runner_name: str = "private-runner-01"
     network_zone: str = "internal"
     data_handling: str = "metadata_only"
+    capabilities: tuple[str, ...] = ("repository", "filesystem")
+    scanners: tuple[str, ...] = ("semgrep", "trivy", "gitleaks")
+    max_concurrent_jobs: int = 2
+    # Pin the control-plane job-signing key out of band (recommended). If unset
+    # the key returned at enrollment is pinned (trust on first use).
+    pinned_public_key: str | None = None
 
 
 class LocalRunnerAgent:
@@ -29,6 +37,7 @@ class LocalRunnerAgent:
         self._owns_client = http_client is None
         self.runner_id: str | None = None
         self.runner_token: str | None = None
+        self.job_signing_public_key: str | None = config.pinned_public_key
 
     def _get_client(self) -> httpx.AsyncClient:
         if self._client is None:
@@ -48,12 +57,19 @@ class LocalRunnerAgent:
                 "runner_name": self.config.runner_name,
                 "enrollment_token": self.config.enrollment_token,
                 "network_zone": self.config.network_zone,
+                "capabilities": list(self.config.capabilities),
+                "scanners": list(self.config.scanners),
+                "max_concurrent_jobs": self.config.max_concurrent_jobs,
             },
         )
         resp.raise_for_status()
         data = resp.json()
+        served_key = data.get("job_signing_public_key")
+        if self.config.pinned_public_key and served_key and served_key != self.config.pinned_public_key:
+            raise JobVerificationError("Control plane signing key does not match the pinned key")
         self.runner_id = data["runner_id"]
         self.runner_token = data["runner_token"]
+        self.job_signing_public_key = self.config.pinned_public_key or served_key
         return data
 
     def _auth(self) -> dict[str, str]:
@@ -74,12 +90,29 @@ class LocalRunnerAgent:
         return resp.json()
 
     async def claim_job(self) -> dict[str, Any] | None:
+        """Claim a job and return its verified envelope, or None if idle.
+
+        Raises ``JobVerificationError`` for an unsigned, forged, expired or
+        out-of-scope job: the runner must never execute it.
+        """
         if not self.runner_id:
             raise RuntimeError("Runner must enroll before claiming jobs")
+        if not self.job_signing_public_key:
+            raise JobVerificationError("No pinned job-signing key; refusing to claim jobs")
         client = self._get_client()
         resp = await client.post("/api/runners/jobs/claim", json={"runner_id": self.runner_id}, headers=self._auth())
         resp.raise_for_status()
-        return resp.json().get("job")
+        body = resp.json()
+        if not body.get("job"):
+            return None
+        return verify_envelope(
+            body.get("envelope"),
+            public_key_b64=self.job_signing_public_key,
+            runner_id=self.runner_id,
+            network_zone=self.config.network_zone,
+            scanners=list(self.config.scanners),
+            capabilities=list(self.config.capabilities),
+        )
 
     async def submit_result(
         self,

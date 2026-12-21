@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -13,88 +12,33 @@ from api import deps
 from api.routes import runners as runner_routes
 from api.routes import scans as scan_routes
 from api.routes import webhooks as webhook_routes
+from tests.api.memdb import MemDB
 
 
-class _MemCol:
-    def __init__(self) -> None:
-        self.docs: list[dict[str, Any]] = []
+@pytest.fixture(autouse=True)
+def _ephemeral_job_signing_key(monkeypatch):
+    """Enrollment returns the job-signing public key; never write a key file from tests."""
+    import base64
 
-    def _matches(self, doc: dict[str, Any], query: dict[str, Any]) -> bool:
-        for k, v in query.items():
-            val = doc.get(k)
-            if isinstance(v, dict) and "$in" in v:
-                if val not in v["$in"]:
-                    return False
-            elif val != v:
-                return False
-        return True
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-    def find(self, query: dict[str, Any] | None = None, projection=None):
-        matched = [dict(d) for d in self.docs if self._matches(d, query or {})]
-        if projection and projection.get("secret") == 0:
-            for d in matched:
-                d.pop("secret", None)
+    from services import job_signing
 
-        class _Cursor:
-            async def to_list(self, _n: int = 1000) -> list[dict[str, Any]]:
-                return matched
-
-        return _Cursor()
-
-    async def find_one(self, query: dict[str, Any], projection=None) -> dict[str, Any] | None:
-        for d in self.docs:
-            if self._matches(d, query):
-                return dict(d)
-        return None
-
-    async def insert_one(self, doc: dict[str, Any]) -> None:
-        self.docs.append(dict(doc))
-
-    async def insert_many(self, docs: list[dict[str, Any]]) -> None:
-        for d in docs:
-            self.docs.append(dict(d))
-
-    async def update_one(self, query: dict[str, Any], update: dict[str, Any]) -> None:
-        for d in self.docs:
-            if self._matches(d, query):
-                d.update(update.get("$set", {}))
-                return
-
-    async def find_one_and_update(self, query, update, projection=None, return_document=None):
-        for d in self.docs:
-            if self._matches(d, query):
-                d.update(update.get("$set", {}))
-                return dict(d)
-        return None
-
-    async def delete_many(self, query: dict[str, Any]):
-        before = len(self.docs)
-        self.docs = [d for d in self.docs if not self._matches(d, query)]
-        return SimpleNamespace(deleted_count=before - len(self.docs))
-
-    async def update_many(self, query: dict[str, Any], update: dict[str, Any]) -> None:
-        for d in self.docs:
-            if self._matches(d, query):
-                d.update(update.get("$set", {}))
-
-    async def delete_one(self, query: dict[str, Any]):
-        for i, d in enumerate(self.docs):
-            if self._matches(d, query):
-                del self.docs[i]
-                return SimpleNamespace(deleted_count=1)
-        return SimpleNamespace(deleted_count=0)
+    raw = Ed25519PrivateKey.generate().private_bytes(
+        serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption()
+    )
+    monkeypatch.setenv("FORTKNOXX_JOB_SIGNING_KEY", base64.b64encode(raw).decode())
+    job_signing._private_key.cache_clear()
+    yield
+    job_signing._private_key.cache_clear()
 
 
 @pytest.fixture
 def sie_db():
-    return SimpleNamespace(
-        scans=_MemCol(),
-        scan_jobs=_MemCol(),
-        vulnerabilities=_MemCol(),
-        repositories=_MemCol(),
-        webhooks=_MemCol(),
-        runners=_MemCol(),
-    )
+    # MemDB supports count_documents / sort / limit, which capability-matched
+    # job claiming needs; collections keep the same `.docs` list interface.
+    return MemDB()
 
 
 @pytest.fixture

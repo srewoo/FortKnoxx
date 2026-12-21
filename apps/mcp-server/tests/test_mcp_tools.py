@@ -23,15 +23,16 @@ def _settings() -> Settings:
 
 
 @pytest.mark.asyncio
-async def test_list_tools_exposes_15_tools_and_excludes_suppress_finding():
+async def test_list_tools_exposes_26_tools_and_excludes_suppress_finding():
     server, api = build_server(_settings())
     from mcp.types import ListPromptsRequest, ListToolsRequest
 
     handler = server.request_handlers[ListToolsRequest]
     res = await handler(ListToolsRequest())
     names = {t.name for t in res.root.tools}
-    assert len(names) == 16
+    assert len(names) == 26
     assert "fortknoxx.suppress_finding" not in names
+    assert not any("triage" in n or "dismiss" in n for n in names)  # AI cannot change triage
     assert "fortknoxx.run_nuclei" in names
     assert "fortknoxx.get_html_report" in names
     assert "fortknoxx.get_attack_chains" in names
@@ -55,16 +56,10 @@ async def test_list_tools_exposes_15_tools_and_excludes_suppress_finding():
 @pytest.mark.asyncio
 async def test_policy_check_fails_closed_on_partial_scan():
     _, api = build_server(_settings())
-    api.get_active_policies = AsyncMock(
-        return_value={"fail_on_severities": ["critical"], "require_all_scanners": True}
-    )
-    api.get_scan_coverage = AsyncMock(
-        return_value={
-            "scan_completeness": "PARTIAL",
-            "scanners_failed_or_skipped": [{"name": "ZAP"}],
-        }
-    )
-    api.list_findings = AsyncMock(return_value=[])
+    api.get_release_gate = AsyncMock(return_value={
+        "scan_id": "scan-1", "passed": False, "scan_status": "partial", "scan_completeness": "PARTIAL",
+        "breach_count": 0, "reasons": ["Scan status is PARTIAL (zap:failed)"],
+    })
 
     out = json.loads(await _handle_policy_check(api, "scan-1"))
     assert out["passed"] is False
@@ -76,11 +71,10 @@ async def test_policy_check_fails_closed_on_partial_scan():
 @pytest.mark.asyncio
 async def test_policy_check_passes_when_complete_and_no_breaches():
     _, api = build_server(_settings())
-    api.get_active_policies = AsyncMock(
-        return_value={"fail_on_severities": ["critical", "high"], "require_all_scanners": True}
-    )
-    api.get_scan_coverage = AsyncMock(return_value={"scan_completeness": "COMPLETE"})
-    api.list_findings = AsyncMock(return_value=[{"severity": "low"}])
+    api.get_release_gate = AsyncMock(return_value={
+        "scan_id": "scan-2", "passed": True, "scan_status": "completed", "scan_completeness": "COMPLETE",
+        "breach_count": 0, "reasons": [],
+    })
 
     out = json.loads(await _handle_policy_check(api, "scan-2"))
     assert out["passed"] is True

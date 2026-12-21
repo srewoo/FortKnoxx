@@ -39,3 +39,27 @@ def test_scanner_health_returns_fresh_report_when_unbound(client, monkeypatch):
     resp = client.get("/api/scanners/health")
     assert resp.status_code == 200
     assert resp.json() == {"available": [], "unavailable": [], "stub": True}
+
+
+def test_should_report_ready_when_database_pings(client, monkeypatch):
+    from api import deps
+    from tests.api.conftest import FakeMongoClient
+
+    monkeypatch.setattr(deps.state, "client", FakeMongoClient())
+    resp = client.get("/api/ready")
+    assert resp.status_code == 200 and resp.json()["checks"]["database"] == "ok"
+
+
+def test_should_report_not_ready_without_leaking_error_details(client, monkeypatch):
+    from api import deps
+
+    class _Down:
+        class admin:  # noqa: N801 - mimics motor's attribute
+            @staticmethod
+            async def command(_name):
+                raise ConnectionError("mongodb://admin:hunter2@db:27017 refused")
+
+    monkeypatch.setattr(deps.state, "client", _Down())
+    resp = client.get("/api/ready")
+    assert resp.status_code == 503
+    assert "hunter2" not in resp.text and resp.json()["status"] == "not_ready"

@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from auth import api_auth
 
 TOKEN = "unit-test-token-0123456789abcdef"
-PUBLIC_PATHS = {"/api/", "/api/health", "/api/auth/session"}
+PUBLIC_PATHS = {"/api/", "/api/health", "/api/live", "/api/ready", "/api/auth/session"}
 PUBLIC_PREFIXES = ("/api/runners/",)  # per-runner token auth, tested separately
 
 
@@ -113,3 +113,19 @@ def test_should_accept_onboarding_mcp_pat(monkeypatch):
         assert api_auth.verify_token("fk_pat_wrong") is None
     finally:
         api_auth.configured_token_hashes.cache_clear()
+
+
+def test_should_serve_api_v1_alias_with_the_same_auth(client):
+    assert client.get("/api/v1/auth/me").status_code == 401
+    resp = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {TOKEN}"})
+    assert resp.status_code == 200
+
+
+def test_should_keep_readiness_and_liveness_public_and_generic(client):
+    import server
+
+    lenient = TestClient(server.app, raise_server_exceptions=False)
+    assert lenient.get("/api/live").json() == {"status": "alive"}
+    ready = lenient.get("/api/v1/ready")
+    assert ready.status_code in {200, 503}
+    assert "Traceback" not in ready.text and "Exception" not in ready.text

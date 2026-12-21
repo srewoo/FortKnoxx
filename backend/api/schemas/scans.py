@@ -58,6 +58,9 @@ class Vulnerability(BaseModel):
     code_snippet: str | None = ""
     cwe: str | None = None
     cvss_score: float | None = None
+    # Dependency findings: CVE/GHSA id, needed for EPSS and CISA KEV lookups.
+    cve_id: str | None = None
+    kev: bool | None = None
     fix_recommendation: str | None = None
     detected_by: str
     # Evidence gate: "needs_review" for heuristic / location-less findings.
@@ -70,6 +73,14 @@ class Vulnerability(BaseModel):
     param: str | None = None
     evidence: str | None = None
     runtime_verified: bool | None = None
+    # Human triage lifecycle (SIE §9.2) — owned by services.finding_triage.
+    triage_status: str | None = None
+    triage_owner: str | None = None
+    triage_reason: str | None = None
+    triage_due_date: str | None = None
+    risk_acceptance: dict[str, Any] | None = None
+    risk_score: int | None = None
+    risk_factors: dict[str, Any] | None = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     @field_validator("cwe", mode="before")
@@ -99,7 +110,10 @@ class Scan(BaseModel):
 
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     repo_id: str
-    status: str = "pending"
+    status: str = "queued"
+    # Explicit per-scanner verdict for PARTIAL / FAILED scans (SIE §7.7).
+    status_reasons: list[dict[str, Any]] = Field(default_factory=list)
+    profile: str | None = None
     started_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     completed_at: datetime | None = None
     total_files: int = 0
@@ -117,6 +131,14 @@ class Scan(BaseModel):
     quality_score: int = 100
     compliance_score: int = 100
     scan_results: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("status", mode="before")
+    @classmethod
+    def normalize_status(cls, v):
+        # Legacy documents carry "scanning"/"timeout"/...; serve canonical names.
+        from services.scan_state import normalize_status
+
+        return normalize_status(v).value
 
 
 class AIFixRequest(BaseModel):
