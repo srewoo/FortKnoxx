@@ -15,6 +15,9 @@ from fastapi.testclient import TestClient
 from api import deps
 from api.routes import runner_jobs as runner_job_routes
 from api.routes import runners as runner_routes
+from auth.models import UserRole
+from auth.principal import Principal
+from db_client.tenant_scope import TenantDatabase
 from services import job_signing
 from tests.api.memdb import MemDB
 
@@ -42,6 +45,7 @@ def env():
     db.repositories.docs.append(
         {
             "id": "repo-1",
+            "tenant_id": "default",
             "url": "https://git.internal/svc.git",
             "branch": "main",
             "access_token": "never-leaves-the-server",
@@ -52,7 +56,10 @@ def env():
     router.include_router(runner_routes.router)
     router.include_router(runner_job_routes.router)
     app.include_router(router)
-    app.dependency_overrides[deps.get_db] = lambda: db
+    # The operator side goes through the real tenant scoping, so jobs carry a tenant.
+    operator = Principal(token_id="op", role=UserRole.ADMIN)
+    app.dependency_overrides[deps.get_db] = lambda: TenantDatabase(db, operator)
+    app.dependency_overrides[deps.get_system_db] = lambda: db
     return TestClient(app), db
 
 
@@ -80,7 +87,9 @@ def test_should_enqueue_job_without_leaking_repository_token(env):
     assert "never-leaves-the-server" not in str(job)
     assert db.scans.docs[0]["status"] == "queued"
     assert client.post("/api/scans/nope/runner-job", json={}).status_code == 404
-    assert client.post("/api/scans/repo-1/runner-job", json={"required_scanners": ["$(rm)"]}).status_code == 422
+    assert (
+        client.post("/api/scans/repo-1/runner-job", json={"required_scanners": ["$(rm)"]}).status_code == 422
+    )
 
 
 def test_should_only_hand_jobs_to_runners_with_required_scanners(env):

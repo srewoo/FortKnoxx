@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from api import deps
 from engines.triage.evidence_gate import CONFIRMED_QUERY
+from services.access_matrix import access_changes
 from services.release_gate import DEFAULT_POLICY, evaluate_gate
 from services.scan_profiles import UnknownProfileError, get_profile, load_profiles
 
@@ -52,4 +53,4 @@ async def get_release_gate(scan_id: str, db=Depends(deps.get_db)) -> dict[str, A
     findings = await db.vulnerabilities.find({"scan_id": scan_id, **CONFIRMED_QUERY}, {"_id": 0}).to_list(
         _GATE_FINDINGS_CAP
     )
-    return evaluate_gate(scan, findings, policy)
+    return evaluate_gate(scan, findings, policy, access=await access_changes(db, scan))

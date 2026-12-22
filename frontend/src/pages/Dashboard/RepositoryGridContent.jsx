@@ -4,6 +4,7 @@ import { CardContent, CardDescription, CardHeader, CardTitle } from "@/component
 import { Separator } from "@/components/ui/separator";
 import { truncateText } from "@/lib/format";
 import { GitBranch, Trash2 } from "lucide-react";
+import { Can } from "@/lib/auth";
 
 export default function RepositoryGridContent({ deleteRepository, getSeverityColor, navigate, repo }) {
   return (
@@ -21,15 +22,17 @@ export default function RepositoryGridContent({ deleteRepository, getSeverityCol
                 <Badge className={getSeverityColor(repo.scan_status)} data-testid={`repo-status-${repo.id}`}>
                   {repo.scan_status}
                 </Badge>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="text-muted-foreground hover:text-destructive h-8 w-8"
-                  onClick={(e) => deleteRepository(e, repo.id, repo.name)}
-                  data-testid={`delete-repo-${repo.id}`}
-                >
-                  <Trash2 className="h-4 w-4" />
-                </Button>
+                <Can permission="repo:delete">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="text-muted-foreground hover:text-destructive h-8 w-8"
+                    onClick={(e) => deleteRepository(e, repo.id, repo.name)}
+                    data-testid={`delete-repo-${repo.id}`}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </Button>
+                </Can>
               </div>
             </div>
           </CardHeader>

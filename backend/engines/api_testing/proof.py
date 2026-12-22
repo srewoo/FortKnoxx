@@ -90,6 +90,8 @@ class ProofTest:
     # Cap for tests whose premise is weaker (e.g. privacy of the object not
     # established): a passing run is reported as "likely", never "confirmed".
     max_outcome: Outcome = "confirmed"
+    # (endpoint, role) this test decides, for the access matrix (task 3.4).
+    cell: tuple[str, str] | None = None
 
 
 @dataclass

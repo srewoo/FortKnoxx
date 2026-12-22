@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 
 from api import deps
-from auth.api_auth import require_api_auth
+from auth.authorize import authorize
 from utils.scanner_health import check_all_scanners
 
 router = APIRouter(tags=["health"])
@@ -87,7 +87,7 @@ async def readiness() -> JSONResponse:
 
 
 # Reveals installed tool versions -> authenticated, unlike /health.
-@router.get("/scanners/health", dependencies=[Depends(require_api_auth)])
+@router.get("/scanners/health", dependencies=[Depends(authorize)])
 async def get_scanner_health(
     settings_manager=Depends(deps.get_settings_manager),
 ) -> dict[str, Any]:

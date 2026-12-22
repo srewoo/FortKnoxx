@@ -2,7 +2,9 @@ import AiScannersCard from "./AiScannersCard";
 import ApiKeysCard from "./ApiKeysCard";
 import GitIntegrationsCard from "./GitIntegrationsCard";
 import ScannersCard from "./ScannersCard";
+import TokensCard from "./TokensCard";
 import useSettings from "./useSettings";
+import { Can } from "@/lib/auth";
 
 const SettingsPage = () => {
   const {
@@ -54,14 +56,16 @@ const SettingsPage = () => {
         <p className="text-muted-foreground mt-2">Configure API keys and view scanner status</p>
       </div>
 
-      <ApiKeysCard
-        apiKeyStatus={apiKeyStatus}
-        apiKeys={apiKeys}
-        deleteApiKey={deleteApiKey}
-        saveApiKeys={saveApiKeys}
-        saving={saving}
-        setApiKeys={setApiKeys}
-      />
+      <Can permission="secrets:update">
+        <ApiKeysCard
+          apiKeyStatus={apiKeyStatus}
+          apiKeys={apiKeys}
+          deleteApiKey={deleteApiKey}
+          saveApiKeys={saveApiKeys}
+          saving={saving}
+          setApiKeys={setApiKeys}
+        />
+      </Can>
 
       <AiScannersCard
         aiScannerSettings={aiScannerSettings}
@@ -100,6 +104,10 @@ const SettingsPage = () => {
         toggleAllScanners={toggleAllScanners}
         toggleScanner={toggleScanner}
       />
+
+      <Can permission="token:manage">
+        <TokensCard />
+      </Can>
     </div>
   );
 };

@@ -8,6 +8,8 @@ from typing import Optional, Dict, Any
 from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
 import logging
 
+from auth.principal import DEFAULT_TENANT, current_tenant
+
 from .models import (
     Setting, SettingCategory, APIKeySetting, SettingsResponse,
     ScannerSettings, UpdateScannerSettingsRequest
@@ -53,14 +55,15 @@ class SettingsManager:
             Setting value or default
         """
         try:
-            cache_key = f"{category}:{key}"
+            cache_key = f"{current_tenant()}:{category}:{key}"
 
             # Check cache first
             if cache_key in self._cache:
                 return self._cache[cache_key]
 
             # Check environment variable first (backwards compatibility)
-            env_value = os.getenv(key.upper())
+            # Environment keys are the operator's: other tenants bring their own.
+            env_value = os.getenv(key.upper()) if current_tenant() == DEFAULT_TENANT else None
             if env_value:
                 self._cache[cache_key] = env_value
                 return env_value
@@ -138,7 +141,7 @@ class SettingsManager:
             )
 
             # Update cache
-            cache_key = f"{category}:{key}"
+            cache_key = f"{current_tenant()}:{category}:{key}"
             self._cache[cache_key] = value
 
             logger.info(f"Setting {category}:{key} updated successfully")
@@ -165,9 +168,7 @@ class SettingsManager:
             })
 
             # Clear cache
-            cache_key = f"{category}:{key}"
-            if cache_key in self._cache:
-                del self._cache[cache_key]
+            self._cache.pop(f"{current_tenant()}:{category}:{key}", None)
 
             logger.info(f"Setting {category}:{key} deleted")
 
@@ -265,8 +266,7 @@ class SettingsManager:
             ]
 
             for key in api_key_names:
-                value = await self.get_setting(SettingCategory.LLM_API_KEYS, key)
-                keys[key] = value
+                keys[key] = await self.get_setting(SettingCategory.LLM_API_KEYS, key)
 
             return keys
 

@@ -16,10 +16,12 @@ from .base import LanguageVerifier
 @lru_cache(maxsize=1)
 def _adapters() -> tuple[LanguageVerifier, ...]:
     # Imported lazily: adapters import the verifier modules, which import us.
+    from .go_verifier import GoAdapter
     from .java_adapter import JavaAdapter
+    from .js_verifier import JsAdapter
     from .python_verifier import PythonAdapter
 
-    return (JavaAdapter(), PythonAdapter())
+    return (JavaAdapter(), PythonAdapter(), JsAdapter(), GoAdapter())
 
 
 def language_enabled(language: str) -> bool:

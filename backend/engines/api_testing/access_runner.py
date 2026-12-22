@@ -62,6 +62,25 @@ def _real_users(sessions: dict[str, IdentitySession]) -> list[str]:
     return [n for n, s in sessions.items() if not s.is_anonymous]
 
 
+_WRITE_METHODS = {"FK-BL005": "PUT", "FK-BL006": "DELETE"}
+
+
+def _role(identity: str) -> str:
+    """Matrix roles are about the relation to the object's owner, not the test user's name."""
+    return identity if identity in ("anonymous", "admin") else "other_user"
+
+
+def _observations(results: list[ProofResult]) -> list[dict[str, str]]:
+    out = []
+    for r in results:
+        cell = r.test.cell
+        if cell is None and r.test.test_id in _WRITE_METHODS:
+            cell = (f"{_WRITE_METHODS[r.test.test_id]} {r.test.target}", "other_user")
+        if cell is not None:
+            out.append({"endpoint": cell[0], "role": cell[1], "outcome": r.outcome})
+    return out
+
+
 def _build_grid(cfg: AccessRunConfig, engine: ContextEngine, sessions: dict[str, IdentitySession],
                 registry: canary_mod.CanaryRegistry | None) -> list[ProofTest]:
     """The fixed access grid, as ProofTests. Deterministic — not model discretion."""
@@ -70,7 +89,10 @@ def _build_grid(cfg: AccessRunConfig, engine: ContextEngine, sessions: dict[str,
     # Reads: every ID-bearing GET × each identity that is not the owner.
     for case in bl_read.read_cases(engine, cfg.routes, cfg.base_url):
         attackers = [u for u in users if u != case.owner] + ["anonymous"]
-        tests += [bl_read.build_read_test(case, a, sessions, engine, registry) for a in attackers]
+        for attacker in attackers:
+            test = bl_read.build_read_test(case, attacker, sessions, engine, registry)
+            test.cell = (f"GET {case.template}", _role(attacker))
+            tests.append(test)
     # Writes: owner is primary, attacker is secondary (both must exist).
     if {"primary", "secondary"} <= set(sessions):
         owner_id = next(iter(engine.self_values.get("primary", {""})), None)
@@ -87,8 +109,12 @@ async def _bfla_tests(cfg: AccessRunConfig, sessions: dict[str, IdentitySession]
     user = sessions.get("secondary") or sessions.get("primary")
     if user is None:
         return []
-    return [bfla.bfla_test(t, cfg.base_url, sessions.get("admin"), user, sessions["anonymous"], catch_all)
-            for t in candidates]
+    tests = []
+    for template in candidates:
+        test = bfla.bfla_test(template, cfg.base_url, sessions.get("admin"), user, sessions["anonymous"], catch_all)
+        test.cell = (f"GET {template}", "other_user")
+        tests.append(test)
+    return tests
 
 
 async def run_access_tests(cfg: AccessRunConfig, client: httpx.AsyncClient) -> dict[str, Any]:
@@ -136,6 +162,7 @@ async def run_access_tests(cfg: AccessRunConfig, client: httpx.AsyncClient) -> d
     return {
         "findings": findings,
         "context_facts": [vars(f) for f in engine.facts()],
+        "observations": _observations(results),
         "summary": {
             "tests_run": len(tests),
             "confirmed": len(confirmed),

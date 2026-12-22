@@ -260,8 +260,12 @@ def fake_client_factory():
         app.dependency_overrides[deps.get_db] = lambda: db
         # Route-logic tests; authentication itself is covered in test_api_auth.py.
         from auth.api_auth import Principal, require_api_auth
+        from auth.authorize import authorize
+        from auth.models import UserRole
 
-        app.dependency_overrides[require_api_auth] = lambda: Principal(token_id="test")
+        caller = Principal(token_id="test", role=UserRole.ADMIN)
+        app.dependency_overrides[require_api_auth] = lambda: caller
+        app.dependency_overrides[authorize] = lambda: caller
         app.dependency_overrides[deps.get_client] = lambda: mongo_client
         app.dependency_overrides[deps.get_git_integration] = lambda: git_integration
         app.dependency_overrides[deps.get_settings_manager] = lambda: settings_manager

@@ -19,22 +19,15 @@
 #   backend/.tools/bin        their entry points; start_servers.sh puts this
 #                             first on PATH
 #
-# Versions below match .github/workflows/contract-nightly.yml. Homebrew
-# installs its current version (brew can't pin); Linux downloads the pinned
-# GitHub release (no curl|sh install scripts).
+# Linux binaries: backend/docker/install-scanner-binaries.sh (pinned versions,
+# SHA-256 verified, shared with the backend image and CI). Homebrew installs
+# its current version (brew can't pin).
 # ============================================================================
 set -euo pipefail
 
 SEMGREP_VERSION="1.160.0"
 NJSSCAN_VERSION="1.0.2"
-GITLEAKS_VERSION="8.21.2"
-HADOLINT_VERSION="2.12.0"
-TRIVY_VERSION="0.58.1"
-GRYPE_VERSION="0.86.1"
-SYFT_VERSION="1.18.1"
-TRUFFLEHOG_VERSION="3.88.0"
-OSV_SCANNER_VERSION="1.9.2"
-GOSEC_VERSION="2.31.0"
+GOSEC_VERSION="2.31.0"  # macOS builds it with the local Go; Linux uses the pinned release
 ESLINT_MAJOR="9"
 ESLINT_SECURITY_MAJOR="3"
 
@@ -139,29 +132,6 @@ if [ "$MODE" = "full" ]; then
 fi
 
 # ------------------------------------------------------------- binary tools
-# name -> Linux release URL (tar.gz holds a file of the same name, unless raw)
-linux_url() {
-    case "$1" in
-        gitleaks) echo "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" ;;
-        trivy) echo "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" ;;
-        grype) echo "https://github.com/anchore/grype/releases/download/v${GRYPE_VERSION}/grype_${GRYPE_VERSION}_linux_amd64.tar.gz" ;;
-        syft) echo "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz" ;;
-        trufflehog) echo "https://github.com/trufflesecurity/trufflehog/releases/download/v${TRUFFLEHOG_VERSION}/trufflehog_${TRUFFLEHOG_VERSION}_linux_amd64.tar.gz" ;;
-        hadolint) echo "raw:https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-Linux-x86_64" ;;
-        osv-scanner) echo "raw:https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64" ;;
-    esac
-}
-
-install_linux_binary() {
-    local name="$1" url; url="$(linux_url "$name")"
-    mkdir -p "$TOOLS_BIN"
-    if [[ "$url" == raw:* ]]; then
-        curl -fsSL --retry 3 -o "$TOOLS_BIN/$name" "${url#raw:}" && chmod +x "$TOOLS_BIN/$name"
-    else
-        curl -fsSL --retry 3 "$url" | tar -xz -C "$TOOLS_BIN" "$name"
-    fi
-}
-
 BINARIES_CORE=(gitleaks trivy)
 BINARIES_SUPPORTED=(trufflehog grype syft hadolint osv-scanner)
 case "$MODE" in
@@ -180,20 +150,21 @@ if [ "$OS" = "mac" ]; then
     fi
     ok "Homebrew: ${BREW_PKGS[*]}"
 else
-    for b in "${BINARIES[@]}"; do
-        if have "$b"; then ok "$b (already on PATH)"; continue; fi
-        install_linux_binary "$b" && ok "$b (pinned release)" || warn "$b" "download failed"
-    done
-    if [ "$MODE" != "minimal" ] && ! have shellcheck; then
-        if have apt-get; then sudo apt-get install -y -qq shellcheck || warn shellcheck "apt-get failed"
-        else warn shellcheck "install shellcheck with your package manager"; fi
+    [ "$MODE" != "minimal" ] && BINARIES+=(shellcheck gosec)
+    # Pinned versions and SHA-256 digests live in one script, shared with the image and CI.
+    if "$BACKEND/docker/install-scanner-binaries.sh" "$TOOLS_BIN" "${BINARIES[@]}"; then
+        ok "${BINARIES[*]} (pinned, checksum verified)"
+    else
+        warn "binaries" "download or checksum verification failed"
     fi
     [ "$MODE" != "minimal" ] && echo "  · kics: use the checkmarx/kics image or a release from github.com/Checkmarx/kics"
 fi
 
 if [ "$MODE" != "minimal" ]; then
     step "Go and Node scanners"
-    if have go; then
+    if [ "$OS" = "linux" ]; then
+        :  # installed above
+    elif have go; then
         # Built with your Go toolchain: a prebuilt gosec older than the installed
         # Go fails with "package ... without types".
         GOBIN="$TOOLS_BIN" go install "github.com/securego/gosec/v2/cmd/gosec@v${GOSEC_VERSION}" \

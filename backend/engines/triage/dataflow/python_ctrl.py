@@ -65,7 +65,8 @@ class CtrlMixin:
             names -= assigned_names(node.child_by_field_name("left"), self.text)
         self.env = widen(self.env, names)
         if target is not None and source is not None:
-            self.bind(target, source.flat())  # rebound at every iteration head
+            item = source.flat() if source.container is not None else source.edited()
+            self.bind(target, item)  # rebound at every iteration head
         before = copy.deepcopy(self.env)
         self.run_block(body)
         self.env = join_envs(before, self.env)

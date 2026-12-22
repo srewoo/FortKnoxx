@@ -49,4 +49,16 @@ fetch_archive juliet_java \
     https://samate.nist.gov/SARD/downloads/test-suites/2017-10-01-juliet-test-suite-for-java-v1-3.zip \
     d985f4177c2bcd7b03455a05c1c8f2e755f55c9eb250accd052f05f877347e60
 
+# Sources of the live-scan targets (benchmarks/dast), only when asked: fetch.sh live
+if [ "${1:-}" = "live" ]; then
+    clone_pinned juice_shop https://github.com/juice-shop/juice-shop.git \
+        c8c407d503ce9c8e6582b39b40db84db06989744
+    clone_pinned nodegoat https://github.com/OWASP/NodeGoat.git \
+        c5cb68a7084e4ae7dcc60e6a98768720a81841e8
+    clone_pinned vampi https://github.com/erev0s/VAmPI.git \
+        9d79f9dc3cdab2ed27028d52586bf2368cff3aa6
+    clone_pinned crapi https://github.com/OWASP/crAPI.git \
+        4f7d4cb8cb65c94a471f1c55af6a134a15e81564
+fi
+
 echo "Done."

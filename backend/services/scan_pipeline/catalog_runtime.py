@@ -6,7 +6,6 @@ scanner is recorded as skipped with the reason, never silently empty.
 from __future__ import annotations
 
 import logging
-import os
 
 from scanners.garak_scanner import GarakScanner
 from scanners.kube_bench_scanner import KubeBenchScanner
@@ -41,12 +40,13 @@ def _schemathesis(ctx: ScanContext):
 
 
 def _garak(ctx: ScanContext):
-    # garak reads the OpenAI key from its environment, not from arguments.
+    # garak reads the OpenAI key from its environment. Give it to that child
+    # process only: setting os.environ would hand it to every other tenant.
     key = ctx.api_keys.get("openai_api_key")
-    if key and not os.environ.get("OPENAI_API_KEY"):
-        os.environ["OPENAI_API_KEY"] = key
     return GarakScanner().scan(
-        model_type=ctx.settings.garak_model_type, model_name=ctx.settings.garak_model_name
+        model_type=ctx.settings.garak_model_type,
+        model_name=ctx.settings.garak_model_name,
+        env={"OPENAI_API_KEY": key} if key else None,
     )
 
 

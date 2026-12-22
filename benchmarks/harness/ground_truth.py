@@ -48,6 +48,11 @@ class DatasetSpec:
     case_id_for_line: Callable[[Path, int | None], str] | None = None
     # Optional subset of subdirectories to scan (default: all of scan_subdir).
     scan_only: tuple[str, ...] = ()
+    # Tracked datasets live outside the fetched ``datasets/`` directory.
+    root: Path | None = None
+
+
+_LOCAL_DATASETS = Path(__file__).resolve().parents[1] / "datasets_local"
 
 
 def _stem(path: Path) -> str:
@@ -69,6 +74,8 @@ DATASET_SPECS: dict[str, DatasetSpec] = {
         case_id_for_line=_juliet.case_for_line, scan_only=tuple(_juliet.CWE_DIRS),
     ),
     "security_eval": DatasetSpec("security_eval", "Testcases_Insecure_Code", _security_eval_case),
+    # Hand-written Go regression cases (one labelled case per file).
+    "go_suite": DatasetSpec("go_suite", ".", _stem, root=_LOCAL_DATASETS / "go_suite"),
 }
 
 
@@ -88,6 +95,7 @@ def load_ground_truth(dataset: str, root: Path) -> list[GroundTruthCase]:
         # BigVul ships CSV metadata only (no checked-out sources), so it can
         # be loaded for analysis but not SAST-scanned; runner skips it.
         "bigvul": _load_bigvul,
+        "go_suite": _load_go_suite,
     }
     if dataset not in loaders:
         raise ValueError(f"unknown dataset: {dataset}")
@@ -185,6 +193,23 @@ def _load_security_eval(root: Path) -> list[GroundTruthCase]:
                 )
             )
     return cases
+
+
+# --------------------------------------------------------------------------- Go suite
+
+
+def _load_go_suite(root: Path) -> list[GroundTruthCase]:
+    labels = json.loads((root / "labels.json").read_text())
+    return [
+        GroundTruthCase(
+            case_id=row["case_id"],
+            file_path=str(root / row["file"]),
+            cwe=row["cwe"],
+            is_vulnerable=row["is_vulnerable"],
+            dataset="go_suite",
+        )
+        for row in labels
+    ]
 
 
 # --------------------------------------------------------------------------- BigVul

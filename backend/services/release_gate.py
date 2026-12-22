@@ -7,7 +7,8 @@ status, KEV flags — never an LLM opinion.
 Fails when:
   * the scan is not COMPLETED (PARTIAL / FAILED / TIMED_OUT / still running);
   * any non-exempt finding has a fail-on severity;
-  * any non-exempt finding is a CISA KEV entry, whatever its severity.
+  * any non-exempt finding is a CISA KEV entry, whatever its severity;
+  * access widened against the approved access-matrix baseline.
 Exempt = false positive, resolved, or an *unexpired* accepted risk.
 """
 
@@ -24,6 +25,7 @@ DEFAULT_POLICY: dict[str, Any] = {
     "fail_on_severities": ["critical", "high"],
     "require_complete_scan": True,
     "fail_on_kev": True,
+    "fail_on_access_widening": True,
     "allow_ai_suppression": False,
 }
 
@@ -40,7 +42,9 @@ def evaluate_gate(
     findings: Iterable[Mapping[str, Any]],
     policy: Mapping[str, Any] | None = None,
     now: datetime | None = None,
+    access: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """``access`` is services.access_matrix.access_changes(); None = no approved baseline."""
     policy = {**DEFAULT_POLICY, **(policy or {})}
     now = now or datetime.now(UTC)
     fail_on = {s.lower() for s in policy["fail_on_severities"]}
@@ -76,7 +80,14 @@ def evaluate_gate(
             + ")"
         )
 
+    widened = [*access["widened"], *access["new_outsider_access"]] if access else []
+    if widened and policy["fail_on_access_widening"]:
+        shown = "; ".join(f"{c['endpoint']} now allows {c['role']}" for c in widened[:10])
+        commit = f" at commit {access['commit_sha']}" if access and access.get("commit_sha") else ""
+        reasons.append(f"Access widened against the approved baseline{commit}: {shown}")
+
     return {
+        "access_changes": dict(access) if access else None,
         "scan_id": scan.get("id"),
         "passed": not reasons,
         "scan_status": state.value,

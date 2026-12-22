@@ -8,6 +8,7 @@ the Schemathesis identity list.
 from __future__ import annotations
 
 import logging
+import os
 from typing import Any
 from urllib.parse import urlparse
 
@@ -35,12 +36,18 @@ def _build_auth_headers(auth_config: dict[str, Any] | None) -> dict[str, str]:
     return headers
 
 
+def probe_rate() -> int:
+    """Requests per second to one target: 20 unless FORTKNOXX_DAST_RATE_PER_S (1-500) says otherwise."""
+    raw = os.environ.get("FORTKNOXX_DAST_RATE_PER_S", "")
+    return min(500, max(1, int(raw))) if raw.isdigit() else 20
+
+
 def scan_http_client(scan_id: str, target_url: str, *, allow_private: bool,
                      ledger: RequestLedger | None = None) -> httpx.AsyncClient:
     """Guarded client for one scan: only the target host, pinned DNS, rate-limited, marked."""
     host = (urlparse(target_url).hostname or "").lower()
     policy = EgressPolicy(scan_id=scan_id, allowed_hosts={host}, allow_private=allow_private,
-                          rate_per_s=20, burst=20)
+                          rate_per_s=probe_rate(), burst=probe_rate())
     return build_client(policy, ledger=ledger)
 
 

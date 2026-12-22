@@ -104,7 +104,7 @@ class BenchmarkRunner:
         if dataset not in DATASET_SPECS:
             logger.warning("dataset %s has no scannable sources — skipped", dataset)
             return None
-        ds_root = DATASETS_ROOT / dataset
+        ds_root = DATASET_SPECS[dataset].root or DATASETS_ROOT / dataset
         cases = load_ground_truth(dataset, ds_root)
         if not cases:
             logger.warning("dataset %s has no cases — skipped", dataset)

@@ -1,0 +1,61 @@
+"""Request bodies for live (DAST / API / recon) scans and verification."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+
+class GuardedDastScanRequest(BaseModel):
+    target_url: str | None = None
+    profile: str = "safe"
+    allow_private: bool = False
+    max_crawl_pages: int = Field(default=100, ge=1, le=1000)
+    auth_config: dict[str, Any] | None = None
+    secondary_auth_config: dict[str, Any] | None = None
+    probe_paths: list[str] | None = None
+    enable_zap: bool = False
+    enable_nuclei: bool = False
+    enable_schemathesis: bool = False
+    enable_dom_xss: bool = False
+    enable_nosql: bool = False
+    enable_jwt_tampering: bool = False
+    enable_write_access: bool = False
+    enable_access_suite: bool = False
+    admin_auth_config: dict[str, Any] | None = None
+    nuclei_templates: list[str] | None = None
+    # Required when the registered target is a production environment.
+    authorization_id: str | None = None
+    # PR scans: the access suite only re-tests routes defined in these files.
+    changed_files: list[str] = Field(default_factory=list, max_length=2000)
+    commit_sha: str | None = Field(default=None, pattern=r"^[0-9a-f]{7,40}$")
+
+
+class VerifyFindingRequest(BaseModel):
+    finding_ids: list[str]
+    verification_mode: str = "non_destructive"
+    environment: str = "staging"
+    authorization_id: str | None = None
+
+
+class DiffScanRequest(BaseModel):
+    branch: str | None = None
+    commit_sha: str | None = None
+    changed_files: list[str] = []
+
+
+class ApiScanRequest(BaseModel):
+    openapi_url: str | None = None
+    target_url: str | None = None
+    allow_private: bool = False
+    auth_config: dict[str, Any] | None = None
+    # A second user: Schemathesis runs once per configured identity.
+    secondary_auth_config: dict[str, Any] | None = None
+    enable_schemathesis: bool = True
+
+
+class ReconScanRequest(BaseModel):
+    target_url: str | None = None
+    templates: list[str] | None = None
+    allow_private: bool = False

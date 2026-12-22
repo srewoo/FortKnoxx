@@ -33,7 +33,8 @@ router = APIRouter(tags=["repositories"])
 logger = logging.getLogger(__name__)
 
 
-@router.get("/repositories", response_model=list[Repository])
+# The stored git access token is write-only: it never leaves the server.
+@router.get("/repositories", response_model=list[Repository], response_model_exclude={"__all__": {"access_token"}})
 async def list_repositories(db=Depends(deps.get_db)) -> list[dict]:
     repos = await db.repositories.find({}, {"_id": 0}).to_list(1000)
     for repo in repos:
@@ -63,7 +64,7 @@ async def list_repositories(db=Depends(deps.get_db)) -> list[dict]:
     return repos
 
 
-@router.get("/repositories/{repo_id}", response_model=Repository)
+@router.get("/repositories/{repo_id}", response_model=Repository, response_model_exclude={"access_token"})
 async def get_repository(
     repo_id: str,
     db=Depends(deps.get_db),

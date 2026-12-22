@@ -155,6 +155,14 @@ SAFE_RESULT_METHODS = frozenset(
         "isspace",
     }
 )
+# Of those, names that also exist on collections and database handles.
+AMBIGUOUS_RESULT_METHODS = frozenset({"count", "find", "index", "rfind"})
+# Pass-throughs that keep escaped text intact; any other one may undo the escaping.
+PRESERVING = frozenset(
+    "format format_map join str bytes bytearray encode decode list tuple set frozenset sorted reversed "
+    "copy deepcopy get pop setdefault items values keys popitem enumerate zip min max next iter "
+    "abspath normpath realpath Path PurePath".split()
+)
 # Calls/methods whose result carries the taint of receiver + arguments.
 PASSTHROUGH = frozenset(
     {

@@ -11,6 +11,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 
 from api.routes import (
+    access_matrix,
     ai_fix,
     approvals,
     assets,
@@ -34,12 +35,14 @@ from api.routes import (
     scans,
     settings,
     stats,
+    tenants,
+    tokens,
     trends,
     triage,
     unified_scan,
     webhooks,
 )
-from auth.api_auth import require_api_auth
+from auth.authorize import authorize
 
 # Order is significant where paths overlap: scan_start's POST /scans/{repo_id}
 # is registered before the scans module, as it always was.
@@ -69,12 +72,15 @@ AUTHENTICATED = (
     webhooks,
     integrations,
     unified_scan,
+    tokens,
+    tenants,
+    access_matrix,
 )
 
 
 def build_routers() -> tuple[APIRouter, APIRouter]:
     """Return ``(public_router, api_router)``, both prefixed with /api."""
-    api_router = APIRouter(prefix="/api", dependencies=[Depends(require_api_auth)])
+    api_router = APIRouter(prefix="/api", dependencies=[Depends(authorize)])
     public_router = APIRouter(prefix="/api")
     public_router.include_router(health.router)
     public_router.include_router(auth_session.public_router)

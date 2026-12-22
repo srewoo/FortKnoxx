@@ -1,68 +1,61 @@
-# DAST / live-scan benchmark (PRD Part II task 3.7)
+# DAST / live-scan benchmark (task 3.7)
 
-Measures the access-control and business-logic gap (Tier B) that Phase 3
-targets. Unlike the SAST benchmark (`make benchmark`), this one needs
-**running apps**, so it is a human-run procedure, not a `make` target.
+Runs the production scan path against four deliberately vulnerable apps and
+scores it against `ground_truth.yaml`, which was written from each app's
+source and challenge docs **before** any scan. Never edit it to match a run.
 
-`ground_truth.yaml` is fixed **before** scanning — do not edit it to match a
-run's output. `score.py` computes recall and precision the same way every
-time.
+| App | Role | Tier A | Tier B |
+| --- | --- | ---: | ---: |
+| Juice Shop v19.1.1 | development | 10 | 16 |
+| VAmPI | development | 2 | 5 |
+| NodeGoat | **held out** | 10 | 6 |
+| crAPI | **held out** | 3 | 10 |
 
-## Targets
+Checks may be tuned on the development apps only. Do not read the misses of
+a held-out app while changing checks.
 
-| App | How to run |
-| --- | --- |
-| Juice Shop v19.1.1 | `docker run -p 3000:3000 bkimminich/juice-shop:v19.1.1` |
-| NodeGoat (held out) | `docker compose up` in `benchmarks/datasets/nodegoat` |
-| VAmPI | `docker run -p 5000:5000 erev0s/vampi` (add a fetch entry first) |
-| crAPI | OWASP crAPI `docker-compose.yml` (multi-service) |
+## Run
 
-Only NodeGoat and crAPI are "held out" — Juice Shop and VAmPI informed the
-checks, so their numbers are a dev signal, not an honest recall claim.
+The apps and the scanner share a private Docker network. No port is
+published, so nothing else on the machine or its network can reach them.
 
-## Procedure
+```bash
+benchmarks/dast/targets.sh up vampi          # or juice_shop | nodegoat | crapi
+benchmarks/dast/run.sh out/ vampi            # writes out/vampi.json (score + findings)
+python3 benchmarks/dast/show.py out/ --misses
+benchmarks/dast/targets.sh down all
+```
 
-1. Start the app; create two users (A, B) and, where the app has roles, an
-   admin. Note their credentials.
-2. Register the app as a repository with its `target_url` and (for a code
-   checkout) its source, so route extraction and the intended-policy join
-   run. Set `target_environment` to `staging` (never `production` for a
-   destructive run).
-3. Run a DAST scan with the access suite on:
+crAPI's and VAmPI's source go in `benchmarks/datasets/{crapi,vampi}`
+(`fetch.sh live`); it is used for route extraction, as in a real scan.
 
-   ```
-   POST /api/scans/{repo_id}/dast
-   {
-     "profile": "safe",
-     "enable_access_suite": true,
-     "enable_write_access": true,
-     "enable_nosql": true,
-     "enable_jwt_tampering": true,
-     "auth_config":           {"bearer_token": "<A>", "user_id": "<A id>"},
-     "secondary_auth_config": {"bearer_token": "<B>", "user_id": "<B id>"},
-     "admin_auth_config":     {"bearer_token": "<admin>"}
-   }
-   ```
+## How it is scored
 
-4. Export the scan's findings to a JSON file and score it:
+`score.py` is strict: a case counts only for a main-list finding on the same
+method and path with a matching test id or CWE. Precision covers the whole
+main list after collapsing duplicates, and anything the ground truth doesn't
+vouch for counts against it. Hardening findings (headers, cookie flags) are
+reported separately.
 
-   ```
-   python -m benchmarks.dast.score --app juice_shop --findings run.json
-   ```
+## Status (2026-12-22): incomplete
 
-5. Record the numbers in this folder as `results/<app>-<date>.json` and copy
-   the headline recall/precision into the README table. Do not hand-edit the
-   scores.
+A first baseline of the code at `57ecc1c`, in-process probes only (no ZAP):
 
-## Targets to beat (from the plan, task 3.7)
+| App | Tier A | Tier B | Main list |
+| --- | --- | --- | --- |
+| VAmPI | 0/2 | 0/5 | 3 findings, all hardening |
+| NodeGoat | 2/10 | 0/6 | 5 findings: 2 real, 3 hardening |
+| Juice Shop, crAPI | not finished | not finished | |
 
-- Juice Shop Tier B ≥ 8/16
-- NodeGoat Tier B ≥ 3/6
-- Main-list precision ≥ 60% (on the way to the 90% stretch goal)
+In the VAmPI run, route extraction found no routes in its source (connexion
+apps declare them in an OpenAPI file the extractor did not pick up), so the
+access suite had nothing to test.
 
-The pre-work baseline was Juice Shop Tier B 1–2/16 and NodeGoat 0/6 at
-35–37% precision. If a run misses the target, the miss list
-(`unmatched_expected`) must explain why before the phase is called done.
+**The plan's targets (Juice Shop Tier B ≥ 8/16, NodeGoat Tier B ≥ 3/6,
+main-list precision ≥ 60%) are not met and not measured.** Also open from
+task 3.5: value tampering (FK-BL013), response-only field injection
+(FK-MA002), signature-strip and `crit` token checks, and wiring the existing
+post-logout check into scans.
 
 ## Safety
 

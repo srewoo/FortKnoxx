@@ -13,10 +13,10 @@ Install:
 import asyncio
 import json
 import logging
+import os
 import shutil
 import tempfile
 from pathlib import Path
-from typing import Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -34,8 +34,9 @@ class GarakScanner:
         self,
         model_type: str = "openai",
         model_name: str = "gpt-3.5-turbo",
-        probes: Optional[List[str]] = None,
-    ) -> List[Dict]:
+        probes: list[str] | None = None,
+        env: dict[str, str] | None = None,
+    ) -> list[dict]:
         """Run a garak probe sweep against the configured model.
 
         ``model_type`` / ``model_name`` follow garak's naming
@@ -59,6 +60,7 @@ class GarakScanner:
                     *cmd,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
+                    env={**os.environ, **(env or {})},
                 )
                 await proc.communicate()
             except Exception as exc:
@@ -68,10 +70,10 @@ class GarakScanner:
             return _parse_report(report_path)
 
 
-def _parse_report(report_path: Path) -> List[Dict]:
+def _parse_report(report_path: Path) -> list[dict]:
     if not report_path.exists():
         return []
-    findings: List[Dict] = []
+    findings: list[dict] = []
     for line in report_path.read_text().splitlines():
         try:
             entry = json.loads(line)

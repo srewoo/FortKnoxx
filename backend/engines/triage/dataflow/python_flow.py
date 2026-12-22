@@ -89,12 +89,23 @@ class PythonFlow(CtrlMixin, StmtMixin, CallMixin, ExprMixin):
             self.module_consts[name] = val
 
     # ------------------------------------------------------------ scopes
+    def attach(self, session: Any) -> None:
+        """Enable project helpers; drop constants that other files rebind."""
+        self.session = session
+        project = session.project
+        unsafe = project.blind or session.module.dynamic
+        self.module_consts = {
+            k: v for k, v in self.module_consts.items() if not unsafe and k not in project.rebound
+        }
+
     def run_module(self) -> None:
         self.env = {}
         self.run_block(self.root)
 
     def run_function(self, fn: Any, decorators: list[Any]) -> None:
         route = any(self._is_route(d) for d in decorators)
+        if self.session is not None:
+            self.session.enter(fn)
         shadowed = _param_names(fn, self) | self._enclosing_locals(fn)
         self.env = {k: v for k, v in self.module_consts.items() if k not in shadowed}
         params = fn.child_by_field_name("parameters")

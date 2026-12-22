@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import python_model as pm
+from .escaping_context import leans_on_sanitizer
 from .values import CLEAN, NO_CONST, TAINTED, UNKNOWN, ListModel, MapModel, Taint, Val, combine, join
 
 _PURE_CALLS = frozenset(
@@ -51,6 +52,8 @@ class CallMixin:
     sink_taints: list[Taint]
     uncertain: bool
     env: dict[str, Val]
+    escaped_sink: bool = False  # some sink input is only safe because it was escaped
+    session: Any = None  # cross-file helper resolution (python_eval.Session)
 
     def _args(self, node: Any) -> Args:
         out = Args()
@@ -92,6 +95,12 @@ class CallMixin:
             sink_hit = self._record_sink(fn, names, last, args)
         if last in pm.DYNAMIC_NAMES and not is_method and not sink_hit:
             self.uncertain = True  # exec/eval/globals() can rebind any local
+        if self.session is not None and names:
+            helped = self.session.call(self, names[0], args, node)
+            if helped is not None:
+                # a project function that merely looks like a sink proves nothing
+                self.uncertain = self.uncertain or sink_hit
+                return helped
         return self._call_result(names, last, recv, args)
 
     # ------------------------------------------------------------- sinks
@@ -122,8 +131,12 @@ class CallMixin:
             chosen = [UNKNOWN]
         elif a.star and chosen:
             chosen = [*chosen, UNKNOWN]
-        self.sink_taints.append(max((v.dangerous_for(fam) for v in chosen), default=Taint.CLEAN))
+        self._add_sink(chosen)
         return True
+
+    def _add_sink(self, inputs: list[Val]) -> None:
+        self.sink_taints.append(max((v.dangerous_for(self.family) for v in inputs), default=Taint.CLEAN))
+        self.escaped_sink = self.escaped_sink or any(leans_on_sanitizer(v, self.family) for v in inputs)
 
     def _sink_inputs(self, fam: str, names: list[str], last: str, a: Args) -> list[Val] | None:
         kws = pm.SINK_KEYWORDS.get(fam, ())
@@ -172,12 +185,16 @@ class CallMixin:
             return UNKNOWN
         if any(n in pm.TAINTED_CALLS for n in names):
             return TAINTED
-        if any(n in pm.COERCIONS for n in names) or (recv is not None and last in pm.SAFE_RESULT_METHODS):
+        if any(n in pm.COERCIONS for n in names):
             return CLEAN
+        if recv is not None and last in pm.SAFE_RESULT_METHODS:
+            # ``find``/``count``/``index`` on an unmodelled object may be a query.
+            return UNKNOWN if recv.taint == Taint.UNKNOWN and last in pm.AMBIGUOUS_RESULT_METHODS else CLEAN
         families = frozenset(f for f, s in pm.SANITIZERS.items() if any(n in s for n in names))
         if families:
-            out = combine(a.every())
-            return Val(taint=out.taint, sanitized_for=out.sanitized_for | families)
+            out = combine(a.every()).sanitize(families)
+            # options can weaken an HTML escaper (``quote=False``, ``tags=``)
+            return out.edited() if a.kw and "xss" in families else out
         module_fn = any(n in pm.PASSTHROUGH for n in names)
         if module_fn or (recv is not None and last in pm.PASSTHROUGH):
             return self._passthrough(recv if not module_fn else None, last, a)
@@ -192,7 +209,8 @@ class CallMixin:
         if last == "get" and isinstance(model, MapModel) and a.pos:
             found = model.get(a.pos[0].const)
             return join(found, a.pos[1]) if len(a.pos) > 1 else join(found, Val(const=None))
-        return combine([*([recv] if recv is not None else []), *a.every()])
+        out = combine([*([recv] if recv is not None else []), *a.every()])
+        return out if last in pm.PRESERVING else out.edited()
 
     def _touch_receiver(self, recv: Val, name: str | None, last: str, a: Args) -> None:
         model = recv.container

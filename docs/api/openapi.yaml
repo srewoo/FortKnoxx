@@ -2791,6 +2791,242 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/tokens:
+    get:
+      tags:
+      - tokens
+      summary: List Tokens
+      operationId: list_tokens_api_tokens_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response List Tokens Api Tokens Get
+    post:
+      tags:
+      - tokens
+      summary: Create Token
+      operationId: create_token_api_tokens_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TokenCreateRequest'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Create Token Api Tokens Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/tokens/{token_id}/revoke:
+    post:
+      tags:
+      - tokens
+      summary: Revoke Token
+      operationId: revoke_token_api_tokens__token_id__revoke_post
+      parameters:
+      - name: token_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Token Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Revoke Token Api Tokens  Token Id  Revoke Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/tenants:
+    get:
+      tags:
+      - tenants
+      summary: List Tenants
+      operationId: list_tenants_api_tenants_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response List Tenants Api Tenants Get
+    post:
+      tags:
+      - tenants
+      summary: Create Tenant
+      description: Create a tenant and its first admin token (shown once).
+      operationId: create_tenant_api_tenants_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TenantCreateRequest'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Create Tenant Api Tenants Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/tenants/{tenant_id}:
+    patch:
+      tags:
+      - tenants
+      summary: Update Tenant
+      operationId: update_tenant_api_tenants__tenant_id__patch
+      parameters:
+      - name: tenant_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Tenant Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TenantUpdateRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Update Tenant Api Tenants  Tenant Id  Patch
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/repositories/{repo_id}/access-matrix:
+    get:
+      tags:
+      - access-matrix
+      summary: Get Access Matrix
+      operationId: get_access_matrix_api_repositories__repo_id__access_matrix_get
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Get Access Matrix Api Repositories  Repo Id  Access Matrix Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/repositories/{repo_id}/access-matrix/diff:
+    get:
+      tags:
+      - access-matrix
+      summary: Get Access Matrix Diff
+      operationId: get_access_matrix_diff_api_repositories__repo_id__access_matrix_diff_get
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Get Access Matrix Diff Api Repositories  Repo Id  Access Matrix Diff Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/repositories/{repo_id}/access-matrix/baseline:
+    post:
+      tags:
+      - access-matrix
+      summary: Approve Access Baseline
+      description: Accept a scan's matrix as what access *should* be. Needs the approver permission.
+      operationId: approve_access_baseline_api_repositories__repo_id__access_matrix_baseline_post
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BaselineRequest'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Approve Access Baseline Api Repositories  Repo Id  Access Matrix Baseline Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
 components:
   schemas:
     AIFixRequest:
@@ -2957,9 +3193,7 @@ components:
           type: string
           title: Vulnerability Id
         repo_path:
-          anyOf:
-          - type: string
-          - type: 'null'
+          type: 'null'
           title: Repo Path
         provider:
           anyOf:
@@ -2975,6 +3209,24 @@ components:
       required:
       - vulnerability_id
       title: AutofixRequest
+    BaselineRequest:
+      properties:
+        scan_id:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Scan Id
+        reason:
+          type: string
+          maxLength: 1000
+          minLength: 10
+          title: Reason
+      additionalProperties: false
+      type: object
+      required:
+      - scan_id
+      - reason
+      title: BaselineRequest
     Body_import_har_api_repositories__repo_id__imports_har_post:
       properties:
         file:
@@ -3236,6 +3488,18 @@ components:
           - type: string
           - type: 'null'
           title: Authorization Id
+        changed_files:
+          items:
+            type: string
+          type: array
+          maxItems: 2000
+          title: Changed Files
+        commit_sha:
+          anyOf:
+          - type: string
+            pattern: ^[0-9a-f]{7,40}$
+          - type: 'null'
+          title: Commit Sha
       type: object
       title: GuardedDastScanRequest
     HTTPValidationError:
@@ -4100,6 +4364,75 @@ components:
           snyk_token: false
         scanner_config: {}
         system: {}
+    TenantCreateRequest:
+      properties:
+        id:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$
+          title: Id
+        name:
+          type: string
+          maxLength: 100
+          minLength: 1
+          title: Name
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - name
+      title: TenantCreateRequest
+    TenantUpdateRequest:
+      properties:
+        active:
+          type: boolean
+          title: Active
+      additionalProperties: false
+      type: object
+      required:
+      - active
+      title: TenantUpdateRequest
+    TokenCreateRequest:
+      properties:
+        name:
+          type: string
+          maxLength: 100
+          minLength: 1
+          title: Name
+        role:
+          $ref: '#/components/schemas/UserRole'
+        kind:
+          type: string
+          enum:
+          - api_token
+          - service
+          - mcp
+          - runner
+          title: Kind
+          default: api_token
+        repo_ids:
+          items:
+            type: string
+          type: array
+          maxItems: 500
+          title: Repo Ids
+        scopes:
+          items:
+            type: string
+          type: array
+          maxItems: 10
+          title: Scopes
+        ttl_days:
+          type: integer
+          maximum: 365.0
+          minimum: 1.0
+          title: Ttl Days
+          default: 90
+      additionalProperties: false
+      type: object
+      required:
+      - name
+      - role
+      title: TokenCreateRequest
     TriageStatus:
       type: string
       enum:
@@ -4574,6 +4907,14 @@ components:
       type: object
       title: UpdateScannerSettingsRequest
       description: Request model for updating scanner settings - any scanner can be enabled/disabled
+    UserRole:
+      type: string
+      enum:
+      - admin
+      - security_lead
+      - developer
+      - auditor
+      title: UserRole
     ValidationError:
       properties:
         loc:

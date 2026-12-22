@@ -25,7 +25,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from pymongo import ReturnDocument
 
 from api import deps
-from auth.api_auth import hash_token
+from auth.api_auth import hash_token, stored_token_doc
+from auth.principal import DEFAULT_TENANT
 from services.job_signing import build_signed_envelope, public_key_b64, runner_can_run
 
 router = APIRouter(tags=["runners"])
@@ -82,15 +83,20 @@ def _enrollment_hashes() -> set[str]:
     return hashes
 
 
-def _valid_enrollment(token: str) -> bool:
+async def _enrollment_tenant(token: str) -> str | None:
+    """Tenant this enrollment secret belongs to: the environment secrets are the
+    default tenant's; others are issued as ``kind=runner`` tokens."""
     candidate = hash_token(token)
     ok = False
     for known in _enrollment_hashes():
         ok |= hmac.compare_digest(candidate, known)
-    return ok
+    if ok:
+        return DEFAULT_TENANT
+    doc = await stored_token_doc(token)
+    return doc["tenant_id"] if doc and doc.get("kind") == "runner" else None
 
 
-async def current_runner(request: Request, db=Depends(deps.get_db)) -> dict[str, Any]:
+async def current_runner(request: Request, db=Depends(deps.get_system_db)) -> dict[str, Any]:
     scheme, _, token = request.headers.get("authorization", "").partition(" ")
     if scheme.lower() != "bearer" or not token:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Runner token required", headers={"WWW-Authenticate": "Bearer"})
@@ -101,13 +107,15 @@ async def current_runner(request: Request, db=Depends(deps.get_db)) -> dict[str,
 
 
 @router.post("/runners/enroll")
-async def enroll_runner(payload: RunnerEnrollRequest, db=Depends(deps.get_db)) -> dict[str, Any]:
-    if not _valid_enrollment(payload.enrollment_token):
+async def enroll_runner(payload: RunnerEnrollRequest, db=Depends(deps.get_system_db)) -> dict[str, Any]:
+    tenant_id = await _enrollment_tenant(payload.enrollment_token)
+    if tenant_id is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid enrollment token")
     runner_id = f"runner_{uuid.uuid4().hex[:12]}"
     runner_token = secrets.token_urlsafe(32)
     await db.runners.insert_one({
         "id": runner_id,
+        "tenant_id": tenant_id,
         "name": payload.runner_name,
         "token_hash": hash_token(runner_token),
         "capabilities": payload.capabilities,
@@ -130,7 +138,7 @@ async def enroll_runner(payload: RunnerEnrollRequest, db=Depends(deps.get_db)) -
 
 @router.post("/runners/heartbeat")
 async def runner_heartbeat(
-    payload: RunnerHeartbeatRequest, runner=Depends(current_runner), db=Depends(deps.get_db)
+    payload: RunnerHeartbeatRequest, runner=Depends(current_runner), db=Depends(deps.get_system_db)
 ) -> dict[str, Any]:
     now = datetime.now(UTC)
     lease_expires = (now + timedelta(seconds=_LEASE_SECONDS)).isoformat()
@@ -150,7 +158,7 @@ async def runner_heartbeat(
 
 @router.post("/runners/jobs/claim")
 async def claim_runner_job(
-    payload: RunnerJobClaimRequest, runner=Depends(current_runner), db=Depends(deps.get_db)
+    payload: RunnerJobClaimRequest, runner=Depends(current_runner), db=Depends(deps.get_system_db)
 ) -> dict[str, Any]:
     lease_expires = (datetime.now(UTC) + timedelta(seconds=_LEASE_SECONDS)).isoformat()
     active = await db.scan_jobs.count_documents({"runner_id": runner["id"], "status": {"$in": ["assigned", "running"]}})
@@ -160,7 +168,8 @@ async def claim_runner_job(
     # Capability match (SIE §4.4): only jobs whose required scanners and
     # capabilities this runner declared at enrollment, in its own zone.
     candidates = await db.scan_jobs.find(
-        {"status": "queued", "network_zone": runner.get("network_zone", "internal")}, {"_id": 0}
+        {"status": "queued", "tenant_id": _tenant(runner), "network_zone": runner.get("network_zone", "internal")},
+        {"_id": 0},
     ).sort("created_at", 1).limit(_CLAIM_CANDIDATES).to_list(_CLAIM_CANDIDATES)
     for candidate in candidates:
         if not runner_can_run(runner, candidate):
@@ -179,6 +188,10 @@ async def claim_runner_job(
     return {"job": None, "envelope": None}
 
 
+def _tenant(doc: dict[str, Any]) -> str:
+    return doc.get("tenant_id", DEFAULT_TENANT)
+
+
 def _sanitise_findings(findings: list[dict[str, Any]], job: dict[str, Any], mode: str, runner_id: str) -> list[dict[str, Any]]:
     if mode == "local_only":
         return []  # never persist raw findings centrally
@@ -191,6 +204,7 @@ def _sanitise_findings(findings: list[dict[str, Any]], job: dict[str, Any], mode
             "repo_id": job.get("repo_id"),
             "job_id": job["id"],
             "source_runner_id": runner_id,
+            "tenant_id": _tenant(job),
         })
         out.append(clean)
     return out
@@ -198,10 +212,10 @@ def _sanitise_findings(findings: list[dict[str, Any]], job: dict[str, Any], mode
 
 @router.post("/runners/jobs/{job_id}/result")
 async def submit_runner_result(
-    job_id: str, payload: RunnerJobResultRequest, runner=Depends(current_runner), db=Depends(deps.get_db)
+    job_id: str, payload: RunnerJobResultRequest, runner=Depends(current_runner), db=Depends(deps.get_system_db)
 ) -> dict[str, Any]:
     job = await db.scan_jobs.find_one({"id": job_id}, {"_id": 0})
-    if not job or job.get("runner_id") != runner["id"]:
+    if not job or job.get("runner_id") != runner["id"] or _tenant(job) != _tenant(runner):
         # 404 (not 403) so runners cannot probe for other tenants' job ids.
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Scan job not found")
     if payload.scan_id and payload.scan_id != job["scan_id"]:

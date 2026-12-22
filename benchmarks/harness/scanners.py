@@ -111,14 +111,16 @@ def scan_bandit(target: Path) -> list[dict]:
 
 
 def scan_gosec(target: Path) -> list[dict]:
-    binary = _find_bin(("gosec",))
+    binary = _find_bin(("gosec",), (_BACKEND / ".tools" / "bin",))
     if not binary or not any(target.rglob("*.go")):
         return []
     data = _run_json([binary, "-fmt=json", "./..."], cwd=target)
     return [
         {
             "file": r.get("file"),
-            "line": r.get("line"),
+            # gosec reports multi-line issues as "12-14".
+            "line": int(str(r.get("line") or 0).split("-")[0]),
+            "end_line": int(str(r.get("line") or 0).split("-")[-1]),
             "scanner": "gosec",
             "cwe": normalise_cwe((r.get("cwe") or {}).get("id")),
             "rule_id": r.get("rule_id"),

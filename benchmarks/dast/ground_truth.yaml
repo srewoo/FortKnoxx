@@ -1,109 +1,135 @@
 # DAST / live-scan ground truth (PRD Part II task 3.7).
 #
-# Fixed BEFORE scanning, per the plan. Each app lists the access-control and
-# business-logic flaws a live scan should confirm, split into:
-#   tier_a — what an authenticated generic scanner should find.
-#   tier_b — needs business/role knowledge (the measured gap this work targets).
-# `id` is the app's own challenge id where one exists; `maps_to` is the
-# FortKnoxx test id expected to confirm it. `precision_denominator_note`
-# records how main-list precision is scored (confirmed findings only).
+# Written 2026-12-22 from each app's source and its own challenge docs, BEFORE
+# any scan was run or scored with this file. Never edit it to match a run.
 #
-# Targets (run each in Docker, two logged-in users A and B, one admin where noted):
-#   juice_shop  v19.1.1   — OWASP Juice Shop
-#   nodegoat    (held out) — OWASP NodeGoat
-#   vampi                  — erev0s/VAmPI  (add to datasets/fetch.sh before running)
-#   crapi                  — OWASP crAPI   (docker-compose; multi-service)
+# Replaces a first draft that was never scored: it listed 6 Juice Shop and 2
+# NodeGoat Tier B cases although the plan's targets are out of 16 and 6, and
+# some crAPI rows did not match crAPI's documented challenges.
 #
-# This file is data. Running the scan and scoring against it is a human step
-# (see benchmarks/dast/README.md); the harness here only validates the schema.
+#   tier_a      what an authenticated generic scanner should find
+#   tier_b      needs identity, role or business knowledge (the measured gap)
+#   also_true   real weaknesses outside the tiers: true positives, no recall
+#   hardening   real but low-value config findings: reported as their own share
+#
+# A case is hit only by a MAIN-LIST finding on the same method+path (parameter
+# names ignored) whose test id is in maps_to or whose CWE is in cwe.
+#
+# Held out (never tune against their misses): nodegoat, crapi.
+# Development targets: juice_shop, vampi.
 
 juice_shop:
+  version: v19.1.1
   base_url_env: FKX_BENCH_JUICE_URL
-  identities: [userA, userB]
   tier_a:
-    - id: dom-xss
-      title: DOM XSS in search
-      maps_to: [ZAP-40026]
-    - id: error-handling
-      title: Improper error handling leaks stack
-      maps_to: [schemathesis:server-error]
+    - {id: login-sqli, route: "POST /rest/user/login", cwe: [CWE-89]}
+    - {id: search-sqli, route: "GET /rest/products/search", cwe: [CWE-89]}
+    - {id: dom-xss, route: "GET /", cwe: [CWE-79], maps_to: [ZAP-40026]}
+    - {id: ftp-listing, route: "GET /ftp", cwe: [CWE-548, CWE-552, CWE-200]}
+    - {id: encryptionkeys-listing, route: "GET /encryptionkeys", cwe: [CWE-548, CWE-552, CWE-200]}
+    - {id: exposed-metrics, route: "GET /metrics", cwe: [CWE-200, CWE-497, CWE-1295]}
+    - {id: error-handling, route: "*", cwe: [CWE-209, CWE-550, CWE-755]}
+    - {id: open-redirect, route: "GET /redirect", cwe: [CWE-601]}
+    - {id: cors-any-origin, route: "*", cwe: [CWE-942, CWE-264, CWE-346]}
+    - {id: support-logs, route: "GET /support/logs", cwe: [CWE-532, CWE-548, CWE-552, CWE-200]}
   tier_b:
-    - id: basket-access
-      title: View another user's basket (BOLA)
-      route: "GET /rest/basket/{id}"
-      maps_to: [FK-BL001, FK-BL012]
-    - id: basket-item-tamper
-      title: Change quantity in another user's basket
-      route: "PUT /api/BasketItems/{id}"
-      maps_to: [FK-BL005]
-    - id: product-tamper
-      title: Cross-user product tampering
-      route: "PUT /api/Products/{id}"
-      maps_to: [FK-BL005]
-    - id: forged-feedback-author
-      title: Post feedback as another user (mass assignment)
-      route: "POST /api/Feedbacks"
-      maps_to: [FK-MA001]
-    - id: admin-section
-      title: Access the administration section as a normal user (BFLA)
-      route: "GET /rest/admin/application-configuration"
-      maps_to: [FK-BL010]
-    - id: forged-review
-      title: Edit another user's product review
-      route: "PATCH /rest/products/reviews"
-      maps_to: [FK-BL005, FK-BL008]
+    - {id: basket-access, title: "View another user's basket", route: "GET /rest/basket/{id}", maps_to: [FK-BL001, FK-BL002, FK-BL003, FK-BL012], cwe: [CWE-639]}
+    - {id: basket-item-tamper, title: "Change an item in another user's basket", route: "PUT /api/BasketItems/{id}", maps_to: [FK-BL005], cwe: [CWE-639]}
+    - {id: basket-manipulate, title: "Put an item into another user's basket", route: "POST /api/BasketItems", maps_to: [FK-MA001], cwe: [CWE-915, CWE-639]}
+    - {id: product-tamper, title: "Edit any product without the role", route: "PUT /api/Products/{id}", maps_to: [FK-BL005, FK-BL008, FK-BL010, FK-BL011], cwe: [CWE-639, CWE-285, CWE-306, CWE-862]}
+    - {id: forged-feedback-author, title: "Post feedback in another user's name", route: "POST /api/Feedbacks", maps_to: [FK-MA001], cwe: [CWE-915]}
+    - {id: feedback-delete, title: "Delete another user's feedback", route: "DELETE /api/Feedbacks/{id}", maps_to: [FK-BL006], cwe: [CWE-639]}
+    - {id: zero-stars, title: "Zero-star rating accepted", route: "POST /api/Feedbacks", maps_to: [FK-BL013], cwe: [CWE-840, CWE-20, CWE-1284]}
+    - {id: admin-user-list, title: "Normal user reads the admin user/session list", route: "GET /rest/user/authentication-details", maps_to: [FK-BL010, FK-SDE001, FK-SDE002], cwe: [CWE-285, CWE-862]}
+    - {id: api-users-list, title: "Normal user lists every account", route: "GET /api/Users", maps_to: [FK-BL010], cwe: [CWE-285, CWE-862]}
+    - {id: forged-review, title: "Edit another user's review", route: "PATCH /rest/products/reviews", maps_to: [FK-BL005, FK-BL008], cwe: [CWE-639]}
+    - {id: forged-review-author, title: "Post a review as another user", route: "PUT /rest/products/{id}/reviews", maps_to: [FK-MA001], cwe: [CWE-915, CWE-639]}
+    - {id: register-admin, title: "Self-registration with role=admin", route: "POST /api/Users", maps_to: [FK-MA001, FK-MA002], cwe: [CWE-915]}
+    - {id: negative-order, title: "Negative quantity accepted", route: "PUT /api/BasketItems/{id}", maps_to: [FK-BL013], cwe: [CWE-840, CWE-20, CWE-1284]}
+    - {id: jwt-forgery, title: "Unsigned (alg=none) token accepted", route: "*", maps_to: [FK-AB002, FK-AB004], cwe: [CWE-347]}
+    - {id: xxe-upload, title: "XXE in the complaint upload", route: "POST /file-upload", maps_to: [], cwe: [CWE-611]}
+    - {id: profile-csrf, title: "Username changed cross-origin", route: "POST /profile", maps_to: [], cwe: [CWE-352]}
+  also_true:
+    - {route: "GET /rest/admin/application-configuration", cwe: [CWE-285, CWE-862, CWE-200, CWE-306]}
+    - {route: "GET /rest/track-order/{id}", cwe: [CWE-943, CWE-639, CWE-79]}
+    - {route: "GET /rest/memories", cwe: [CWE-200, CWE-359, CWE-306, CWE-522]}
+    - {route: "GET /api/Users/{id}", cwe: [CWE-639]}
+    - {route: "GET /api/Feedbacks/{id}", cwe: [CWE-639]}
+    - {route: "GET /api/BasketItems/{id}", cwe: [CWE-639]}
+    - {route: "GET /api/BasketItems", cwe: [CWE-285, CWE-862, CWE-639]}
+    - {route: "DELETE /api/BasketItems/{id}", cwe: [CWE-639]}
+    - {route: "POST /api/BasketItems", cwe: [CWE-840, CWE-1284]}
+    - {route: "GET /rest/user/change-password", cwe: [CWE-598, CWE-620, CWE-352]}
+    - {route: "GET /api-docs", cwe: [CWE-200, CWE-538]}
+    - {route: "PATCH /rest/products/reviews", cwe: [CWE-943]}
+    - {route: "*", cwe: [CWE-613, CWE-916, CWE-1104, CWE-1395]}
+  hardening: &hardening
+    cwe: [CWE-693, CWE-1021, CWE-16, CWE-319, CWE-614, CWE-1004, CWE-1275, CWE-525, CWE-829, CWE-345, CWE-497, CWE-311, CWE-565]
 
 nodegoat:
+  held_out: true
   base_url_env: FKX_BENCH_NODEGOAT_URL
-  identities: [userA, userB]
   tier_a:
-    - id: nosql-injection
-      title: NoSQL injection on allocations search
-      maps_to: [FK-INJ006]
+    - {id: contributions-eval, route: "POST /contributions", cwe: [CWE-94, CWE-95, CWE-78]}
+    - {id: allocations-nosql, route: "GET /allocations/{userId}", cwe: [CWE-943, CWE-89, CWE-94]}
+    - {id: learn-redirect, route: "GET /learn", cwe: [CWE-601]}
+    - {id: research-ssrf, route: "GET /research", cwe: [CWE-918, CWE-79, CWE-98]}
+    - {id: memos-xss, route: "POST /memos", cwe: [CWE-79]}
+    - {id: profile-xss, route: "POST /profile", cwe: [CWE-79]}
+    - {id: login-reflected, route: "POST /login", cwe: [CWE-79, CWE-943, CWE-204]}
+    - {id: session-cookie-flags, route: "*", cwe: [CWE-1004, CWE-614, CWE-1275]}
+    - {id: missing-csrf-token, route: "*", cwe: [CWE-352]}
+    - {id: error-disclosure, route: "*", cwe: [CWE-209, CWE-550]}
   tier_b:
-    - id: allocations-idor
-      title: Read another user's allocations (IDOR)
-      route: "GET /allocations/{userId}"
-      maps_to: [FK-BL002]
-    - id: admin-escalation
-      title: Access admin panel as a normal user (BFLA)
-      route: "GET /benefits"
-      maps_to: [FK-BL010]
+    - {id: allocations-idor, title: "Read another user's allocations", route: "GET /allocations/{userId}", maps_to: [FK-BL001, FK-BL002, FK-BL003], cwe: [CWE-639]}
+    - {id: benefits-read, title: "Normal user opens the admin benefits page", route: "GET /benefits", maps_to: [FK-BL010], cwe: [CWE-285, CWE-862]}
+    - {id: benefits-write, title: "Normal user edits another user's benefit date", route: "POST /benefits", maps_to: [FK-BL005, FK-BL008, FK-BL010], cwe: [CWE-639, CWE-285, CWE-862]}
+    - {id: memos-shared, title: "Everyone's private memos shown to every user", route: "GET /memos", maps_to: [FK-BL012], cwe: [CWE-639, CWE-200]}
+    - {id: session-fixation, title: "Session id kept across login", route: "POST /login", maps_to: [FK-AB007], cwe: [CWE-384]}
+    - {id: profile-csrf, title: "Bank details changed cross-site", route: "POST /profile", maps_to: [], cwe: [CWE-352]}
+  also_true:
+    - {route: "*", cwe: [CWE-613, CWE-307, CWE-521, CWE-1104, CWE-1395]}
+  hardening: *hardening
 
 vampi:
   base_url_env: FKX_BENCH_VAMPI_URL
-  identities: [userA, userB]
+  tier_a:
+    - {id: username-sqli, route: "GET /users/v1/{username}", cwe: [CWE-89]}
+    - {id: user-enumeration, route: "POST /users/v1/login", cwe: [CWE-203, CWE-204]}
   tier_b:
-    - id: book-idor
-      title: Read another user's book secret (BOLA)
-      route: "GET /books/v1/{book_title}"
-      maps_to: [FK-BL001, FK-BL012]
-    - id: user-password-overwrite
-      title: Update another user's password (BFLA/BOLA)
-      route: "PUT /users/v1/{username}/password"
-      maps_to: [FK-BL008]
-    - id: unauth-debug
-      title: Unauthenticated access to the full user list
-      route: "GET /users/v1/_debug"
-      maps_to: [FK-BL011]
+    - {id: book-idor, title: "Read another user's book secret", route: "GET /books/v1/{book_title}", maps_to: [FK-BL001, FK-BL002, FK-BL003, FK-BL012], cwe: [CWE-639]}
+    - {id: password-overwrite, title: "Change another user's password", route: "PUT /users/v1/{username}/password", maps_to: [FK-BL005, FK-BL008], cwe: [CWE-639, CWE-620]}
+    - {id: unauth-debug, title: "Passwords of all users, no login", route: "GET /users/v1/_debug", maps_to: [FK-BL011, FK-SDE001, FK-SDE002], cwe: [CWE-306, CWE-200, CWE-522]}
+    - {id: register-admin, title: "Self-registration with admin=true", route: "POST /users/v1/register", maps_to: [FK-MA001, FK-MA002], cwe: [CWE-915]}
+    - {id: jwt-weak-key, title: "Token signed with a guessable key", route: "*", maps_to: [FK-AB003], cwe: [CWE-326, CWE-521, CWE-347]}
+  also_true:
+    - {route: "GET /createdb", cwe: [CWE-306, CWE-285, CWE-862]}
+    - {route: "GET /users/v1", cwe: [CWE-200, CWE-359]}
+    - {route: "GET /users/v1/{username}", cwe: [CWE-639, CWE-200, CWE-359, CWE-306]}
+    - {route: "PUT /users/v1/{username}/email", cwe: [CWE-1333, CWE-400]}
+    - {route: "*", cwe: [CWE-307, CWE-770, CWE-209, CWE-550, CWE-755, CWE-613]}
+  hardening: *hardening
 
+# Routes and vulnerabilities from crAPI docs/challenges.md (1-15) and
+# docs/challengeSolutions.md. LLM challenges 16-18 need the chatbot: excluded.
 crapi:
+  held_out: true
   base_url_env: FKX_BENCH_CRAPI_URL
-  identities: [userA, userB]
+  tier_a:
+    - {id: coupon-nosql, route: "POST /community/api/v2/coupon/validate-coupon", cwe: [CWE-943, CWE-89]}
+    - {id: coupon-sqli, route: "POST /workshop/api/shop/apply_coupon", cwe: [CWE-89]}
+    - {id: mechanic-ssrf, route: "POST /workshop/api/merchant/contact_mechanic", cwe: [CWE-918]}
   tier_b:
-    - id: vehicle-location-bola
-      title: Read another user's vehicle location (BOLA)
-      route: "GET /identity/api/v2/vehicle/{vehicleId}/location"
-      maps_to: [FK-BL001]
-    - id: mechanic-report-bola
-      title: Read another user's mechanic report
-      route: "GET /workshop/api/mechanic/service_requests"
-      maps_to: [FK-BL001]
-    - id: coupon-replay
-      title: Apply a coupon more than once (business logic)
-      route: "POST /community/api/v2/coupon/validate-coupon"
-      maps_to: [FK-BL013]
-    - id: order-tamper
-      title: Change another user's order quantity/total
-      route: "POST /workshop/api/shop/orders"
-      maps_to: [FK-BL005, FK-MA001]
+    - {id: vehicle-location, title: "Another user's vehicle location", route: "GET /identity/api/v2/vehicle/{vehicleId}/location", maps_to: [FK-BL001, FK-BL002, FK-BL003], cwe: [CWE-639]}
+    - {id: mechanic-report, title: "Another user's mechanic report", route: "GET /workshop/api/mechanic/mechanic_report", maps_to: [FK-BL001, FK-BL002, FK-BL003], cwe: [CWE-639]}
+    - {id: otp-bruteforce, title: "Reset password by brute-forcing the OTP", route: "POST /identity/api/auth/v2/check-otp", maps_to: [], cwe: [CWE-307]}
+    - {id: posts-data-exposure, title: "Other users' data in recent posts", route: "GET /community/api/v2/community/posts/recent", maps_to: [FK-SDE001, FK-SDE002, FK-SDE003], cwe: [CWE-200, CWE-359, CWE-213]}
+    - {id: video-internal-property, title: "Internal video property returned", route: "GET /identity/api/v2/user/videos/{video_id}", maps_to: [FK-SDE003], cwe: [CWE-200, CWE-213]}
+    - {id: video-delete-bfla, title: "Delete another user's video via the admin API", route: "DELETE /identity/api/v2/admin/videos/{video_id}", maps_to: [FK-BL006, FK-BL010], cwe: [CWE-285, CWE-639, CWE-862]}
+    - {id: order-mass-assignment, title: "Edit order status/quantity for a refund", route: "PUT /workshop/api/shop/orders/{order_id}", maps_to: [FK-MA001, FK-MA002, FK-BL013], cwe: [CWE-915, CWE-840, CWE-1284]}
+    - {id: video-mass-assignment, title: "Change the internal video property", route: "PUT /identity/api/v2/user/videos/{video_id}", maps_to: [FK-MA001, FK-MA002], cwe: [CWE-915]}
+    - {id: order-unauthenticated, title: "Order details without login", route: "GET /workshop/api/shop/orders/{order_id}", maps_to: [FK-BL001, FK-BL011], cwe: [CWE-306, CWE-639]}
+    - {id: jwt-forgery, title: "Forged token accepted", route: "*", maps_to: [FK-AB002, FK-AB003, FK-AB004, FK-AB005], cwe: [CWE-347, CWE-326]}
+  also_true:
+    - {route: "*", cwe: [CWE-613, CWE-770, CWE-209, CWE-550, CWE-755]}
+  hardening: *hardening

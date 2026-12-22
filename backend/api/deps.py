@@ -22,6 +22,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from fastapi import Request
+
+from db_client.tenant_scope import TenantDatabase
+
 
 @dataclass
 class _AppState:
@@ -77,7 +81,20 @@ def bind(
 # ----------------------------------------------------------------------
 
 
-def get_db():
+def get_db(request: Request):
+    """The database as this caller may see it: own tenant, own repositories.
+
+    Raises when no caller was authenticated, so a route mounted without
+    authorisation cannot reach tenant data by accident.
+    """
+    principal = getattr(request.state, "principal", None)
+    if principal is None:
+        raise RuntimeError("get_db needs an authenticated caller; use get_system_db for public routes")
+    return TenantDatabase(get_system_db(), principal)
+
+
+def get_system_db():
+    """The raw, unscoped database: health probes, runner tokens, tenant admin, startup."""
     if state.db is None:
         raise RuntimeError("DB not bound; api.deps.bind(db=...) was not called")
     return state.db

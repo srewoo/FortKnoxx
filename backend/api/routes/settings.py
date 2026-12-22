@@ -1,18 +1,7 @@
 """Settings routes — API keys, scanner toggles, AI scanner toggles.
 
-Extracted from server.py during Phase 1.5. Two consolidations done in
-the move:
-
-1. **Duplicate `GET /settings/scanners`** (lines 1765 and 2064 of the
-   original `server.py`) — FastAPI's behaviour with duplicate routes
-   is undefined (first match wins, but ordering is fragile). The
-   "installed binary" variant kept its public path (the frontend
-   relies on it); the "persisted config" variant moved to
-   `GET /settings/scanners/config`. The frontend currently does not
-   call the latter.
-
-2. **Inlined `_settings_response()` helper** so the API-keys POST
-   handler does not call `get_all_settings()` twice.
+``GET /settings/scanners`` reports installed binaries (what the UI shows);
+``GET /settings/scanners/config`` the persisted toggles.
 """
 
 from __future__ import annotations
@@ -25,6 +14,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 
 from api import deps
+from auth.principal import current_tenant
 from settings.models import (
     AIScannerSettings,
     ScannerSettings,
@@ -77,6 +67,9 @@ async def update_api_keys(
             snyk_token=request.snyk_token,
         )
         await settings_manager.update_api_keys(api_keys)
+        orchestrator = deps.get_llm_orchestrator()
+        if hasattr(orchestrator, "forget"):  # next LLM call picks up the new keys
+            orchestrator.forget(current_tenant())
         settings_response = await settings_manager.get_all_settings()
         return {
             "message": "API keys updated successfully",

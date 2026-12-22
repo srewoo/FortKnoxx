@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import java_model as m
+from .escaping_context import leans_on_sanitizer
 from .java_expr import ExprMixin
 from .java_stmt import StmtMixin
 from .values import CLEAN, NO_CONST, UNKNOWN, Taint, Val, join
@@ -42,6 +43,7 @@ class JavaFlow(StmtMixin, ExprMixin):
         self.env: dict[str, Val] = {}
         self.sink_taints: list[Taint] = []
         self.uncertain = False
+        self.escaped_sink = False  # some sink input is only safe because it was escaped
         self.frames: list[_Frame] = []
         self.call_stack: list[int] = []
         self.methods: dict[str, list[Any]] = {}
@@ -242,6 +244,7 @@ class JavaFlow(StmtMixin, ExprMixin):
                 inputs.append(self.env[self.text(obj)])
             taint = max((v.dangerous_for(self.family) for v in inputs), default=Taint.CLEAN)
             self.sink_taints.append(taint)
+            self.escaped_sink = self.escaped_sink or any(leans_on_sanitizer(v, self.family) for v in inputs)
 
 
 __all__ = ["JavaFlow"]

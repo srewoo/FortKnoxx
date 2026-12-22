@@ -13,6 +13,8 @@ import logging
 import os
 from typing import Any, Dict, Optional
 
+from auth.principal import DEFAULT_TENANT, current_tenant
+
 from .model_registry import (
     DEFAULT_MODEL_BY_PROVIDER,
     list_models,
@@ -60,13 +62,11 @@ class LLMOrchestrator:
             except Exception as e:
                 logger.warning(f"Failed to load API keys from settings manager: {e}")
 
-        # Priority 2: Environment variables (backwards compatibility)
-        if not self.openai_key:
-            self.openai_key = os.getenv("OPENAI_API_KEY")
-        if not self.anthropic_key:
-            self.anthropic_key = os.getenv("ANTHROPIC_API_KEY")
-        if not self.gemini_key:
-            self.gemini_key = os.getenv("GEMINI_API_KEY")
+        # Priority 2: environment variables, the operator's keys: default tenant only.
+        if current_tenant() == DEFAULT_TENANT:
+            self.openai_key = self.openai_key or os.getenv("OPENAI_API_KEY")
+            self.anthropic_key = self.anthropic_key or os.getenv("ANTHROPIC_API_KEY")
+            self.gemini_key = self.gemini_key or os.getenv("GEMINI_API_KEY")
 
         # Priority 3: Legacy database settings
         if self.db is not None and (not self.openai_key or not self.anthropic_key or not self.gemini_key):
@@ -98,12 +98,8 @@ class LLMOrchestrator:
         try:
             settings = await self.db.settings.find_one({"type": "api_keys"}, {"_id": 0})
             if settings:
-                if not self.openai_key and settings.get("openai_key"):
-                    self.openai_key = settings["openai_key"]
-                if not self.anthropic_key and settings.get("anthropic_key"):
-                    self.anthropic_key = settings["anthropic_key"]
-                if not self.gemini_key and settings.get("gemini_key"):
-                    self.gemini_key = settings["gemini_key"]
+                for name in ("openai_key", "anthropic_key", "gemini_key"):
+                    setattr(self, name, getattr(self, name) or settings.get(name))
         except Exception as e:
             logger.warning(f"Failed to load API keys from database: {e}")
 
@@ -165,8 +161,11 @@ class LLMOrchestrator:
         if self._gemini_client is None:
             try:
                 import google.generativeai as genai
-                genai.configure(api_key=self.gemini_key)
+                from google.ai.generativelanguage import GenerativeServiceClient
+
                 self._gemini_client = genai
+                # Not genai.configure(): that key is process-wide, shared by every tenant.
+                self._gemini_service = GenerativeServiceClient(client_options={"api_key": self.gemini_key})
             except ImportError:
                 raise ImportError("google-generativeai package not installed. Run: pip install google-generativeai")
 
@@ -290,6 +289,7 @@ class LLMOrchestrator:
             model_name=model,
             generation_config=generation_config,
         )
+        model_instance._client = self._gemini_service
 
         prompt_parts = []
         if system_message:

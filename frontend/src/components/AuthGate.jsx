@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { AuthContext } from "@/lib/auth";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -19,13 +20,15 @@ axios.defaults.withCredentials = true;
  */
 export default function AuthGate({ children }) {
   const [state, setState] = useState("checking"); // checking | signed-in | signed-out
+  const [me, setMe] = useState({ permissions: [] });
   const [token, setToken] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   const check = useCallback(async () => {
     try {
-      await axios.get(`${API}/auth/me`);
+      const { data } = await axios.get(`${API}/auth/me`);
+      setMe(data);
       setState("signed-in");
     } catch {
       setState("signed-out");
@@ -54,7 +57,7 @@ export default function AuthGate({ children }) {
     try {
       await axios.post(`${API}/auth/session`, { token: token.trim() });
       setToken("");
-      setState("signed-in");
+      await check(); // loads role and permissions
     } catch (err) {
       setError(err?.response?.status === 401 ? "That token was not accepted." : "Could not reach the FortKnoxx API.");
     } finally {
@@ -62,7 +65,7 @@ export default function AuthGate({ children }) {
     }
   };
 
-  if (state === "signed-in") return children;
+  if (state === "signed-in") return <AuthContext.Provider value={me}>{children}</AuthContext.Provider>;
   if (state === "checking") {
     return (
       <div className="min-h-screen flex items-center justify-center text-muted-foreground" role="status">

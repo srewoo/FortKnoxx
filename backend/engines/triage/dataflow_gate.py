@@ -8,7 +8,7 @@ finding in a verifiable family is re-checked with intraprocedural dataflow:
 * ``confirmed`` -> kept; confidence raised (a concrete source->sink path).
 * ``unknown``/``unsupported`` -> kept unchanged (fail open).
 
-Languages are looked up in ``dataflow.registry`` (Java, Python). Default-on;
+Languages are looked up in ``dataflow.registry`` (Java, Python, JS/TS, Go). Default-on;
 ``FORTKNOXX_DATAFLOW_VERIFY=0`` disables everything for a fast rollback and
 ``FORTKNOXX_DATAFLOW_VERIFY_<LANG>=0`` (e.g. ``..._PYTHON=0``) one language.
 """
@@ -60,6 +60,27 @@ def _project_for(findings: list[dict[str, Any]], repo_path: str | None):
         return None
 
 
+def _language_projects(findings: list[dict[str, Any]], repo_path: str | None) -> dict[str, Any]:
+    """Cross-file indexes from adapters that offer ``build_project(repo_path, files)``."""
+    if not repo_path:
+        return {}
+    files: dict[str, list[str]] = {}
+    adapters: dict[str, Any] = {}
+    for f in findings:
+        path = str(f.get("file_path") or "")
+        adapter = adapter_for(path) if path else None
+        if adapter is not None and hasattr(adapter, "build_project"):
+            adapters[adapter.language] = adapter
+            files.setdefault(adapter.language, []).append(path)
+    projects: dict[str, Any] = {}
+    for language, adapter in adapters.items():
+        try:
+            projects[language] = adapter.build_project(str(Path(repo_path).resolve()), files[language])
+        except Exception:  # noqa: BLE001 - fall back to single-file verification
+            logger.exception("could not build %s project index; verifying per file", language)
+    return projects
+
+
 def apply_dataflow_verification(
     findings: list[dict[str, Any]], repo_path: str | None
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, int]]:
@@ -67,7 +88,8 @@ def apply_dataflow_verification(
     kept: list[dict[str, Any]] = []
     suppressed: list[dict[str, Any]] = []
     counts: Counter[str] = Counter()
-    project = _project_for(findings, repo_path)
+    java_project = _project_for(findings, repo_path)
+    projects = _language_projects(findings, repo_path)
     for f in findings:
         family = f.get("cwe_family") or canonical_cwe_family(f.get("cwe") or f.get("cwe_id"))
         path = f.get("file_path")
@@ -81,6 +103,7 @@ def apply_dataflow_verification(
             kept.append(f)
             counts["unknown"] += 1
             continue
+        project = projects.get(adapter.language, java_project if adapter.language == "java" else None)
         verdict = verify_file(resolved, int(line), family, f.get("line_end") or None, project=project)
         counts[verdict.status] += 1
         f["dataflow"] = {"status": verdict.status, "reason": verdict.reason, "engine": adapter.engine_id}

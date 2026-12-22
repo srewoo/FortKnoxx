@@ -31,9 +31,13 @@ FORTKNOXX_CONTRACT=1 venv/bin/python -m pytest tests/contract -q
 # FORTKNOXX_CONTRACT_OUT=<dir>         write normalised findings as JSON
 ```
 
-`.github/workflows/contract-nightly.yml` runs them twice: on a runner with
-every tool installed at a pinned version (strict), and inside the shipped
-backend image (report only: what can the image actually run?).
+`.github/workflows/contract-nightly.yml` runs them twice, strict both times: on
+a runner with every tool installed, and inside the shipped backend image. Both
+get their binaries from `backend/docker/install-scanner-binaries.sh` (pinned
+versions, SHA-256 verified).
+
+Checked 2026-12-22 inside the image, hardened as in compose: 25 scanners pass.
+Not in the image: kics, kubescape, pyre, horusec. snyk needs a token.
 
 Expectations are loose on purpose: a tool upgrade that renames a rule must
 not break the build, but a wrapper that finds nothing always does. Exact

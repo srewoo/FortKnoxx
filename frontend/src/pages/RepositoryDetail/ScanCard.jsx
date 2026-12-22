@@ -2,6 +2,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Activity, Clock, Trash2 } from "lucide-react";
+import { Can } from "@/lib/auth";
 
 export default function ScanCard({ deleteScan, navigate, scan }) {
   return (
@@ -60,15 +61,17 @@ export default function ScanCard({ deleteScan, navigate, scan }) {
               </div>
             </div>
           </div>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="text-muted-foreground hover:text-destructive"
-            onClick={(e) => deleteScan(e, scan.id)}
-            data-testid={`delete-scan-${scan.id}`}
-          >
-            <Trash2 className="h-5 w-5" />
-          </Button>
+          <Can permission="scan:delete">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="text-muted-foreground hover:text-destructive"
+              onClick={(e) => deleteScan(e, scan.id)}
+              data-testid={`delete-scan-${scan.id}`}
+            >
+              <Trash2 className="h-5 w-5" />
+            </Button>
+          </Can>
         </div>
       </CardContent>
     </Card>

@@ -82,21 +82,14 @@ class ExprMixin:
         name = self.text(node)
         if name in self.env:
             return self.env[name]
+        if self.session is not None and (found := self.session.constant(name)) is not None:
+            return found
         return Val(taint=Taint.TAINTED, kind="request") if name == "request" else UNKNOWN
 
     def _e_integer(self, node: Any) -> Val:
         return Val(const=ast.literal_eval(self.text(node).replace("_", "")))
 
-    _e_float = _e_integer
-
-    def _e_true(self, node: Any) -> Val:
-        return Val(const=True)
-
-    def _e_false(self, node: Any) -> Val:
-        return Val(const=False)
-
-    def _e_none(self, node: Any) -> Val:
-        return Val(const=None)
+    _e_float = _e_true = _e_false = _e_none = _e_integer  # all plain literals
 
     def _e_string(self, node: Any) -> Val:
         parts = [c for c in node.named_children if c.type == "interpolation"]
@@ -136,6 +129,9 @@ class ExprMixin:
         written = self.dotted(node)
         if written in pm.TAINTED_NAMES and written.split(".")[0] not in self.env:
             return TAINTED
+        unbound = bool(written) and written.split(".")[0] not in self.env
+        if unbound and self.session is not None and (found := self.session.constant(written)) is not None:
+            return found
         base = self.eval(node.child_by_field_name("object"))
         attr = self.text(node.child_by_field_name("attribute"))
         if base.kind == "request":
@@ -153,7 +149,7 @@ class ExprMixin:
             return model.get(index.const)
         if isinstance(model, ListModel) and index_node is not None and index_node.type != "slice":
             return model.get(index.const)
-        return base.flat()
+        return base.flat() if model is not None else base.edited()
 
     def _e_slice(self, node: Any) -> Val:
         self.eval_all(list(node.named_children))

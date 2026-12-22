@@ -30,8 +30,8 @@ import subprocess
 import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Optional
 
+from auth.principal import tenant_key
 from engines.triage.llm_evidence import check_diff_scope
 from services.result_safety import lint_llm_code
 
@@ -62,8 +62,8 @@ class AutofixResult:
     applies_cleanly: bool
     cached: bool
     provider: str
-    model: Optional[str]
-    error: Optional[str] = None
+    model: str | None
+    error: str | None = None
     # PoC linter hits on the added lines (task 1.6). Non-empty → never auto-apply.
     safety_warnings: list = field(default_factory=list)
 
@@ -71,8 +71,8 @@ class AutofixResult:
 # ----------------------------------------------------------------- internals
 
 
-def _file_hash(file_path: Path) -> str:
-    if not file_path.is_file():
+def _file_hash(file_path: Path | None) -> str:
+    if file_path is None or not file_path.is_file():
         return "missing"
     h = hashlib.sha1()
     with file_path.open("rb") as fh:
@@ -133,9 +133,20 @@ def _build_prompt(finding: dict, file_excerpt: str) -> str:
     )
 
 
+def _inside(repo_path: str, rel_path: str) -> Path | None:
+    """``rel_path`` in the checkout, or None if it leads elsewhere.
+
+    Findings can come from outside (runner uploads), so ``../../etc/passwd`` or
+    a symlink in the repository must not become a file read.
+    """
+    root = Path(repo_path).resolve()
+    full = (root / rel_path.lstrip("/")).resolve()
+    return full if full.is_relative_to(root) else None
+
+
 def _read_excerpt(repo_path: str, rel_path: str, line: int, *, window: int = 40) -> str:
-    full = Path(repo_path) / rel_path.lstrip("/")
-    if not full.is_file() or full.stat().st_size > 500_000:
+    full = _inside(repo_path, rel_path)
+    if full is None or not full.is_file() or full.stat().st_size > 500_000:
         return ""
     try:
         lines = full.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -156,13 +167,13 @@ async def generate_autofix(
     repo_path: str,
     db=None,
     orchestrator=None,
-    provider: Optional[str] = None,
-    model: Optional[str] = None,
+    provider: str | None = None,
+    model: str | None = None,
 ) -> AutofixResult:
     """Generate a unified diff that fixes ``finding``. Cached per-fingerprint."""
     fingerprint = finding.get("fingerprint") or "no-fp"
     rel_path = finding.get("file_path") or ""
-    file_hash = _file_hash(Path(repo_path) / rel_path.lstrip("/")) if rel_path else "no-file"
+    file_hash = _file_hash(_inside(repo_path, rel_path)) if rel_path else "no-file"
 
     # Provider selection (env override → arg → orchestrator default).
     chosen_provider = (
@@ -172,7 +183,7 @@ async def generate_autofix(
     # 1. Cache hit: same fingerprint + same file hash → reuse.
     if db is not None:
         try:
-            doc = await db[_CACHE_COLLECTION].find_one({"_id": fingerprint})
+            doc = await db[_CACHE_COLLECTION].find_one({"_id": tenant_key(fingerprint)})
         except Exception as exc:
             logger.debug("autofix cache read failed: %s", exc)
             doc = None
@@ -260,7 +271,7 @@ async def generate_autofix(
     if db is not None and applies_cleanly:
         try:
             await db[_CACHE_COLLECTION].update_one(
-                {"_id": fingerprint},
+                {"_id": tenant_key(fingerprint)},
                 {"$set": {**asdict(result), "fingerprint": fingerprint}},
                 upsert=True,
             )

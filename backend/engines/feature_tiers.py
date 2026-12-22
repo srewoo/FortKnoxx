@@ -47,7 +47,15 @@ FEATURES: dict[str, Feature] = {
     "enable_dependency_confusion_scanner": Feature(C, ("test:tests/test_dependency_confusion_scanner.py",)),
     "enable_agent_skill_scanner": Feature(C, ("test:tests/test_sie_scanners.py",)),
     "feature:dataflow_verifier": Feature(
-        C, ("benchmark:owasp_benchmark", "benchmark:juliet_java", "test:tests/test_dataflow_python.py")
+        C,
+        (
+            "benchmark:owasp_benchmark",
+            "benchmark:juliet_java",
+            "test:tests/test_dataflow_python.py",
+            "test:tests/test_dataflow_python_soundness.py",
+            "test:tests/test_dataflow_js_soundness.py",
+            "test:tests/test_dataflow_go_soundness.py",
+        ),
     ),
     "feature:access_suite": Feature(
         C, ("test:tests/api_testing/test_access_runner.py",), "BOLA/BFLA proofs; live benchmark pending"

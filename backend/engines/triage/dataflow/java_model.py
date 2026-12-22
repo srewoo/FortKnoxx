@@ -97,6 +97,16 @@ RECEIVER_MUTATORS = frozenset({
     "setHeader", "setAttribute", "putValue", "replace",
 })
 
+# Of those, the ones that can cut into text that was already escaped.
+EDITING_MUTATORS = frozenset({"replace", "insert"})
+# Calls that keep escaped text intact. After any other call (substring, replace,
+# a decoder, an unknown helper) an earlier sanitizer no longer counts.
+PRESERVING_METHODS = (RECEIVER_MUTATORS - EDITING_MUTATORS) | frozenset({
+    "toString", "concat", "valueOf", "format", "printf", "join", "intern", "toCharArray",
+    "getBytes", "copyValueOf", "get", "asList", "of", "toArray", "requireNonNull",
+})
+PRESERVING_CTORS = frozenset({"String", "StringBuilder", "StringBuffer", "ProcessBuilder"})
+
 # Container constructors we model with per-slot precision.
 MAP_TYPES = frozenset({"HashMap", "LinkedHashMap", "TreeMap", "Hashtable", "ConcurrentHashMap"})
 LIST_TYPES = frozenset({"ArrayList", "LinkedList", "Vector", "CopyOnWriteArrayList"})

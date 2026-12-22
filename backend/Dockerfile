@@ -26,11 +26,26 @@ RUN pip install --upgrade pip wheel "setuptools<82" \
 ARG SEMGREP_VERSION=1.160.0
 RUN python -m venv /opt/semgrep \
     && /opt/semgrep/bin/pip install "semgrep==${SEMGREP_VERSION}"
+# njsscan bundles its own Semgrep: isolated for the same reason.
+ARG NJSSCAN_VERSION=1.0.2
+RUN python -m venv /opt/njsscan \
+    && /opt/njsscan/bin/pip install "njsscan==${NJSSCAN_VERSION}"
+
+# Scanner binaries: pinned versions, SHA-256 verified before unpacking.
+COPY docker/install-scanner-binaries.sh /tmp/
+RUN /tmp/install-scanner-binaries.sh /opt/scanners
+
+
+# Node for ESLint and npm audit; Go because gosec type-checks with the toolchain.
+FROM node:22-slim AS node
+RUN npm install -g eslint@9 eslint-plugin-security@3 && npm cache clean --force
+
+FROM golang:1.26-bookworm AS golang
 
 
 FROM python:3.11-slim AS runtime
 
-ENV PATH="/opt/venv/bin:$PATH" \
+ENV PATH="/opt/venv/bin:/opt/scanners:/usr/local/go/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1
 
@@ -43,6 +58,20 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=builder /opt/venv /opt/venv
 COPY --from=builder /opt/semgrep /opt/semgrep
+COPY --from=builder /opt/njsscan /opt/njsscan
+COPY --from=builder /opt/scanners /opt/scanners
+COPY --from=golang /usr/local/go /usr/local/go
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s /opt/njsscan/bin/njsscan /opt/scanners/njsscan \
+    && ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -s ../lib/node_modules/eslint/bin/eslint.js /usr/local/bin/eslint
+# The root filesystem is read-only in compose: vulnerability databases go to
+# the state volume (kept between restarts), build caches to /tmp.
+ENV TRIVY_CACHE_DIR=/var/lib/fortknoxx/cache/trivy \
+    GRYPE_DB_CACHE_DIR=/var/lib/fortknoxx/cache/grype \
+    GOCACHE=/tmp/go-build GOPATH=/tmp/go GOFLAGS=-mod=mod GOTOOLCHAIN=local \
+    NPM_CONFIG_CACHE=/tmp/npm NPM_CONFIG_UPDATE_NOTIFIER=false
 ENV FORTKNOXX_SEMGREP_BIN=/opt/semgrep/bin/semgrep \
     SEMGREP_SEND_METRICS=off
 

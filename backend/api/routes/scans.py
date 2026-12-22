@@ -1,10 +1,7 @@
 """Read-side scan routes (list, get, delete).
 
-Extracted from server.py during Phase 1.5. The mutating endpoint that
-kicks off a new scan (`POST /scans/{repo_id}`) is **not** moved yet —
-it depends on the in-progress scan orchestrator, repo cloner, and
-background-task plumbing. Phase 1.6 will extract those services and
-move the POST handler with them.
+Live scans (DAST, API, recon) and verification also start here; repository
+scans start in ``scan_start.py``.
 """
 
 from __future__ import annotations
@@ -15,11 +12,19 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
-from pydantic import BaseModel, Field
 
 from api import deps
-from engines.triage.evidence_gate import CONFIRMED_QUERY
 from api.schemas import Scan
+from api.schemas.live_scans import (
+    ApiScanRequest,
+    DiffScanRequest,
+    GuardedDastScanRequest,
+    ReconScanRequest,
+    VerifyFindingRequest,
+)
+from auth.permissions import allowed
+from auth.principal import current_principal
+from engines.triage.evidence_gate import CONFIRMED_QUERY
 from services.approvals import ApprovalError, require_approval
 from services.attack_chain import correlate_attack_chains, correlate_repo_attack_graph
 from services.coverage_ledger import build_coverage_ledger
@@ -80,57 +85,6 @@ async def delete_scan(
     await db.quality_issues.delete_many({"scan_id": scan_id})
     await db.compliance_issues.delete_many({"scan_id": scan_id})
     return {"message": "Scan deleted successfully"}
-
-
-class GuardedDastScanRequest(BaseModel):
-    target_url: str | None = None
-    profile: str = "safe"
-    allow_private: bool = False
-    max_crawl_pages: int = Field(default=100, ge=1, le=1000)
-    auth_config: dict[str, Any] | None = None
-    secondary_auth_config: dict[str, Any] | None = None
-    probe_paths: list[str] | None = None
-    enable_zap: bool = False
-    enable_nuclei: bool = False
-    enable_schemathesis: bool = False
-    enable_dom_xss: bool = False
-    enable_nosql: bool = False
-    enable_jwt_tampering: bool = False
-    enable_write_access: bool = False
-    enable_access_suite: bool = False
-    admin_auth_config: dict[str, Any] | None = None
-    nuclei_templates: list[str] | None = None
-    # Required when the registered target is a production environment.
-    authorization_id: str | None = None
-
-
-class VerifyFindingRequest(BaseModel):
-    finding_ids: list[str]
-    verification_mode: str = "non_destructive"
-    environment: str = "staging"
-    authorization_id: str | None = None
-
-
-class DiffScanRequest(BaseModel):
-    branch: str | None = None
-    commit_sha: str | None = None
-    changed_files: list[str] = []
-
-
-class ApiScanRequest(BaseModel):
-    openapi_url: str | None = None
-    target_url: str | None = None
-    allow_private: bool = False
-    auth_config: dict[str, Any] | None = None
-    # A second user: Schemathesis runs once per configured identity.
-    secondary_auth_config: dict[str, Any] | None = None
-    enable_schemathesis: bool = True
-
-
-class ReconScanRequest(BaseModel):
-    target_url: str | None = None
-    templates: list[str] | None = None
-    allow_private: bool = False
 
 
 @router.get("/scans/detail/{scan_id}/coverage")
@@ -221,6 +175,8 @@ async def start_guarded_dast_scan(
         "scan_type": "dast",
         "target_url": verified_url,
         "profile": payload.profile,
+        "changed_files": payload.changed_files,
+        "commit_sha": payload.commit_sha,
         "started_at": datetime.now(UTC).isoformat(),
     }
     await db.scans.insert_one(scan_doc)
@@ -274,6 +230,9 @@ async def _enforce_production_approval(
     registered = repo.get("target_environment")
     if "production" not in {registered, claimed_environment}:
         return
+    principal = current_principal()
+    if principal is not None and not allowed(principal, "dast:run_prod"):
+        raise HTTPException(status_code=403, detail="Permission denied: dast:run_prod")
     try:
         await require_approval(
             db, authorization_id, repo_id=repo["id"], environment="production", action=action

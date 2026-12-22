@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from api import deps
 from auth.api_auth import Principal, require_api_auth
+from auth.permissions import allowed
 from services.approvals import Environment, build_approval, can_approve
 from services.audit_writer import record_audit
 
@@ -33,7 +34,11 @@ class ApprovalCreateRequest(BaseModel):
     ttl_hours: int = Field(default=24, ge=1, le=168)
 
 
-def _require_approver(principal: Principal) -> None:
+def _require_approver(principal: Principal, permission: str = "approval:create") -> None:
+    # Issued tokens: the role decides. Environment tokens are all admins, so
+    # they still have to be named explicitly before they can approve anything.
+    if principal.kind == "api_token" and allowed(principal, permission):
+        return
     if not can_approve(principal.token_id):
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
@@ -89,7 +94,7 @@ async def revoke_approval(
     principal: Principal = Depends(require_api_auth),
     db=Depends(deps.get_db),
 ) -> dict[str, Any]:
-    _require_approver(principal)
+    _require_approver(principal, "approval:revoke")
     approval = await db.approvals.find_one({"id": approval_id}, {"_id": 0})
     if not approval:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Approval not found")

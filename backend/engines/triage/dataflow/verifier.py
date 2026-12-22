@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from . import java_model as m
+from .escaping_context import ESCAPING_REASON, escaping_may_not_hold
 from .java_flow import JavaFlow
 from .values import Taint
 
@@ -116,6 +117,8 @@ def verify_java(
         return Verdict("confirmed", "request data reaches the sink unsanitized")
     if flow.uncertain or worst == Taint.UNKNOWN:
         return Verdict("unknown", "data origin not fully modelled; finding kept")
+    if flow.escaped_sink and escaping_may_not_hold(family, root, source):
+        return Verdict("unknown", ESCAPING_REASON)
     if worst == Taint.CLEAN:
         return Verdict("refuted", f"every sink input is constant or sanitized for {family}")
     if any((path, meth.start_byte) in flow.walked_methods for meth in target):
@@ -135,7 +138,8 @@ def verify_file(
     try:
         if project is not None and adapter.language == "java" and project.has_file(str(p)):
             return adapter.verify(b"", line, family, end_line, project=project, path=str(p))
-        return adapter.verify(p.read_bytes(), line, family, end_line)
+        shared = None if adapter.language == "java" else project  # Java: indexed files only
+        return adapter.verify(p.read_bytes(), line, family, end_line, project=shared, path=str(p))
     except OSError as exc:
         return Verdict("unknown", f"could not read source: {exc.__class__.__name__}")
     except Exception:  # noqa: BLE001 - verifier must never break a scan

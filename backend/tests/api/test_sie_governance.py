@@ -14,6 +14,7 @@ from api.routes import policies as policy_routes
 from api.routes import scans as scan_routes
 from api.routes import triage as triage_routes
 from auth.api_auth import Principal, require_api_auth
+from auth.models import UserRole
 from services.finding_triage import sweep_expired_acceptances
 from tests.api.memdb import MemDB
 
@@ -64,7 +65,7 @@ def as_user(db, monkeypatch):
     client = TestClient(app)
 
     def _as(token_id: str) -> TestClient:
-        app.dependency_overrides[require_api_auth] = lambda: Principal(token_id=token_id)
+        app.dependency_overrides[require_api_auth] = lambda: Principal(token_id=token_id, kind="env_token", role=UserRole.ADMIN)
         return client
 
     return _as

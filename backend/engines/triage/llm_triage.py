@@ -24,7 +24,9 @@ import asyncio
 import json
 import logging
 import re
-from typing import Any, Optional
+from typing import Any
+
+from auth.principal import tenant_key
 
 from .llm_evidence import EVIDENCE_PROMPT, parse_evidence
 
@@ -95,11 +97,11 @@ def _parse_verdict(raw: str) -> dict[str, Any]:
     return parsed
 
 
-async def _cached_verdict(db, fingerprint: str) -> Optional[dict]:
+async def _cached_verdict(db, fingerprint: str) -> dict | None:
     if db is None:
         return None
     try:
-        doc = await db[_CACHE_COLLECTION].find_one({"_id": fingerprint})
+        doc = await db[_CACHE_COLLECTION].find_one({"_id": tenant_key(fingerprint)})
     except Exception as exc:
         logger.debug("triage cache read failed: %s", exc)
         return None
@@ -111,7 +113,7 @@ async def _store_verdict(db, fingerprint: str, payload: dict) -> None:
         return
     try:
         await db[_CACHE_COLLECTION].update_one(
-            {"_id": fingerprint},
+            {"_id": tenant_key(fingerprint)},
             {"$set": payload},
             upsert=True,
         )
@@ -124,7 +126,7 @@ async def _ask_llm(
     finding: dict,
     *,
     provider: str,
-    model: Optional[str],
+    model: str | None,
 ) -> dict[str, Any]:
     """One LLM call. Temperature 0 for cache-friendliness."""
     try:
@@ -148,7 +150,7 @@ async def triage_findings(
     db=None,
     orchestrator=None,
     provider: str = "anthropic",
-    model: Optional[str] = None,
+    model: str | None = None,
     concurrency: int = 4,
 ) -> list[dict]:
     """Annotate each finding with a triage verdict (cached by fingerprint).

@@ -1,0 +1,17 @@
+# Benchmark override: no published ports; only the gateway and the mail
+# catcher join the private benchmark network.
+services:
+  # nginx refuses to start unless the chatbot host resolves; we don't run it (it
+  # needs an LLM key), so the community service answers to that name.
+  crapi-community:
+    networks:
+      default: {aliases: [crapi-chatbot]}
+  crapi-chatbot: {ports: !reset []}
+  crapi-web:
+    ports: !reset []
+    networks: [default, fkx-bench]
+  mailhog:
+    ports: !reset []
+    networks: [default, fkx-bench]
+networks:
+  fkx-bench: {external: true}

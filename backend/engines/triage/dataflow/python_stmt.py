@@ -60,7 +60,7 @@ class StmtMixin:
         in_target = node.start_point[0] <= self.end_row and node.end_point[0] >= self.target_row
         # ``return HttpResponse(x)``: the response-building call is the sink, not the return.
         if self.family == "xss" and in_target and len(self.sink_taints) == recorded:
-            self.sink_taints.append(val.dangerous_for("xss"))
+            self._add_sink([val])
         return False
 
     def _s_raise_statement(self, node: Any) -> bool:
@@ -133,8 +133,9 @@ class StmtMixin:
             for t, item in zip(targets, model.items, strict=True):
                 self.bind(t, item)
         else:
+            piece = val.flat() if model is not None else val.edited()
             for t in targets:
-                self.bind(t, val.flat())
+                self.bind(t, piece)
 
     def _store_subscript(self, target: Any, val: Val) -> None:
         base = self.eval(target.child_by_field_name("value"))
@@ -180,7 +181,12 @@ class StmtMixin:
         ):
             const = old.const + val.const
         merged = combine([old, val])
-        self.env[name] = Val(taint=merged.taint, sanitized_for=merged.sanitized_for, const=const)
+        self.env[name] = Val(
+            taint=merged.taint,
+            sanitized_for=merged.sanitized_for,
+            const=const,
+            has_unknown=merged.has_unknown,
+        )
         if name in self.pinned:
             self.env[name] = join(self.env[name], UNKNOWN)
         return True

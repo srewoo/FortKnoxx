@@ -31,10 +31,9 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-# Single-tenant deployments today: routes don't carry a tenant or
-# actor identity yet. Phase 6 (auth + RBAC) wires real values; until
-# then we tag rows with a stable system identity so the data is
-# usable post-migration without a backfill.
+# The Postgres table keys tenants and actors by UUID, which API tokens don't
+# have; that optional path keeps these placeholders. Mongo, the default,
+# records the real tenant and token handle (see _record_mongo).
 _SYSTEM_TENANT_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
 _SYSTEM_ACTOR_ID = uuid.UUID("00000000-0000-0000-0000-000000000002")
 
@@ -62,7 +61,7 @@ async def record_audit(
     if not _postgres_enabled() and session_factory is None:
         return await _record_mongo(
             action=action, target_type=target_type, target_id=str(target_id), diff=dict(diff or {}),
-            actor_id=actor_id or _SYSTEM_ACTOR_ID, tenant_id=tenant_id or _SYSTEM_TENANT_ID, trace_id=trace_id,
+            actor_id=actor_id, tenant_id=tenant_id, trace_id=trace_id,
         )
 
     try:
@@ -97,18 +96,23 @@ async def record_audit(
         return False
 
 
-async def _record_mongo(*, actor_id: uuid.UUID, tenant_id: uuid.UUID, target_id: str, **fields: Any) -> bool:
+async def _record_mongo(
+    *, actor_id: uuid.UUID | None, tenant_id: uuid.UUID | None, target_id: str, **fields: Any
+) -> bool:
     """Append one event to Mongo ``audit_log``. Nothing updates or deletes these documents."""
     from datetime import datetime
 
     from api import deps
+    from auth.principal import current_principal, current_tenant
 
+    principal = current_principal()
+    actor = str(actor_id) if actor_id else principal.token_id if principal else "system"
     if deps.state.db is None:
         logger.warning("audit skipped (no database bound): action=%s", fields.get("action"))
         return False
     doc = {
-        "_id": str(uuid.uuid4()), "ts": datetime.now(UTC), "tenant_id": str(tenant_id),
-        "actor_id": str(actor_id), "target_id": target_id, **fields,
+        "_id": str(uuid.uuid4()), "ts": datetime.now(UTC), "tenant_id": str(tenant_id) if tenant_id else current_tenant(),
+        "actor_id": actor, "target_id": target_id, **fields,
     }
     try:
         await deps.state.db.audit_log.insert_one(doc)

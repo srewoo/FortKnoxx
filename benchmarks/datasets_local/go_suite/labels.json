@@ -1,0 +1,254 @@
+[
+  {
+    "case_id": "sql_concat_bad",
+    "file": "store/sql_concat_bad.go",
+    "cwe": "CWE-89",
+    "is_vulnerable": true
+  },
+  {
+    "case_id": "sql_concat_good",
+    "file": "store/sql_concat_good.go",
+    "cwe": "CWE-89",
+    "is_vulnerable": false
+  },
+  {
+    "case_id": "sql_sprintf_bad",
+    "file": "store/sql_sprintf_bad.go",
+    "cwe": "CWE-89",
+    "is_vulnerable": true
+  },
+  {
+    "case_id": "sql_sprintf_int_good",
+    "file": "store/sql_sprintf_int_good.go",
+    "cwe": "CWE-89",
+    "is_vulnerable": false
+  },
+  {
+    "case_id": "sql_order_switch_good",
+    "file": "store/sql_order_switch_good.go",
+    "cwe": "CWE-89",
+    "is_vulnerable": false
+  },
+  {
+    "case_id": "sql_order_switch_bad",
+    "file": "store/sql_order_switch_bad.go",
+    "cwe": "CWE-89",
+    "is_vulnerable": true
+  },
+  {
+    "case_id": "sql_loop_const_good",
+    "file": "store/sql_loop_const_good.go",
+    "cwe": "CWE-89",
+    "is_vulnerable": false
+  },
+  {
+    "case_id": "sql_builder_bad",
+    "file": "store/sql_builder_bad.go",
+    "cwe": "CWE-89",
+    "is_vulnerable": true
+  },
+  {
+    "case_id": "sql_placeholders_good",
+    "file": "store/sql_placeholders_good.go",
+    "cwe": "CWE-89",
+    "is_vulnerable": false
+  },
+  {
+    "case_id": "sql_helper_bad",
+    "file": "store/sql_helper_bad.go",
+    "cwe": "CWE-89",
+    "is_vulnerable": true
+  },
+  {
+    "case_id": "sql_helper_good",
+    "file": "store/sql_helper_good.go",
+    "cwe": "CWE-89",
+    "is_vulnerable": false
+  },
+  {
+    "case_id": "cmd_shell_bad",
+    "file": "tools/cmd_shell_bad.go",
+    "cwe": "CWE-78",
+    "is_vulnerable": true
+  },
+  {
+    "case_id": "cmd_const_good",
+    "file": "tools/cmd_const_good.go",
+    "cwe": "CWE-78",
+    "is_vulnerable": false
+  },
+  {
+    "case_id": "cmd_int_good",
+    "file": "tools/cmd_int_good.go",
+    "cwe": "CWE-78",
+    "is_vulnerable": false
+  },
+  {
+    "case_id": "cmd_program_bad",
+    "file": "tools/cmd_program_bad.go",
+    "cwe": "CWE-78",
+    "is_vulnerable": true
+  },
+  {
+    "case_id": "cmd_allowlist_good",
+    "file": "tools/cmd_allowlist_good.go",
+    "cwe": "CWE-78",
+    "is_vulnerable": false
+  },
+  {
+    "case_id": "cmd_args_added_bad",
+    "file": "tools/cmd_args_added_bad.go",
+    "cwe": "CWE-78",
+    "is_vulnerable": true
+  },
+  {
+    "case_id": "cmd_regexp_good",
+    "file": "tools/cmd_regexp_good.go",
+    "cwe": "CWE-78",
+    "is_vulnerable": false
+  },
+  {
+    "case_id": "path_join_bad",
+    "file": "files/path_join_bad.go",
+    "cwe": "CWE-22",
+    "is_vulnerable": true
+  },
+  {
+    "case_id": "path_base_good",
+    "file": "files/path_base_good.go",
+    "cwe": "CWE-22",
+    "is_vulnerable": false
+  },
+  {
+    "case_id": "path_int_good",
+    "file": "files/path_int_good.go",
+    "cwe": "CWE-22",
+    "is_vulnerable": false
+  },
+  {
+    "case_id": "path_servefile_bad",
+    "file": "files/path_servefile_bad.go",
+    "cwe": "CWE-22",
+    "is_vulnerable": true
+  },
+  {
+    "case_id": "path_guard_good",
+    "file": "files/path_guard_good.go",
+    "cwe": "CWE-22",
+    "is_vulnerable": false
+  },
+  {
+    "case_id": "path_base_removeall_bad",
+    "file": "files/path_base_removeall_bad.go",
+    "cwe": "CWE-22",
+    "is_vulnerable": true
+  },
+  {
+    "case_id": "path_const_good",
+    "file": "files/path_const_good.go",
+    "cwe": "CWE-22",
+    "is_vulnerable": false
+  },
+  {
+    "case_id": "path_create_bad",
+    "file": "files/path_create_bad.go",
+    "cwe": "CWE-22",
+    "is_vulnerable": true
+  },
+  {
+    "case_id": "gin_sql_bad",
+    "file": "api/gin_sql_bad.go",
+    "cwe": "CWE-89",
+    "is_vulnerable": true
+  },
+  {
+    "case_id": "gin_sql_good",
+    "file": "api/gin_sql_good.go",
+    "cwe": "CWE-89",
+    "is_vulnerable": false
+  },
+  {
+    "case_id": "gin_bind_bad",
+    "file": "api/gin_bind_bad.go",
+    "cwe": "CWE-89",
+    "is_vulnerable": true
+  },
+  {
+    "case_id": "gin_cmd_bad",
+    "file": "api/gin_cmd_bad.go",
+    "cwe": "CWE-78",
+    "is_vulnerable": true
+  },
+  {
+    "case_id": "gin_path_bad",
+    "file": "api/gin_path_bad.go",
+    "cwe": "CWE-22",
+    "is_vulnerable": true
+  },
+  {
+    "case_id": "gin_path_good",
+    "file": "api/gin_path_good.go",
+    "cwe": "CWE-22",
+    "is_vulnerable": false
+  },
+  {
+    "case_id": "gin_redirect_bad",
+    "file": "api/gin_redirect_bad.go",
+    "cwe": "CWE-601",
+    "is_vulnerable": true
+  },
+  {
+    "case_id": "gin_redirect_good",
+    "file": "api/gin_redirect_good.go",
+    "cwe": "CWE-601",
+    "is_vulnerable": false
+  },
+  {
+    "case_id": "gin_ssrf_bad",
+    "file": "api/gin_ssrf_bad.go",
+    "cwe": "CWE-918",
+    "is_vulnerable": true
+  },
+  {
+    "case_id": "gin_ssrf_good",
+    "file": "api/gin_ssrf_good.go",
+    "cwe": "CWE-918",
+    "is_vulnerable": false
+  },
+  {
+    "case_id": "xss_template_bad",
+    "file": "web/xss_template_bad.go",
+    "cwe": "CWE-79",
+    "is_vulnerable": true
+  },
+  {
+    "case_id": "xss_template_good",
+    "file": "web/xss_template_good.go",
+    "cwe": "CWE-79",
+    "is_vulnerable": false
+  },
+  {
+    "case_id": "xss_fprintf_bad",
+    "file": "web/xss_fprintf_bad.go",
+    "cwe": "CWE-79",
+    "is_vulnerable": true
+  },
+  {
+    "case_id": "xss_attr_bad",
+    "file": "web/xss_attr_bad.go",
+    "cwe": "CWE-79",
+    "is_vulnerable": true
+  },
+  {
+    "case_id": "ssrf_request_bad",
+    "file": "web/ssrf_request_bad.go",
+    "cwe": "CWE-918",
+    "is_vulnerable": true
+  },
+  {
+    "case_id": "ssrf_const_good",
+    "file": "web/ssrf_const_good.go",
+    "cwe": "CWE-918",
+    "is_vulnerable": false
+  }
+]

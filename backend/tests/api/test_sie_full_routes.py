@@ -50,6 +50,7 @@ def sie_client(sie_db):
     api_router.include_router(runner_routes.router)
     app.include_router(api_router)
     app.dependency_overrides[deps.get_db] = lambda: sie_db
+    app.dependency_overrides[deps.get_system_db] = lambda: sie_db
     with TestClient(app) as c:
         yield c
 
@@ -136,7 +137,7 @@ def _enroll(client, zone="internal"):
 
 def _queue_job(db, job_id="job-1", scan_id="s-run", repo_id="r-1"):
     db.scans.docs.append({"id": scan_id, "repo_id": repo_id, "status": "queued", "started_at": "2026-05-04T00:00:00+00:00"})
-    db.scan_jobs.docs.append({"id": job_id, "scan_id": scan_id, "repo_id": repo_id, "status": "queued", "network_zone": "internal"})
+    db.scan_jobs.docs.append({"tenant_id": "default", "id": job_id, "scan_id": scan_id, "repo_id": repo_id, "status": "queued", "network_zone": "internal"})
 
 
 def test_runner_lifecycle_and_data_handling_modes(sie_client, sie_db, runner_env):

@@ -10,7 +10,6 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
-from pymongo import UpdateOne
 
 from api import deps
 from engines.triage.evidence_gate import CONFIRMED_QUERY
@@ -54,16 +53,16 @@ async def prioritize_scan_findings(
     context = repo.get("risk_context") or {}
     findings = await db.vulnerabilities.find({"scan_id": scan_id, **CONFIRMED_QUERY}, {"_id": 0}).to_list(_MAX_FINDINGS)
     ranked = await prioritize(findings, context, db=db)
-    ops = [
-        UpdateOne(
-            {"id": f["id"]},
-            {"$set": {"risk_score": f["risk_score"], "risk_factors": f["risk_factors"], "kev": f["kev"]}},
-        )
-        for f in ranked
-        if f.get("id")
-    ]
-    if ops:
-        await db.vulnerabilities.bulk_write(ops, ordered=False)
+    await db.vulnerabilities.bulk_update(
+        [
+            (
+                {"id": f["id"]},
+                {"$set": {"risk_score": f["risk_score"], "risk_factors": f["risk_factors"], "kev": f["kev"]}},
+            )
+            for f in ranked
+            if f.get("id")
+        ]
+    )
     return {
         "scan_id": scan_id,
         "risk_context": context,

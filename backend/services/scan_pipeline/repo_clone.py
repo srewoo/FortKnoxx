@@ -7,6 +7,8 @@ import os
 import shutil
 import subprocess
 
+from auth.principal import DEFAULT_TENANT, current_tenant
+
 logger = logging.getLogger(__name__)
 
 _FALLBACK_BRANCHES = ("main", "master", "develop", "dev")
@@ -19,7 +21,9 @@ def get_secure_clone_dir(repo_id: str) -> str | None:
     base_dir = os.environ.get("FORTKNOXX_CLONE_DIR", "/tmp/fortknoxx_repos")  # noqa: S108
     if not os.path.exists(base_dir):
         os.makedirs(base_dir, mode=0o700, exist_ok=True)
-    return os.path.join(base_dir, repo_id)
+    # Two tenants can register the same public repository (same provider id).
+    tenant = current_tenant()
+    return os.path.join(base_dir, repo_id if tenant == DEFAULT_TENANT else f"{tenant}__{repo_id}")
 
 
 def _auth_url(repo_url: str, token: str | None) -> str:

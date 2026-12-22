@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from api import deps
 from auth.api_auth import Principal, require_api_auth
+from auth.permissions import allowed
 from services.approvals import ApprovalError, require_approval
 from services.audit_writer import record_audit
 from services.finding_triage import TriageError, TriageStatus, effective_status, plan_transition
@@ -110,6 +111,8 @@ async def update_finding_triage(
     principal: Principal = Depends(require_api_auth),
     db=Depends(deps.get_db),
 ) -> dict[str, Any]:
+    if payload.status == TriageStatus.ACCEPTED_RISK and not allowed(principal, "risk:accept"):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Permission denied: risk:accept")
     finding = await db.vulnerabilities.find_one({"id": finding_id}, {"_id": 0})
     if not finding:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Finding not found")

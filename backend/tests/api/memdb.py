@@ -51,6 +51,9 @@ def matches(doc: dict[str, Any], query: dict[str, Any]) -> bool:
         if key == "$or":
             if not any(matches(doc, sub) for sub in expected):
                 return False
+        elif key == "$and":
+            if not all(matches(doc, sub) for sub in expected):
+                return False
         elif not _cond(_get(doc, key), expected):
             return False
     return True
@@ -197,3 +200,12 @@ async def _bulk_write(self: MemCollection, ops: list[Any], ordered: bool = True)
 
 
 MemCollection.bulk_write = _bulk_write  # type: ignore[attr-defined]
+
+
+async def _bulk_update(self: MemCollection, updates: list[tuple[dict, dict]]) -> None:
+    """TenantCollection's scoped bulk update, for tests that use an unscoped MemDB."""
+    for query, update in updates:
+        await self.update_one(query, update)
+
+
+MemCollection.bulk_update = _bulk_update  # type: ignore[attr-defined]

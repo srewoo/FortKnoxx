@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from . import java_model as m
+from .java_fold import fold_string
 from .values import CLEAN, NO_CONST, TAINTED, UNKNOWN, ListModel, MapModel, Taint, Val, combine, const, join
 
 _ARITH = {
@@ -175,8 +176,8 @@ class ExprMixin:
 
     # --------------------------------------------------------------- arrays
     def _e_array_access(self, node: Any) -> Val:
-        return Val(taint=self.eval(node.child_by_field_name("array")).flat().taint,
-                   sanitized_for=self.eval(node.child_by_field_name("array")).sanitized_for)
+        array = self.eval(node.child_by_field_name("array"))
+        return array.flat().without_structure()
 
     def _e_array_initializer(self, node: Any) -> Val:
         return combine([self.eval(c) for c in node.named_children])
@@ -207,7 +208,7 @@ class ExprMixin:
                 # every field may hold it.
                 return Val(kind=f"local_object:{type_name}", fields=None, taint=combine(args).taint)
             return Val(kind=f"local_object:{type_name}", fields=fields)
-        return combine(args)
+        return combine(args) if type_name in m.PRESERVING_CTORS else combine(args).edited()
 
     def _e_method_invocation(self, node: Any) -> Val:
         name = self.text(node.child_by_field_name("name"))
@@ -244,18 +245,21 @@ class ExprMixin:
         families = m.sanitized_families(name)
         if families:
             base = combine(args) if args else receiver
-            return Val(taint=base.taint, sanitized_for=base.sanitized_for | families)
-        folded = self._fold_string(receiver, name, args)
+            return base.sanitize(families)
+        folded = fold_string(receiver, name, args)
         if folded is not None:
             return folded
         if name in m.RECEIVER_MUTATORS and obj_node is not None and obj_node.type == "identifier" and args:
             var = self.text(obj_node)
             old = self.env.get(var, CLEAN)
             merged = combine([old, *args])
+            if name in m.EDITING_MUTATORS:
+                merged = merged.edited()
             # Keep the receiver's identity (e.g. a response writer stays a writer).
-            self.env[var] = Val(taint=merged.taint, sanitized_for=merged.sanitized_for, kind=old.kind)
+            self.env[var] = merged.without_structure(old.kind)
             return self.env[var]
-        return combine([receiver, *args])
+        out = combine([receiver, *args])
+        return out if name in m.PRESERVING_METHODS else out.edited()
 
     def _container_call(self, recv: Val, name: str, args: list[Val]) -> Val | None:
         c = recv.container
@@ -282,32 +286,7 @@ class ExprMixin:
                 return c.get(key)
         if name in {"size", "isEmpty", "containsKey", "contains", "clear"}:
             return CLEAN
-        return Val(taint=recv.flat().taint, sanitized_for=recv.flat().sanitized_for)
-
-    @staticmethod
-    def _fold_string(recv: Val, name: str, args: list[Val]) -> Val | None:
-        if name not in m.FOLDABLE_STRING_METHODS or recv.const is NO_CONST:
-            return None
-        if any(a.const is NO_CONST for a in args):
-            return None
-        vals = [a.const for a in args]
-        s = recv.const
-        try:
-            if name == "charAt":
-                return const(str(s)[vals[0]])
-            if name == "substring":
-                return const(str(s)[vals[0]:vals[1]] if len(vals) > 1 else str(s)[vals[0]:])
-            if name in {"toUpperCase", "toLowerCase", "trim", "toString"}:
-                return const({"toUpperCase": str.upper, "toLowerCase": str.lower, "trim": str.strip}.get(name, str)(str(s)))
-            if name == "length":
-                return const(len(str(s)))
-            if name == "equals":
-                return const(s == vals[0])
-            if name == "concat":
-                return const(f"{s}{vals[0]}")
-        except (IndexError, TypeError):
-            return None
-        return None
+        return recv.flat().without_structure()
 
     def has_local_class(self, name: str) -> bool:  # pragma: no cover - host class
         return False

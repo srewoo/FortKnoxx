@@ -69,7 +69,7 @@ jobs:
       - name: Mypy (lenient — see pyproject.toml)
         run: |
           pip install "mypy>=1.13" "types-requests" "pydantic>=2.0"
-          mypy --config-file pyproject.toml api services llm db_client
+          mypy --config-file pyproject.toml api services llm db_client auth
 
       - name: Pytest (full suite + coverage floor)
         # Was a hand-picked list of 7 files; the other ~1,200 tests never ran in CI.

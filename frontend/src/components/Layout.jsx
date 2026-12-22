@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import { FileCode, HelpCircle, Settings } from "lucide-react";
+import { Can } from "@/lib/auth";
 
 export default function Layout({ children }) {
   return (
@@ -18,9 +19,11 @@ export default function Layout({ children }) {
               <Link to="/" className="text-sm font-medium hover:text-primary transition-colors" data-testid="nav-dashboard">
                 Dashboard
               </Link>
-              <Link to="/add-repository" className="text-sm font-medium hover:text-primary transition-colors" data-testid="nav-add-repo">
-                Add Repository
-              </Link>
+              <Can permission="repo:create">
+                <Link to="/add-repository" className="text-sm font-medium hover:text-primary transition-colors" data-testid="nav-add-repo">
+                  Add Repository
+                </Link>
+              </Can>
               <a href="/help.html" target="_blank" rel="noopener noreferrer" className="text-sm font-medium hover:text-primary transition-colors flex items-center gap-1" data-testid="nav-help">
                 <HelpCircle className="h-5 w-5" />
                 Help
@@ -29,9 +32,11 @@ export default function Layout({ children }) {
                 <FileCode className="h-5 w-5" />
                 API Docs
               </a>
-              <Link to="/settings" className="text-sm font-medium hover:text-primary transition-colors" data-testid="nav-settings">
-                <Settings className="h-5 w-5" />
-              </Link>
+              <Can permission="settings:view">
+                <Link to="/settings" className="text-sm font-medium hover:text-primary transition-colors" data-testid="nav-settings">
+                  <Settings className="h-5 w-5" />
+                </Link>
+              </Can>
             </nav>
           </div>
         </div>

@@ -2,6 +2,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CardContent } from "@/components/ui/card";
 import { GitBranch, Trash2 } from "lucide-react";
+import { Can } from "@/lib/auth";
 
 export default function RepositoryListRow({ deleteRepository, getSeverityColor, repo }) {
   return (
@@ -41,15 +42,17 @@ export default function RepositoryListRow({ deleteRepository, getSeverityColor, 
           {repo.scan_status}
         </Badge>
 
-        <Button
-          variant="ghost"
-          size="icon"
-          className="text-muted-foreground hover:text-destructive h-8 w-8 flex-shrink-0"
-          onClick={(e) => deleteRepository(e, repo.id, repo.name)}
-          data-testid={`delete-repo-${repo.id}`}
-        >
-          <Trash2 className="h-4 w-4" />
-        </Button>
+        <Can permission="repo:delete">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="text-muted-foreground hover:text-destructive h-8 w-8 flex-shrink-0"
+            onClick={(e) => deleteRepository(e, repo.id, repo.name)}
+            data-testid={`delete-repo-${repo.id}`}
+          >
+            <Trash2 className="h-4 w-4" />
+          </Button>
+        </Can>
       </div>
     </CardContent>
   );

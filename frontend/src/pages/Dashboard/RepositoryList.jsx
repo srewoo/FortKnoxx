@@ -2,6 +2,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Shield } from "lucide-react";
 import RepositoryCard from "./RepositoryCard";
+import { Can } from "@/lib/auth";
 
 export default function RepositoryList({ deleteRepository, getSeverityColor, loading, navigate, repositories, viewMode }) {
   return (
@@ -26,9 +27,11 @@ export default function RepositoryList({ deleteRepository, getSeverityColor, loa
             <Shield className="h-24 w-24 text-muted-foreground mb-4" />
             <h3 className="text-2xl font-semibold mb-2">No repositories yet</h3>
             <p className="text-muted-foreground mb-6">Add your first repository to start scanning</p>
-            <Button onClick={() => navigate("/add-repository")} data-testid="empty-add-repo-btn">
-              Add Repository
-            </Button>
+            <Can permission="repo:create">
+              <Button onClick={() => navigate("/add-repository")} data-testid="empty-add-repo-btn">
+                Add Repository
+              </Button>
+            </Can>
           </CardContent>
         </Card>
       ) : (

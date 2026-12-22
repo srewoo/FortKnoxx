@@ -13,7 +13,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
-from auth.api_auth import SESSION_COOKIE, Principal, require_api_auth, verify_token
+from auth.api_auth import SESSION_COOKIE, Principal, require_api_auth, resolve_token
+from auth.permissions import permissions_of
 
 public_router = APIRouter(tags=["auth"])
 router = APIRouter(tags=["auth"])
@@ -35,7 +36,7 @@ def _cookie_secure(request: Request) -> bool:
 
 @public_router.post("/auth/session", status_code=status.HTTP_204_NO_CONTENT)
 async def create_session(payload: SessionRequest, request: Request, response: Response) -> Response:
-    if verify_token(payload.token) is None:
+    if await resolve_token(payload.token) is None:
         # Generic message: never reveal whether a token exists.
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
     response.set_cookie(
@@ -60,4 +61,13 @@ async def delete_session(response: Response) -> Response:
 
 @router.get("/auth/me")
 async def whoami(principal: Principal = Depends(require_api_auth)) -> dict[str, Any]:
-    return {"authenticated": True, "token_id": principal.token_id, "kind": principal.kind}
+    return {
+        "authenticated": True,
+        "token_id": principal.token_id,
+        "kind": principal.kind,
+        "tenant_id": principal.tenant_id,
+        "role": principal.role.value,
+        # null = every repository of the tenant
+        "repo_ids": sorted(principal.repo_ids) if principal.restricted else None,
+        "permissions": permissions_of(principal),
+    }

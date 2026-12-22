@@ -12,7 +12,7 @@ Three-valued taint so the verifier can *fail open*:
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import IntEnum
 from typing import Any
 
@@ -105,22 +105,48 @@ class Val:
     container: MapModel | ListModel | None = None
     kind: str | None = None  # e.g. "request", "local_object:<Class>"
     fields: dict[str, Val] | None = None  # field state of a local_object
+    # An UNKNOWN part was merged in. A sanitizer proves only the tainted part
+    # safe, so such a value can never be CLEAN for any family.
+    has_unknown: bool = False
 
     def dangerous_for(self, family: str) -> Taint:
         """Taint as seen by a sink of ``family`` (sanitizers are per-family)."""
         base = self.taint
         if base == Taint.TAINTED and family in self.sanitized_for:
-            base = Taint.CLEAN
+            base = Taint.UNKNOWN if self.has_unknown else Taint.CLEAN
         if self.container is not None:
             base = Taint(max(base, self.container.get(NO_CONST).dangerous_for(family)))
         return base
+
+    def sanitize(self, families: frozenset[str]) -> Val:
+        """This whole value passed through a sanitizer for ``families``.
+
+        It covers unknown parts too, but only for its own families: anything
+        sanitised before an unknown part was mixed in stays unproven.
+        """
+        kept = frozenset() if self.has_unknown else self.sanitized_for
+        return Val(taint=self.taint, sanitized_for=kept | families)
+
+    def without_structure(self, kind: str | None = None) -> Val:
+        """Same taint and sanitizers, but no constant, container or fields."""
+        return Val(taint=self.taint, sanitized_for=self.sanitized_for, kind=kind, has_unknown=self.has_unknown)
+
+    def edited(self) -> Val:
+        """Characters were removed, replaced or split off: that can undo the
+        escaping, so a sanitizer applied earlier proves nothing any more."""
+        flat = self.flat()
+        return replace(flat, has_unknown=True) if flat.sanitized_for else flat
 
     def flat(self) -> Val:
         """Collapse container contents into the value's own taint."""
         if self.container is None:
             return self
         inner = self.container.get(NO_CONST)
-        return combine([Val(taint=self.taint, sanitized_for=self.sanitized_for), inner])
+        return combine([self.without_structure(), inner])
+
+
+def _unknown_inside(*values: Val) -> bool:
+    return any(v.has_unknown or v.taint == Taint.UNKNOWN for v in values)
 
 
 CLEAN = Val()
@@ -155,6 +181,7 @@ def join(a: Val, b: Val) -> Val:
         container=container,
         kind=a.kind if a.kind == b.kind else None,
         fields=_join_fields(a.fields, b.fields) if a.kind == b.kind else None,
+        has_unknown=_unknown_inside(a, b),
     )
 
 
@@ -180,4 +207,4 @@ def combine(values: list[Val]) -> Val:
     taint = Taint(max([v.taint for v in flat] + [Taint.CLEAN]))
     tainted = [v.sanitized_for for v in flat if v.taint == Taint.TAINTED]
     sanitized = frozenset.intersection(*tainted) if tainted else frozenset()
-    return Val(taint=taint, sanitized_for=sanitized)
+    return Val(taint=taint, sanitized_for=sanitized, has_unknown=_unknown_inside(*flat))

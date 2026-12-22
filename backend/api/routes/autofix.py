@@ -13,7 +13,8 @@ Both endpoints can coexist; this one is additive.
 from __future__ import annotations
 
 import logging
-import os
+import shutil
+import uuid
 from dataclasses import asdict
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -21,6 +22,7 @@ from pydantic import BaseModel
 
 from api import deps
 from services.autofix import generate_autofix
+from services.scan_pipeline import clone_repository
 
 router = APIRouter(tags=["autofix"])
 logger = logging.getLogger(__name__)
@@ -28,7 +30,9 @@ logger = logging.getLogger(__name__)
 
 class AutofixRequest(BaseModel):
     vulnerability_id: str
-    repo_path: str | None = None
+    # Removed: a caller could point this at any directory on the server and have
+    # its files sent to the LLM. The server now makes its own checkout.
+    repo_path: None = None
     provider: str | None = None
     model: str | None = None
 
@@ -46,30 +50,25 @@ async def create_autofix(
     finding = await db.vulnerabilities.find_one({"id": payload.vulnerability_id}, {"_id": 0})
     if not finding:
         raise HTTPException(status_code=404, detail="Vulnerability not found")
+    repo = await db.repositories.find_one({"id": finding.get("repo_id")}, {"_id": 0})
+    if not repo:
+        raise HTTPException(status_code=404, detail="Repository not found")
 
-    repo_path = payload.repo_path or _infer_repo_path(finding)
-    if not repo_path or not os.path.isdir(repo_path):
-        raise HTTPException(
-            status_code=400,
-            detail="repo_path is required and must point to a checked-out repo",
-        )
-
-    result = await generate_autofix(
-        finding,
-        repo_path=repo_path,
-        db=db,
-        orchestrator=orchestrator,
-        provider=payload.provider,
-        model=payload.model,
+    # Scans delete their checkout, so clone again under a name no scan uses.
+    checkout = await clone_repository(
+        repo["url"], repo.get("access_token"), repo.get("branch"), f"{repo['id']}-fix-{uuid.uuid4().hex[:8]}"
     )
+    if not checkout:
+        raise HTTPException(status_code=502, detail="Failed to clone repository")
+    try:
+        result = await generate_autofix(
+            finding,
+            repo_path=checkout,
+            db=db,
+            orchestrator=orchestrator,
+            provider=payload.provider,
+            model=payload.model,
+        )
+    finally:
+        shutil.rmtree(checkout, ignore_errors=True)
     return asdict(result)
-
-
-def _infer_repo_path(finding: dict) -> str | None:
-    """Best-effort: scans clone repos under /tmp/fortknoxx_repos/{repo_id}.
-    If the finding carries a ``repo_id`` and that path exists, use it."""
-    repo_id = finding.get("repo_id")
-    if not repo_id:
-        return None
-    candidate = f"/tmp/fortknoxx_repos/{repo_id}"
-    return candidate if os.path.isdir(candidate) else None

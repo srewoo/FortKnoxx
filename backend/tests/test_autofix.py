@@ -226,3 +226,28 @@ def test_generate_autofix_attaches_poc_linter_warnings(tmp_path):
         repo_path=str(tmp_path), orchestrator=SimpleNamespace(generate_completion=fake_completion),
     ))
     assert {w["rule"] for w in result.safety_warnings} == {"pipe-to-shell", "foreign-host"}
+
+
+def test_finding_paths_cannot_leave_the_checkout(tmp_path):
+    from services.autofix import _file_hash, _inside, _read_excerpt
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (tmp_path / "secret.txt").write_text("other tenant")
+    (repo / "link.txt").symlink_to(tmp_path / "secret.txt")
+    (repo / "ok.py").write_text("x = 1\n")
+    for path in ("../secret.txt", "link.txt", "/../secret.txt"):
+        assert _read_excerpt(str(repo), path, 1) == ""
+        assert _file_hash(_inside(str(repo), path)) == "missing"
+    assert "x = 1" in _read_excerpt(str(repo), "ok.py", 1)
+
+
+def test_cache_ids_are_separate_per_tenant():
+    from auth.principal import Principal, reset_current_principal, set_current_principal, tenant_key
+
+    assert tenant_key("fp") == "fp"  # existing single-tenant caches stay valid
+    token = set_current_principal(Principal("t", tenant_id="acme"))
+    try:
+        assert tenant_key("fp") == "acme:fp"
+    finally:
+        reset_current_principal(token)

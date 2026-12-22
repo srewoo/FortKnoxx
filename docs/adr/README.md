@@ -27,6 +27,7 @@ and the reasoning behind it. We follow the framework in CLAUDE.md §17:
 | 013 | Accepted | Archive the zero-day ML engine                             |
 | 014 | Accepted | Product focus and feature tiers                            |
 | 015 | Proposed | One datastore (MongoDB) until Postgres has a real job      |
+| 016 | Accepted | Tenancy and access control enforced centrally              |
 
 ## How to add a new ADR
 

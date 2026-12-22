@@ -112,3 +112,14 @@ def test_context_engine_learns_ownership_with_two_identities():
     engine.finalize()
     owned = engine.owned("alice")
     assert len(owned) == 1 and owned[0].rid == "10" and owned[0].basis == "created_by"
+
+
+def test_should_flag_a_removed_ownership_check_as_widened_access():
+    """Task 3.4 acceptance: same routes, one ownership check removed."""
+    from services.access_matrix import build_cells, diff_cells
+
+    approved = build_cells(_run(FakeApp())["observations"])
+    assert approved["GET /api/Notes/{id}"]["other_user"] == "denied"
+    after = build_cells(_run(FakeApp("bola_read"))["observations"])
+    widened = diff_cells(approved, after)["widened"]
+    assert ("GET /api/Notes/{id}", "other_user") in {(c["endpoint"], c["role"]) for c in widened}

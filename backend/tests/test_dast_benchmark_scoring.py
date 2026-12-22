@@ -25,39 +25,51 @@ def test_ground_truth_is_well_formed():
     doc = yaml.safe_load(TRUTH.read_text())
     assert set(doc) >= {"juice_shop", "nodegoat", "vampi", "crapi"}
     for app, spec in doc.items():
-        assert spec.get("identities"), f"{app}: no identities"
-        cases = spec.get("tier_a", []) + spec.get("tier_b", [])
-        assert cases, f"{app}: no cases"
+        cases = spec["tier_a"] + spec["tier_b"]
+        assert len({c["id"] for c in cases}) == len(cases), f"{app}: duplicate case id"
         for case in cases:
-            assert case.get("id") and case.get("title"), f"{app}: case missing id/title"
-            assert isinstance(case.get("maps_to"), list) and case["maps_to"], f"{app}: {case.get('id')} no maps_to"
+            assert case.get("route"), f"{app}/{case['id']}: no route"
+            assert case.get("maps_to") or case.get("cwe"), f"{app}/{case['id']}: nothing can match it"
+    # The plan's targets are out of 16 and 6; a shorter list would inflate recall.
+    assert len(doc["juice_shop"]["tier_b"]) == 16
+    assert len(doc["nodegoat"]["tier_b"]) == 6
+    assert doc["nodegoat"]["held_out"] and doc["crapi"]["held_out"]
 
 
-def test_scorer_counts_only_confirmed_main_list_findings():
+def _f(method, path, **kw):
+    return {"method": method, "file_path": path, "proof_outcome": "confirmed", **kw}
+
+
+def test_recall_needs_the_right_route_and_weakness():
     score = _load_scorer()
-    findings = [
-        {"test_id": "FK-BL001", "method": "GET", "file_path": "/rest/basket/{id}",
-         "proof_outcome": "confirmed", "runtime_verified": True},
-        {"test_id": "FK-BL005", "method": "PUT", "file_path": "/api/Products/{id}",
-         "proof_outcome": "confirmed", "runtime_verified": True},
-        {"test_id": "FK-BL012", "proof_outcome": "likely", "triage_tier": "needs_review"},  # not main list
-        {"test_id": "FK-MA001", "method": "POST", "file_path": "/api/Feedbacks",
-         "proof_outcome": "confirmed", "runtime_verified": True},
-    ]
-    result = score.score("juice_shop", findings)
-    # Route-scoped: basket-access (BL001), product-tamper (BL005 on /Products), feedback (MA001).
-    # The BL005 finding does NOT also credit basket-item-tamper or forged-review (different routes).
-    assert result["tier_b_recall"] == "3/6"
-    assert result["main_list_precision"] == 1.0
-    assert result["confirmed_findings"] == 3
+    result = score.score("juice_shop", [
+        _f("GET", "/rest/basket/{id}", test_id="FK-BL001", cwe="CWE-639"),
+        _f("PUT", "http://app:3000/api/Products/7", test_id="FK-BL005", cwe="CWE-639"),
+        _f("GET", "/rest/basket/3", cwe="CWE-79", title="unrelated"),
+    ])
+    # The BL005 on /Products does not also credit basket-item-tamper or forged-review.
+    assert result["tier_b"]["hit"] == ["basket-access", "product-tamper"]
+    assert result["tier_b"]["score"] == "2/16"
 
 
-def test_scorer_reports_unmatched_expected():
+def test_needs_review_findings_do_not_count():
     score = _load_scorer()
-    result = score.score("nodegoat", [{"test_id": "FK-BL002", "method": "GET",
-                                       "file_path": "/allocations/{userId}", "proof_outcome": "confirmed"}])
-    assert result["tier_b_recall"] == "1/2"
-    assert "FK-BL010" in result["unmatched_expected"]
+    lead = _f("GET", "/rest/basket/{id}", test_id="FK-BL001", cwe="CWE-639", triage_tier="needs_review")
+    likely = {**_f("GET", "/rest/basket/{id}", test_id="FK-BL001"), "proof_outcome": "likely"}
+    result = score.score("juice_shop", [lead, likely])
+    assert result["tier_b"]["score"] == "0/16" and result["main_list"]["findings"] == 0
+
+
+def test_precision_counts_unvouched_findings_against_the_run_and_collapses_duplicates():
+    score = _load_scorer()
+    real = _f("GET", "/rest/basket/{id}", test_id="FK-BL001", cwe="CWE-639")
+    result = score.score("juice_shop", [
+        real, dict(real),
+        {"file_path": "http://app:3000", "cwe": "CWE-693", "title": "Missing CSP"},
+        {"file_path": "/nowhere", "cwe": "CWE-89", "title": "bogus"},
+    ])
+    assert result["main_list"] == {"findings": 4, "distinct": 3, "true": 1, "hardening": 1, "unmatched": 1}
+    assert result["precision_strict"] == 0.333 and result["precision_with_hardening"] == 0.667
 
 
 def test_scorer_rejects_unknown_app():

@@ -19,7 +19,9 @@ Shipped on top of the v1.0 scanner platform:
 | **Two-tier scan model** | `?tier=fast\|deep\|auto` — secs for PR builds, minutes for nightlies | [`docs/scan-tiers.md`](docs/scan-tiers.md) |
 | **LLM autofix** | Returns *unified diffs* validated by `git apply --check`, cached per `(fingerprint, file_hash)`, Ollama fallback | [`docs/autofix.md`](docs/autofix.md) |
 | **API authentication** | Every `/api` route requires a token (Bearer or HttpOnly session cookie); per-runner tokens for local runners; CORS allowlist | [Auth](#auth) |
-| **Dataflow verifier + detector** | Java and Python engines that refute provably-safe SAST findings (fail open); the Java detector also finds cross-method/file taint flows Semgrep OSS can't | [`backend/engines/triage/dataflow/`](backend/engines/triage/dataflow/) |
+| **Dataflow verifier + detector** | Java, Python, JS/TS and Go engines that refute provably-safe SAST findings (fail open); the Java detector also finds cross-method/file taint flows Semgrep OSS can't | [`backend/engines/triage/dataflow/`](backend/engines/triage/dataflow/) |
+| **Tenants, roles, scoped tokens** | Every route has a declared permission (default deny); the database handle itself is limited to the caller's tenant and repositories | [`ADR-016`](docs/adr/ADR-016-multi-tenancy-and-rbac.md) |
+| **Access matrix gate** | Records which role can call what, per scan; widening against an approved baseline fails the release gate | [`docs/access-matrix.md`](docs/access-matrix.md) |
 | **Scanner contracts** | Every default-on wrapper is tested nightly against a known-vulnerable fixture with the real tool; core scanners are re-checked at runtime and a silent zero marks the scan PARTIAL | [`docs/scanner-contracts.md`](docs/scanner-contracts.md) |
 | **Benchmark harness** | `make benchmark` against OWASP Benchmark / NIST Juliet / SecurityEval → precision / recall / F1 / Youden | [`docs/benchmarks/latest.md`](docs/benchmarks/latest.md) |
 | **Risk + trends + owners** | EPSS-weighted risk score, `git blame` owner attribution, trend dashboard, SOC2/PCI evidence ZIP | [`docs/reporting.md`](docs/reporting.md) |
@@ -62,10 +64,14 @@ vulnerabilities that raw Semgrep had found (checked per case on every run).
 * SecurityEval has no safe samples, so it measures recall only. New Python
   rules were noise-checked on ~260K lines of Flask/Werkzeug/Jinja/Django/
   FastAPI/Requests code: 9 hits, 3 of them real.
-* The dataflow verifier covers Java and Python (Python added 2026-12-22,
+* The dataflow verifier covers Java, Python, JavaScript/TypeScript and Go
+  (the last three added 2026-12-22;
   zero true positives suppressed on SecurityEval, but SecurityEval has no safe
-  samples so its precision gain is unmeasured). JS/Go precision rests on the
-  scanners' own rules.
+  samples so its precision gain is unmeasured). On Juice Shop and NodeGoat
+  the JS/TS verifier refuted none of Semgrep's findings, so precision there is
+  unchanged. The Go numbers come from a suite we wrote ourselves
+  ([`docs/benchmarks/go-suite.md`](docs/benchmarks/go-suite.md)): a
+  regression signal, not an independent measure.
 
 #### Real web applications (end-to-end through the API)
 
@@ -162,9 +168,9 @@ carries a tier in `backend/engines/feature_tiers.py`:
 - Semgrep (25 registry packs + FortKnoxx custom taint packs for Java and
   Python web apps) + Bandit + Gosec, run from one shared config
   (`backend/engines/sast_config.py`) used by both production and the benchmark.
-- Every Java and Python injection / XSS / path-traversal / SSRF finding is
+- Every Java, Python, JS/TS and Go injection / XSS / path-traversal / SSRF finding is
   re-checked by an intraprocedural **dataflow verifier** (`backend/engines/triage/dataflow/`;
-  per-language switches `FORTKNOXX_DATAFLOW_VERIFY_JAVA=0` / `_PYTHON=0`):
+  per-language switches `FORTKNOXX_DATAFLOW_VERIFY_JAVA=0` / `_PYTHON` / `_JS` / `_GO`):
   constant folding, dead-branch elimination, map/list slot tracking,
   per-weakness sanitizers, same-file helper calls. Provably safe findings move
   to `suppressed_findings` with a reason (auditable, never deleted); anything
@@ -738,8 +744,17 @@ endpoints (which use per-runner tokens).
 Authorization: Bearer <token>    # CLI / CI / MCP clients
 POST   /api/auth/session         # {"token": "..."} → HttpOnly session cookie (browser UI)
 DELETE /api/auth/session         # sign out
-GET    /api/auth/me              # who am I (token handle, never the token)
+GET    /api/auth/me              # who am I: tenant, role, repositories, permissions
+GET    /api/tokens               # admin: issued tokens (never the secret)
+POST   /api/tokens               # {"name","role","repo_ids","kind","scopes","ttl_days"} → secret shown once
+POST   /api/tokens/{id}/revoke
+GET    /api/tenants              # operator tenant's admins only; POST creates one + its first admin token
 ```
+
+Roles: `admin`, `security_lead` (all repositories), `developer`, `auditor`
+(assigned repositories only). `kind: mcp` tokens can never approve, accept
+risk or read secrets. Tokens set through environment variables are admins of
+the `default` tenant, except `FORTKNOXX_PAT`, which is an agent token.
 
 ### Repositories + scans
 
@@ -767,7 +782,7 @@ GET  /api/trends/owners?repo_id=…                       # v1.1
 
 ```
 POST /api/autofix                                       # v1.1
-{ "vulnerability_id": "…", "repo_path": "/tmp/fortknoxx_repos/<id>" }
+{ "vulnerability_id": "…" }                             # the server makes its own checkout
 ```
 
 ### Settings
@@ -777,7 +792,7 @@ GET  /api/settings
 POST /api/settings/api-keys
 GET  /api/settings/scanners        # installed binaries
 GET  /api/settings/scanners/config
-PUT  /api/settings/scanners/config
+PUT  /api/settings/scanners
 ```
 
 Full Swagger UI: **http://localhost:8000/docs**

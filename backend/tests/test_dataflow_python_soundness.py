@@ -114,3 +114,44 @@ def test_vulnerable_code_is_never_refuted(name):
     source, line, family = VULNERABLE[name]
     verdict = verify_python(source.encode(), line, family)
     assert verdict.status != "refuted", f"{name}: {verdict.reason}"
+
+
+MIXED = REQ + "import html, shlex, os\n"
+# An unknown value next to a sanitised one: the sanitizer says nothing about the
+# unknown part. All of these used to come back "refuted" (hidden from the report).
+UNKNOWN_BESIDE_SANITISED = {
+    "concat": ("def f():\n    return HttpResponse(banner() + html.escape(request.args['q']))\n", 4, "xss"),
+    "fstring": ("def f():\n    os.system(f\"{prog()} {shlex.quote(request.args['q'])}\")\n", 4, CMD),
+    "variable": (
+        "def f():\n    s = shlex.quote(request.args['q'])\n    s = cfg() + s\n    os.system(s)\n",
+        6,
+        CMD,
+    ),
+    "branch": (
+        "def f(z):\n    s = shlex.quote(request.args['q'])\n    if z:\n        s = cfg()\n    os.system('ls ' + s)\n",
+        7,
+        CMD,
+    ),
+    "join": (
+        "def f():\n    p = [cfg(), shlex.quote(request.args['q'])]\n    os.system(' '.join(p))\n",
+        5,
+        CMD,
+    ),
+    "format": ("def f():\n    os.system('{} {}'.format(cfg(), shlex.quote(request.args['q'])))\n", 4, CMD),
+    "augmented": (
+        "def f():\n    s = shlex.quote(request.args['q'])\n    s += cfg()\n    os.system(s)\n",
+        6,
+        CMD,
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(UNKNOWN_BESIDE_SANITISED))
+def test_unknown_beside_a_sanitised_value_is_kept(name):
+    body, line, family = UNKNOWN_BESIDE_SANITISED[name]
+    assert verify_python((MIXED + body).encode(), line, family).status == "unknown"
+
+
+def test_sanitiser_over_the_whole_mixed_value_still_refutes():
+    source = MIXED + "def f():\n    os.system('ls ' + shlex.quote(cfg() + request.args['q']))\n"
+    assert verify_python(source.encode(), 4, CMD).status == "refuted"

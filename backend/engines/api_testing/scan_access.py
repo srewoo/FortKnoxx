@@ -18,6 +18,7 @@ from engines.api_testing.access_runner import AccessRunConfig, run_access_tests
 from engines.api_testing.data_exposure import DataExposureObserver
 from engines.api_testing.http import add_observer
 from engines.api_testing.ledger import attack_context
+from services.access_matrix import build_cells, store_matrix
 from services.api_catalog import known_routes
 
 logger = logging.getLogger(__name__)
@@ -37,6 +38,15 @@ class _ExposureAdapter:
         return self.inner.findings()
 
 
+async def _routes_in_scope(db: Any, repo_id: str, scan: dict[str, Any]) -> list[tuple[str, str]]:
+    """All known routes, or for a PR scan only those defined in the changed files."""
+    changed = set(scan.get("changed_files") or ())
+    if not changed:
+        return await known_routes(db, repo_id)
+    docs = await db.api_code_routes.find({"repo_id": repo_id}, {"_id": 0}).to_list(10_000)
+    return [(d["method"], d["template"]) for d in docs if d.get("file") in changed]
+
+
 async def run_access_suite(
     db: Any,
     *,
@@ -53,7 +63,8 @@ async def run_access_suite(
     """Returns ``{"findings": [...], "summary": {...}}`` or an empty result when it cannot run."""
     if not (primary_auth and secondary_auth):
         return {"findings": [], "summary": {"skipped": "needs two identities"}}
-    routes = await known_routes(db, repo_id)
+    scan = await db.scans.find_one({"id": scan_id}, {"_id": 0}) or {}
+    routes = await _routes_in_scope(db, repo_id, scan)
     if not routes:
         return {"findings": [], "summary": {"skipped": "no known routes"}}
 
@@ -63,6 +74,10 @@ async def run_access_suite(
                           secondary_auth=secondary_auth, admin_auth=admin_auth, is_production=is_production)
     with attack_context("authz_read"):
         result = await run_access_tests(cfg, http_client)
+    await store_matrix(
+        db, repo_id=repo_id, scan_id=scan_id, cells=build_cells(result["observations"]),
+        commit_sha=scan.get("commit_sha"), partial=bool(scan.get("changed_files")),
+    )
 
     findings = result["findings"] + exposure.findings()
     findings += _policy_findings(repo_path, findings)

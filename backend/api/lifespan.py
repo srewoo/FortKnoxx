@@ -39,16 +39,21 @@ def create_mongo() -> tuple[Any, Any]:
 
 
 async def _bind_services(client: Any, db: Any) -> None:
+    from db_client.tenant_scope import TenantDatabase
     from engines.api_testing.indexes import ensure_api_testing_indexes
-    from llm.orchestrator import LLMOrchestrator
+    from llm.tenant_orchestrator import TenantOrchestrator
     from secrets_vault.encryption import encryption_service
+    from services.tenancy import migrate
     from settings.git_integration import git_integration_service
     from settings.manager import settings_manager
 
     await ensure_api_testing_indexes(db)
+    await migrate(db)
     await db.audit_log.create_index([("tenant_id", 1), ("ts", -1)])
+    # Long-lived services see the database as whoever is calling at that moment.
+    scoped = TenantDatabase(db)
     for service in (settings_manager, git_integration_service):
-        service.set_db(db)
+        service.set_db(scoped)
         service.set_encryption(encryption_service)
     deps.bind(
         db=db,
@@ -57,7 +62,7 @@ async def _bind_services(client: Any, db: Any) -> None:
         git_integration_service=git_integration_service,
         encryption_service=encryption_service,
         # One shared orchestrator for autofix, triage and fix recommendations.
-        llm_orchestrator=LLMOrchestrator(db=db, settings_manager=settings_manager),
+        llm_orchestrator=TenantOrchestrator(db=scoped, settings_manager=settings_manager),
     )
 
 
