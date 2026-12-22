@@ -32,7 +32,10 @@ from fastapi import HTTPException, Request, status
 logger = logging.getLogger(__name__)
 
 SESSION_COOKIE = "fk_session"
-TOKEN_FILE = Path(__file__).resolve().parents[1] / ".fortknoxx_admin_token"
+# FORTKNOXX_STATE_DIR lets a read-only container keep the generated token on a volume.
+TOKEN_FILE = (
+    Path(os.environ["FORTKNOXX_STATE_DIR"]) if os.environ.get("FORTKNOXX_STATE_DIR") else Path(__file__).resolve().parents[1]
+) / ".fortknoxx_admin_token"
 
 
 def hash_token(token: str) -> str:

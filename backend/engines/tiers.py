@@ -48,7 +48,6 @@ FAST_SCANNERS: frozenset[str] = frozenset({
 
 # Heavy / slow / network-bound scanners — DEEP-only.
 DEEP_ONLY_SCANNERS: frozenset[str] = frozenset({
-    "enable_zero_day_detector",      # ML model load
     "enable_business_logic_scanner",  # runtime testing
     "enable_llm_security_scanner",    # LLM API calls
     "enable_auth_scanner",            # runtime auth flow probing

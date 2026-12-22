@@ -15,7 +15,6 @@ logger = logging.getLogger(__name__)
 
 class ScannerType(str, Enum):
     """Available scanner types"""
-    ZERO_DAY = "zero_day"
     BUSINESS_LOGIC = "business_logic"
     LLM_SECURITY = "llm_security"
     AUTH_SCANNER = "auth_scanner"
@@ -33,7 +32,6 @@ class UnifiedScanConfig:
     language: Optional[str] = None
 
     # Scanner toggles
-    enable_zero_day: bool = True
     enable_business_logic: bool = True
     enable_llm_security: bool = True
     enable_auth_scanner: bool = True
@@ -69,7 +67,6 @@ class UnifiedScanResult:
     low_count: int = 0
 
     # Results by scanner (raw format)
-    zero_day_findings: List[Any] = field(default_factory=list)
     business_logic_findings: List[Any] = field(default_factory=list)
     llm_findings: List[Any] = field(default_factory=list)
     auth_findings: List[Any] = field(default_factory=list)
@@ -119,8 +116,6 @@ class UnifiedSecurityScanner:
         # Collect enabled scanners
         enabled_scanners = []
 
-        if self.config.enable_zero_day:
-            enabled_scanners.append("Zero-Day (GNN+CodeBERT)")
         if self.config.enable_business_logic:
             enabled_scanners.append("Business Logic")
         if self.config.enable_llm_security:
@@ -143,8 +138,6 @@ class UnifiedSecurityScanner:
         # All scanners execute simultaneously, not sequentially
         scan_tasks = []
 
-        if self.config.enable_zero_day:
-            scan_tasks.append(self._run_zero_day_scanner())
 
         if self.config.enable_business_logic:
             scan_tasks.append(self._run_business_logic_scanner())
@@ -208,7 +201,6 @@ class UnifiedSecurityScanner:
 
         # Convert all findings
         unified_vulns = converter.convert_all(
-            zero_day_findings=self.results.zero_day_findings,
             business_logic_findings=self.results.business_logic_findings,
             llm_findings=self.results.llm_findings,
             auth_findings=self.results.auth_findings,
@@ -221,24 +213,6 @@ class UnifiedSecurityScanner:
         self.results.unified_vulnerabilities = unified_vulns
 
         logger.info(f"✅ Converted {len(unified_vulns)} findings to UVS format")
-
-    async def _run_zero_day_scanner(self):
-        """Run Zero-Day ML detector"""
-        try:
-            logger.info("Running Zero-Day Detector (GNN + CodeBERT)...")
-            from .zero_day.ml_detector import MLAnomalyDetector
-
-            detector = MLAnomalyDetector(use_gnn=True)
-            anomalies = await detector.analyze_repository(self.config.repo_path)
-
-            self.results.zero_day_findings = anomalies
-            self.results.scanners_run.append(ScannerType.ZERO_DAY.value)
-
-            logger.info(f"Zero-Day Detector: {len(anomalies)} anomalies found")
-
-        except Exception as e:
-            logger.error(f"Zero-Day scanner failed: {str(e)}")
-            self.results.scanners_failed.append(ScannerType.ZERO_DAY.value)
 
     async def _run_business_logic_scanner(self):
         """Run Business Logic scanner with runtime testing"""
@@ -446,7 +420,6 @@ class UnifiedSecurityScanner:
 
         # Count findings from each scanner
         for findings_list in [
-            self.results.zero_day_findings,
             self.results.business_logic_findings,
             self.results.llm_findings,
             self.results.auth_findings,
@@ -495,7 +468,6 @@ class UnifiedSecurityScanner:
                 }
             },
             "findings_by_scanner": {
-                "zero_day": len(self.results.zero_day_findings),
                 "business_logic": len(self.results.business_logic_findings),
                 "llm_security": len(self.results.llm_findings),
                 "auth": len(self.results.auth_findings),
@@ -529,11 +501,6 @@ class UnifiedSecurityScanner:
         if self.results.critical_count > 0:
             recommendations.append(
                 f"URGENT: Address {self.results.critical_count} critical vulnerabilities immediately"
-            )
-
-        if self.results.zero_day_findings:
-            recommendations.append(
-                "Review GNN-detected anomalies - these may be novel zero-day vulnerabilities"
             )
 
         if self.results.docker_findings:

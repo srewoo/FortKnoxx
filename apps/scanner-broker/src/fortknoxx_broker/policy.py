@@ -1,0 +1,138 @@
+"""What the broker will run, and the only shape of `docker run` it will build.
+
+The backend never chooses Docker flags. It names a profile and a job
+directory; everything else (image digest, capabilities, mounts, limits,
+network) comes from here. Adding a profile is a code change with a test,
+not a request parameter.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+JOB_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{7,63}$")
+DIGEST_RE = re.compile(r"@sha256:[0-9a-f]{64}$")
+MAX_ARGS = 32
+MAX_ARG_LEN = 512
+
+
+class PolicyError(ValueError):
+    """The request asked for something the policy does not allow."""
+
+
+@dataclass(frozen=True)
+class Profile:
+    name: str
+    image: str
+    workdir_mount: str  # container path the job directory is mounted at
+    user: str = "1000:1000"
+    memory: str = "2g"
+    cpus: str = "2"
+    pids_limit: int = 512
+    max_timeout_s: int = 3600
+    network: str = "bridge"
+    tmpfs: tuple[str, ...] = ("/tmp:rw,size=512m",)  # noqa: S108 - container tmpfs, not host /tmp
+    allowed_commands: tuple[str, ...] = field(default_factory=tuple)
+
+    @property
+    def pinned(self) -> bool:
+        return bool(DIGEST_RE.search(self.image))
+
+
+# Digest resolved from ghcr.io/zaproxy/zaproxy:stable on 2026-12-21. Bump
+# deliberately: `docker buildx imagetools inspect ghcr.io/zaproxy/zaproxy:stable`.
+ZAP_DIGEST = "sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c"
+
+
+def default_profiles(env: dict[str, str]) -> dict[str, Profile]:
+    zap_image = env.get("BROKER_ZAP_IMAGE") or f"ghcr.io/zaproxy/zaproxy@{ZAP_DIGEST}"
+    return {
+        "zap": Profile(
+            name="zap",
+            image=zap_image,
+            workdir_mount="/zap/wrk",
+            memory=env.get("BROKER_ZAP_MEMORY", "4g"),
+            network=env.get("BROKER_ZAP_NETWORK", "bridge"),
+            # ZAP keeps its home (add-ons, config) under /home/zap.
+            tmpfs=("/tmp:rw,size=512m", "/home/zap:rw,size=1g,uid=1000,gid=1000"),  # noqa: S108
+            allowed_commands=("zap.sh", "zap-baseline.py", "zap-full-scan.py", "zap-api-scan.py"),
+        ),
+    }
+
+
+def validate_job_id(job_id: str) -> str:
+    if not isinstance(job_id, str) or not JOB_ID_RE.match(job_id):
+        raise PolicyError("job_id must be 8-64 characters of [A-Za-z0-9_-]")
+    return job_id
+
+
+def validate_args(profile: Profile, args: list[str]) -> list[str]:
+    if not isinstance(args, list) or not args:
+        raise PolicyError("args must be a non-empty list")
+    if len(args) > MAX_ARGS:
+        raise PolicyError(f"at most {MAX_ARGS} args")
+    for arg in args:
+        if not isinstance(arg, str) or len(arg) > MAX_ARG_LEN or "\x00" in arg:
+            raise PolicyError("each arg must be a string under 512 characters")
+    if profile.allowed_commands and args[0] not in profile.allowed_commands:
+        raise PolicyError(f"command {args[0]!r} is not allowed for profile {profile.name!r}")
+    return args
+
+
+def resolve_job_dir(scan_work_root: Path, job_id: str) -> Path:
+    """The job directory, guaranteed to be a real directory directly under the root."""
+    root = scan_work_root.resolve()
+    candidate = root / validate_job_id(job_id)
+    if candidate.is_symlink() or not candidate.is_dir():
+        raise PolicyError("job directory does not exist")
+    if candidate.resolve().parent != root:
+        raise PolicyError("job directory escapes the scan work root")
+    return candidate
+
+
+def container_name(profile: Profile, job_id: str) -> str:
+    return f"fkx-{profile.name}-{job_id}"
+
+
+def job_mount(profile: Profile, job_id: str, *, volume: str | None, host_root: str | None) -> list[str]:
+    """Mount exactly one job directory: a named-volume subpath, or a host path."""
+    validate_job_id(job_id)
+    if volume:
+        return ["--mount", f"type=volume,src={volume},dst={profile.workdir_mount},volume-subpath={job_id}"]
+    if host_root:
+        return ["-v", f"{host_root}/{job_id}:{profile.workdir_mount}:rw"]
+    raise PolicyError("no scan work volume or host root configured")
+
+
+def build_run_argv(
+    profile: Profile,
+    *,
+    job_id: str,
+    mount: list[str],
+    args: list[str],
+    require_digest: bool,
+) -> list[str]:
+    """Every container gets the same sandbox. There is no way to ask for less."""
+    if require_digest and not profile.pinned:
+        raise PolicyError(f"profile {profile.name!r} image is not pinned to a digest")
+    argv = [
+        "docker", "run", "--rm",
+        "--name", container_name(profile, job_id),
+        "--label", "fortknoxx.broker=1",
+        "--read-only",
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges:true",
+        f"--user={profile.user}",
+        f"--memory={profile.memory}",
+        f"--cpus={profile.cpus}",
+        f"--pids-limit={profile.pids_limit}",
+        f"--network={profile.network}",
+    ]
+    for spec in profile.tmpfs:
+        argv += ["--tmpfs", spec]
+    argv += mount
+    argv.append(profile.image)
+    argv += validate_args(profile, args)
+    return argv

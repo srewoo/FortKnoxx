@@ -306,32 +306,6 @@ class ScanAggregator:
 
     # ----- AI-typed scanners (objects, not dicts) ------------------- #
 
-    def add_zero_day(self, anomalies: Iterable[Any]) -> None:
-        for anomaly in anomalies or []:
-            try:
-                vuln = Vulnerability(
-                    repo_id=self.repo_id,
-                    scan_id=self.scan_id,
-                    file_path=anomaly.file_path,
-                    line_start=anomaly.line_number,
-                    line_end=anomaly.line_number,
-                    severity=anomaly.severity,
-                    category=f"zero-day-{anomaly.type}",
-                    owasp_category=map_to_owasp(anomaly.type, anomaly.description, ""),
-                    title=anomaly.title,
-                    description=(
-                        f"{anomaly.description}\n\n"
-                        f"Anomaly Score: {anomaly.anomaly_score:.2f}\n"
-                        f"Confidence: {anomaly.confidence:.2f}"
-                    ),
-                    code_snippet=anomaly.code_snippet,
-                    detected_by="ML Pattern Detector (experimental)",
-                )
-                self.vulnerabilities.append(vuln.model_dump())
-                self._bump(anomaly.severity)
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("Failed to process Zero-Day finding, skipping: %s", exc)
-
     def add_business_logic(self, violations: Iterable[Any]) -> None:
         for violation in violations or []:
             try:

@@ -86,16 +86,8 @@ from utils.scan_limits import (
 from llm.orchestrator import LLMOrchestrator
 
 # Import AI-powered security engines (with graceful fallback for ML components)
-ML_DETECTOR_AVAILABLE = False
 FLOW_ANALYZER_AVAILABLE = False
 ML_COMPONENTS_AVAILABLE = False
-
-try:
-    from engines.zero_day.ml_detector import MLAnomalyDetector
-    ML_DETECTOR_AVAILABLE = True
-except ImportError as e:
-    print(f"⚠️  Zero-Day ML Detector not available: {e}")
-    MLAnomalyDetector = None
 
 try:
     from engines.logic.flow_analyzer import FlowAnalyzer
@@ -112,7 +104,7 @@ from engines.llm_security.payload_generator import AdversarialPayloadGenerator
 from engines.llm_security.adversarial_tester import AdversarialTester
 from engines.auth_scanner.static_analyzer import AuthStaticAnalyzer
 
-ML_COMPONENTS_AVAILABLE = ML_DETECTOR_AVAILABLE or FLOW_ANALYZER_AVAILABLE
+ML_COMPONENTS_AVAILABLE = FLOW_ANALYZER_AVAILABLE
 if not ML_COMPONENTS_AVAILABLE:
     print("⚠️  ML/AI components unavailable. Core security scanners will still function normally.")
 
@@ -220,46 +212,6 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Scanner health check failed: {e}")
 
-    # Initialize GNN Model Manager (loads pre-trained model, does NOT train on startup)
-    model_manager = None
-    update_service = None
-    try:
-        from engines.zero_day.model_manager import get_model_manager, ModelManagerConfig
-        model_config = ModelManagerConfig(
-            enable_background_finetune=False,  # Disabled by default - opt-in only
-            finetune_at_startup=False,  # Never train on startup
-            collect_feedback=True,  # Collect feedback for future improvements
-        )
-        model_manager = await get_model_manager(model_config)
-        await model_manager.initialize()
-        logger.info(f"GNN Model Manager initialized: {model_manager.get_status()}")
-
-        # Initialize Model Update Service (checks for new model versions periodically)
-        from engines.zero_day.model_updater import get_update_service, UpdateConfig, UpdateSource
-        update_config = UpdateConfig(
-            enabled=os.environ.get('MODEL_UPDATE_ENABLED', 'false').lower() == 'true',
-            source=UpdateSource.HTTP,
-            source_url=os.environ.get('MODEL_UPDATE_URL', ''),
-            check_interval_hours=int(os.environ.get('MODEL_UPDATE_INTERVAL_HOURS', '24')),
-            notify_on_update=True,
-            webhook_url=os.environ.get('MODEL_UPDATE_WEBHOOK', None),
-        )
-        update_service = await get_update_service(update_config)
-
-        # Register callback to reload model after update
-        async def on_model_updated(version):
-            logger.info(f"Model updated to version {version.version}, reloading...")
-            await model_manager.initialize()
-
-        update_service.on_update(on_model_updated)
-
-        # Start background update scheduler
-        await update_service.start()
-        logger.info(f"Model Update Service initialized: {update_service.get_status()}")
-
-    except Exception as e:
-        logger.warning(f"GNN Model Manager initialization skipped: {e}")
-
     # Phase 2: Postgres engine (lazy, optional).
     # `db_client.get_engine()` reads POSTGRES_DSN from env. We swallow
     # the configuration error so existing Mongo-only deployments keep
@@ -284,10 +236,8 @@ async def lifespan(app: FastAPI):
 
     yield
 
-    # Shutdown: stop the expiry sweeper and update service, dispose Postgres pool, close Mongo.
+    # Shutdown: stop the expiry sweeper, dispose Postgres pool, close Mongo.
     expiry_sweeper.cancel()
-    if update_service:
-        await update_service.stop()
     if pg_engine_loaded:
         try:
             from db_client import dispose_engine
@@ -1162,27 +1112,6 @@ async def process_scan_results(
         if repo_stats.is_large_repo:
             logger.info(f"Large repo mode: AI scanners will use {scan_limits.ai_scanner_timeout}s timeout")
 
-        # 1. Zero-Day Detection (ML Anomaly Detector)
-        zero_day_results = []
-        if scanner_settings.enable_zero_day_detector:
-            if ML_DETECTOR_AVAILABLE and MLAnomalyDetector is not None:
-                try:
-                    ml_detector = MLAnomalyDetector()
-                    # Use timeout for AI scanner
-                    zero_day_anomalies = await run_with_timeout(
-                        ml_detector.analyze_repository(repo_path),
-                        timeout_seconds=scan_limits.ai_scanner_timeout,
-                        name="ML Pattern Detector (experimental)",
-                        default_return=[]
-                    )
-                    zero_day_results = zero_day_anomalies or []
-                    logger.info(f"Zero-Day Detector completed: {len(zero_day_results)} anomalies found")
-                except Exception as e:
-                    logger.error(f"Zero-Day Detector failed: {str(e)}")
-            else:
-                logger.warning("Zero-Day Detector: ML components not available (PyTorch/NumPy issue). Scanner skipped.")
-        else:
-            logger.info("Zero-Day Detector: Disabled in settings")
 
         # 2. Business Logic Scanner
         business_logic_results = []
@@ -1336,7 +1265,6 @@ async def process_scan_results(
         aggregator.add_compliance(syft_results)
 
         # AI-typed scanners (objects, not dicts).
-        aggregator.add_zero_day(zero_day_results)
         aggregator.add_business_logic(business_logic_results)
         aggregator.add_llm_security(llm_security_results)
         aggregator.add_auth_scanner(auth_scanner_results)
@@ -1592,7 +1520,6 @@ async def process_scan_results(
                     "ci_workflow_scanner": len(ci_workflow_results),
                     "dependency_confusion_scanner": len(dependency_confusion_results),
                     # AI-Powered Scanners
-                    "zero_day": len(zero_day_results),
                     "business_logic": len(business_logic_results),
                     "llm_security": len(llm_security_results),
                     "auth_scanner": len(auth_scanner_results)
@@ -1946,113 +1873,6 @@ async def get_current_scan_limits():
 
 
 # ============================================
-# GNN Model Management Endpoints
-# ============================================
-
-@api_router.get("/model/status")
-async def get_model_status():
-    """
-    Get GNN model and update service status
-
-    Returns:
-    - Model version and loading status
-    - Update service status
-    - Feedback collection stats
-    """
-    try:
-        from engines.zero_day.model_manager import get_model_manager
-        from engines.zero_day.model_updater import get_update_service
-
-        model_manager = await get_model_manager()
-        update_service = await get_update_service()
-
-        return {
-            "model": model_manager.get_status(),
-            "update_service": update_service.get_status()
-        }
-    except Exception as e:
-        logger.warning(f"Model status check failed: {e}")
-        return {
-            "model": {"model_loaded": False, "error": str(e)},
-            "update_service": {"enabled": False}
-        }
-
-
-@api_router.post("/model/check-update")
-async def check_model_update():
-    """
-    Manually trigger a model update check
-
-    This will:
-    1. Check the configured update source for new versions
-    2. Download and install if a newer version is available
-    3. Validate the new model before activation
-    4. Automatically rollback if validation fails
-    """
-    try:
-        from engines.zero_day.model_updater import get_update_service
-
-        update_service = await get_update_service()
-        result = await update_service.force_update()
-
-        return {
-            "success": True,
-            "result": result
-        }
-    except Exception as e:
-        logger.error(f"Model update check failed: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@api_router.post("/model/feedback")
-async def submit_model_feedback(
-    file_path: str,
-    detected_vulns: list[str],
-    confirmed_vulns: list[str] = [],
-    false_positives: list[str] = [],
-    missed_vulns: list[str] = []
-):
-    """
-    Submit feedback on model detection results
-
-    This feedback is used to improve future model versions.
-    It does NOT trigger immediate retraining.
-
-    - **file_path**: Path of the analyzed file
-    - **detected_vulns**: Vulnerabilities the model detected
-    - **confirmed_vulns**: Which detections were correct (true positives)
-    - **false_positives**: Which detections were wrong
-    - **missed_vulns**: Vulnerabilities the model should have found
-    """
-    try:
-        from engines.zero_day.model_manager import get_model_manager
-
-        model_manager = await get_model_manager()
-
-        # We need the code content to hash it
-        # In practice, this would come from the scan result
-        code_placeholder = f"feedback_for_{file_path}"
-
-        await model_manager.submit_feedback(
-            code=code_placeholder,
-            file_path=file_path,
-            detected_vulns=detected_vulns,
-            confirmed_vulns=confirmed_vulns,
-            false_positives=false_positives,
-            missed_vulns=missed_vulns
-        )
-
-        return {
-            "success": True,
-            "message": "Feedback recorded successfully",
-            "feedback_count": model_manager.get_status().get('feedback_count', 0)
-        }
-    except Exception as e:
-        logger.error(f"Feedback submission failed: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-# ============================================
 # Git Integration Endpoints
 # ============================================
 
@@ -2135,7 +1955,6 @@ async def add_repository(request: AddRepositoryRequest):
 class UnifiedScanRequest(BaseModel):
     """Request model for unified comprehensive scan"""
     # Scanner toggles
-    enable_zero_day: bool = True
     enable_business_logic: bool = True
     enable_llm_security: bool = True
     enable_auth_scanner: bool = True
@@ -2200,7 +2019,6 @@ async def unified_scan_repository(repo_id: str, config: UnifiedScanRequest, back
         scan_config = UnifiedScanConfig(
             repo_path=temp_dir,
             language=config.language,
-            enable_zero_day=config.enable_zero_day,
             enable_business_logic=config.enable_business_logic,
             enable_llm_security=config.enable_llm_security,
             enable_auth_scanner=config.enable_auth_scanner,
@@ -2235,7 +2053,6 @@ async def unified_scan_repository(repo_id: str, config: UnifiedScanRequest, back
             "config": config.model_dump(),
             "results": report,
             "raw_findings": {
-                "zero_day": [f.__dict__ for f in scan_results.zero_day_findings] if hasattr(scan_results.zero_day_findings[0] if scan_results.zero_day_findings else None, '__dict__') else scan_results.zero_day_findings,
                 "business_logic": [f.__dict__ for f in scan_results.business_logic_findings] if hasattr(scan_results.business_logic_findings[0] if scan_results.business_logic_findings else None, '__dict__') else scan_results.business_logic_findings,
                 "llm": [f.model_dump() if hasattr(f, 'model_dump') else f.__dict__ for f in scan_results.llm_findings],
                 "auth": [f.__dict__ for f in scan_results.auth_findings] if hasattr(scan_results.auth_findings[0] if scan_results.auth_findings else None, '__dict__') else scan_results.auth_findings,

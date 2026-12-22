@@ -6,8 +6,15 @@
 # Services:
 #   mongo     — primary datastore for scans, findings, settings
 #   redis     — job queue + LLM triage cache
-#   backend   — FastAPI app (uvicorn on :8000)
+#   backend   — FastAPI app (uvicorn on :8000). No Docker socket, no Docker
+#               CLI, read-only root filesystem, all capabilities dropped.
+#   scanner-broker — the ONLY service with the Docker socket. Runs
+#               allowlisted, digest-pinned scanner images (ZAP) with a fixed
+#               sandbox; reachable only from backend on an internal network.
 #   frontend  — nginx serving the React build, proxies /api to backend (:3000)
+#
+# Broker token: generate once and put both lines in .env:
+#   make broker-token
 
 services:
   mongo:
@@ -65,11 +72,52 @@ services:
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      FORTKNOXX_SCANNER_BROKER_URL: http://scanner-broker:8090
+      FORTKNOXX_SCANNER_BROKER_TOKEN: ${FORTKNOXX_SCANNER_BROKER_TOKEN:?run `make broker-token` and add it to .env}
+      FORTKNOXX_SCAN_WORK_DIR: /scan_work
+      FORTKNOXX_STATE_DIR: /var/lib/fortknoxx
+      FORTKNOXX_ZAP_WORKDIR: /scan_work
+    # Read the generated admin token with:
+    #   docker compose exec backend cat /var/lib/fortknoxx/.fortknoxx_admin_token
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 1024
+    tmpfs:
+      - /home/fortknoxx:rw,size=512m,uid=1000,gid=1000
     volumes:
-      # ZAP DAST + Trivy + other scanners shell out to docker; mount the host socket.
-      - /var/run/docker.sock:/var/run/docker.sock
+      # Writable state only. The Docker socket is deliberately absent:
+      # tests/test_compose_hardening.py fails CI if it comes back.
+      - backend_state:/var/lib/fortknoxx
+      - backend_tmp:/tmp
+      - scan_work:/scan_work
+    networks: [default, broker]
     ports:
       - "8000:8000"
+
+  scanner-broker:
+    build:
+      context: ./apps/scanner-broker
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      BROKER_TOKEN_HASHES: ${FORTKNOXX_SCANNER_BROKER_TOKEN_HASH:?run `make broker-token` and add it to .env}
+      BROKER_SCAN_WORK_ROOT: /scan_work
+      BROKER_SCAN_WORK_VOLUME: fortknoxx_scan_work
+      BROKER_REQUIRE_DIGEST: "1"
+    # Group 1000 reads job directories the backend (uid 1000) creates;
+    # DOCKER_SOCKET_GID is the group owning /var/run/docker.sock on the host.
+    group_add: ["1000", "${DOCKER_SOCKET_GID:-0}"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 256
+    tmpfs: [/tmp]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - scan_work:/scan_work:ro
+    networks: [broker]
 
   frontend:
     build:
@@ -83,6 +131,17 @@ services:
     ports:
       - "3000:3000"
 
+networks:
+  default:
+  # No route out: only backend and the broker share it.
+  broker:
+    internal: true
+
 volumes:
   mongo_data:
   redis_data:
+  backend_state:
+  backend_tmp:
+  scan_work:
+    # Fixed name: the broker mounts per-job subpaths of it into scanner containers.
+    name: fortknoxx_scan_work

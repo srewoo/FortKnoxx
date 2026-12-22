@@ -1,8 +1,8 @@
 openapi: 3.1.0
 info:
   title: FortKnoxx Security Intelligence Platform
-  description: 'Unified security scanning API: SAST, DAST, SCA, IaC, secrets, container, and AI-powered scanners (zero-day
-    GNN, business logic, LLM adversarial, auth).'
+  description: 'Unified security scanning API: SAST, DAST, SCA, IaC, secrets, container, plus experimental engines (ML pattern
+    detector, business logic, LLM adversarial, auth).'
   version: 1.0.0
 paths:
   /api/:
@@ -36,6 +36,41 @@ paths:
                 additionalProperties: true
                 type: object
                 title: Response Health Check Api Health Get
+  /api/live:
+    get:
+      tags:
+      - health
+      summary: Liveness
+      description: 'Liveness: the process is serving requests. No dependency checks.'
+      operationId: liveness_api_live_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+                title: Response Liveness Api Live Get
+  /api/ready:
+    get:
+      tags:
+      - health
+      summary: Readiness
+      description: 'Readiness: dependencies the API needs are reachable (503 otherwise).
+
+
+        Separate from /health so an orchestrator stops routing traffic during a
+
+        database outage without restarting a process that is otherwise fine.'
+      operationId: readiness_api_ready_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
   /api/scanners/health:
     get:
       tags:
@@ -51,6 +86,165 @@ paths:
                 additionalProperties: true
                 type: object
                 title: Response Get Scanner Health Api Scanners Health Get
+  /api/auth/session:
+    post:
+      tags:
+      - auth
+      summary: Create Session
+      operationId: create_session_api_auth_session_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SessionRequest'
+        required: true
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      tags:
+      - auth
+      summary: Delete Session
+      operationId: delete_session_api_auth_session_delete
+      responses:
+        '204':
+          description: Successful Response
+  /api/runners/enroll:
+    post:
+      tags:
+      - runners
+      summary: Enroll Runner
+      operationId: enroll_runner_api_runners_enroll_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RunnerEnrollRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Enroll Runner Api Runners Enroll Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/runners/heartbeat:
+    post:
+      tags:
+      - runners
+      summary: Runner Heartbeat
+      operationId: runner_heartbeat_api_runners_heartbeat_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RunnerHeartbeatRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Runner Heartbeat Api Runners Heartbeat Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/runners/jobs/claim:
+    post:
+      tags:
+      - runners
+      summary: Claim Runner Job
+      operationId: claim_runner_job_api_runners_jobs_claim_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RunnerJobClaimRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Claim Runner Job Api Runners Jobs Claim Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/runners/jobs/{job_id}/result:
+    post:
+      tags:
+      - runners
+      summary: Submit Runner Result
+      operationId: submit_runner_result_api_runners_jobs__job_id__result_post
+      parameters:
+      - name: job_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Job Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RunnerJobResultRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Submit Runner Result Api Runners Jobs  Job Id  Result Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/auth/me:
+    get:
+      tags:
+      - auth
+      summary: Whoami
+      operationId: whoami_api_auth_me_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Whoami Api Auth Me Get
   /api/repositories:
     get:
       tags:
@@ -142,10 +336,54 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/repositories/{repo_id}/dast-target:
+    put:
+      tags:
+      - repositories
+      summary: Set Dast Target
+      description: 'Register the live URL that DAST scans of this repository may hit.
+
+
+        Without this the DAST guard compared every target against the repo''s
+
+        git host (github.com) and rejected all real applications.'
+      operationId: set_dast_target_api_repositories__repo_id__dast_target_put
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DastTargetRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Set Dast Target Api Repositories  Repo Id  Dast Target Put
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/scans/{repo_id}:
     post:
       summary: Start Scan
-      description: Start a security scan for a repository
+      description: "Start a security scan for a repository.\n\n``tier`` query param:\n  \u2022 ``fast``  \u2014 secrets +\
+        \ linters + Semgrep/Bandit/ESLint (~seconds).\n  \u2022 ``deep``  \u2014 full sweep including ML, DAST, runtime probes\
+        \ (minutes).\n  \u2022 ``auto``  \u2014 pick fast for small diffs, deep for large/release branches.\n\n``profile``\
+        \ (quick | standard | comprehensive, see GET /api/policies)\noverrides ``tier`` and adds required scanners, a time\
+        \ limit, and the\nrelease-gate policy for this scan."
       operationId: start_scan_api_scans__repo_id__post
       parameters:
       - name: repo_id
@@ -154,6 +392,29 @@ paths:
         schema:
           type: string
           title: Repo Id
+      - name: tier
+        in: query
+        required: false
+        schema:
+          type: string
+          default: auto
+          title: Tier
+      - name: profile
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Profile
+      - name: categories
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Categories
       responses:
         '200':
           description: Successful Response
@@ -248,12 +509,1299 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/scans/detail/{scan_id}/coverage:
+    get:
+      tags:
+      - scans
+      summary: Get Scan Coverage
+      operationId: get_scan_coverage_api_scans_detail__scan_id__coverage_get
+      parameters:
+      - name: scan_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Scan Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Get Scan Coverage Api Scans Detail  Scan Id  Coverage Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/policies/active:
+    get:
+      tags:
+      - scans
+      summary: Get Active Policies
+      operationId: get_active_policies_api_policies_active_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Get Active Policies Api Policies Active Get
+  /api/scans/{repo_id}/dast:
+    post:
+      tags:
+      - scans
+      summary: Start Guarded Dast Scan
+      operationId: start_guarded_dast_scan_api_scans__repo_id__dast_post
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GuardedDastScanRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Start Guarded Dast Scan Api Scans  Repo Id  Dast Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/scans/{scan_id}/cancel:
+    post:
+      tags:
+      - scans
+      summary: Cancel Scan
+      operationId: cancel_scan_api_scans__scan_id__cancel_post
+      parameters:
+      - name: scan_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Scan Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Cancel Scan Api Scans  Scan Id  Cancel Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/scans/{scan_id}/verify:
+    post:
+      tags:
+      - scans
+      summary: Verify Scan Findings
+      operationId: verify_scan_findings_api_scans__scan_id__verify_post
+      parameters:
+      - name: scan_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Scan Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VerifyFindingRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Verify Scan Findings Api Scans  Scan Id  Verify Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/scans/{repo_id}/diff:
+    post:
+      tags:
+      - scans
+      summary: Start Diff Scan
+      operationId: start_diff_scan_api_scans__repo_id__diff_post
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DiffScanRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Start Diff Scan Api Scans  Repo Id  Diff Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/scans/{repo_id}/api-scan:
+    post:
+      tags:
+      - scans
+      summary: Start Api Scan
+      operationId: start_api_scan_api_scans__repo_id__api_scan_post
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApiScanRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Start Api Scan Api Scans  Repo Id  Api Scan Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/repositories/{repo_id}/attack-surface:
+    get:
+      tags:
+      - scans
+      summary: Get Attack Surface
+      operationId: get_attack_surface_api_repositories__repo_id__attack_surface_get
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Get Attack Surface Api Repositories  Repo Id  Attack Surface Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/scans/{repo_id}/recon:
+    post:
+      tags:
+      - scans
+      summary: Start Recon Scan
+      operationId: start_recon_scan_api_scans__repo_id__recon_post
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReconScanRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Start Recon Scan Api Scans  Repo Id  Recon Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/scans/detail/{scan_id}/attack-chains:
+    get:
+      tags:
+      - scans
+      summary: Get Scan Attack Chains
+      operationId: get_scan_attack_chains_api_scans_detail__scan_id__attack_chains_get
+      parameters:
+      - name: scan_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Scan Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Get Scan Attack Chains Api Scans Detail  Scan Id  Attack Chains Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/repositories/{repo_id}/attack-chains:
+    get:
+      tags:
+      - scans
+      summary: Get Repo Attack Graph
+      operationId: get_repo_attack_graph_api_repositories__repo_id__attack_chains_get
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Get Repo Attack Graph Api Repositories  Repo Id  Attack Chains Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/policies:
+    get:
+      tags:
+      - policies
+      summary: List Scan Profiles
+      operationId: list_scan_profiles_api_policies_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response List Scan Profiles Api Policies Get
+  /api/policies/profiles/{profile_name}:
+    get:
+      tags:
+      - policies
+      summary: Get Scan Profile
+      operationId: get_scan_profile_api_policies_profiles__profile_name__get
+      parameters:
+      - name: profile_name
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Profile Name
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Get Scan Profile Api Policies Profiles  Profile Name  Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/scans/detail/{scan_id}/gate:
+    get:
+      tags:
+      - policies
+      summary: Get Release Gate
+      description: Deterministic pass/fail for CI and agents; never influenced by an LLM.
+      operationId: get_release_gate_api_scans_detail__scan_id__gate_get
+      parameters:
+      - name: scan_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Scan Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Get Release Gate Api Scans Detail  Scan Id  Gate Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/approvals:
+    post:
+      tags:
+      - approvals
+      summary: Create Approval
+      operationId: create_approval_api_approvals_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApprovalCreateRequest'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Create Approval Api Approvals Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    get:
+      tags:
+      - approvals
+      summary: List Approvals
+      operationId: list_approvals_api_approvals_get
+      parameters:
+      - name: repo_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Repo Id
+      - name: include_inactive
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+          title: Include Inactive
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: true
+                title: Response List Approvals Api Approvals Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/approvals/{approval_id}/revoke:
+    post:
+      tags:
+      - approvals
+      summary: Revoke Approval
+      operationId: revoke_approval_api_approvals__approval_id__revoke_post
+      parameters:
+      - name: approval_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Approval Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Revoke Approval Api Approvals  Approval Id  Revoke Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/repositories/{repo_id}/identities:
+    post:
+      tags:
+      - identities
+      summary: Create Identity
+      operationId: create_identity_api_repositories__repo_id__identities_post
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IdentityCreate'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Create Identity Api Repositories  Repo Id  Identities Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    get:
+      tags:
+      - identities
+      summary: List Identities
+      operationId: list_identities_api_repositories__repo_id__identities_get
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: true
+                title: Response List Identities Api Repositories  Repo Id  Identities Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/repositories/{repo_id}/identities/{identity_id}:
+    delete:
+      tags:
+      - identities
+      summary: Delete Identity
+      operationId: delete_identity_api_repositories__repo_id__identities__identity_id__delete
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      - name: identity_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Identity Id
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/repositories/{repo_id}/identities/{identity_id}/test:
+    post:
+      tags:
+      - identities
+      summary: Test Identity
+      operationId: test_identity_api_repositories__repo_id__identities__identity_id__test_post
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      - name: identity_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Identity Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Test Identity Api Repositories  Repo Id  Identities  Identity Id  Test Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/repositories/{repo_id}/catalog:
+    get:
+      tags:
+      - catalog
+      summary: Get Catalog
+      operationId: get_catalog_api_repositories__repo_id__catalog_get
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      - name: untested_days
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 365
+          minimum: 1
+          default: 30
+          title: Untested Days
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Get Catalog Api Repositories  Repo Id  Catalog Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/repositories/{repo_id}/coverage:
+    get:
+      tags:
+      - catalog
+      summary: Get Route Coverage
+      description: What scans have actually sent, what was never tested, and attack classes never tried.
+      operationId: get_route_coverage_api_repositories__repo_id__coverage_get
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Get Route Coverage Api Repositories  Repo Id  Coverage Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/repositories/{repo_id}/imports/har:
+    post:
+      tags:
+      - ingest
+      summary: Import Har
+      operationId: import_har_api_repositories__repo_id__imports_har_post
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Body_import_har_api_repositories__repo_id__imports_har_post'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Import Har Api Repositories  Repo Id  Imports Har Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/repositories/{repo_id}/imports/postman:
+    post:
+      tags:
+      - ingest
+      summary: Import Postman
+      operationId: import_postman_api_repositories__repo_id__imports_postman_post
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Body_import_postman_api_repositories__repo_id__imports_postman_post'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Import Postman Api Repositories  Repo Id  Imports Postman Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/repositories/{repo_id}/proxy/start:
+    post:
+      tags:
+      - ingest
+      summary: Start Proxy
+      operationId: start_proxy_api_repositories__repo_id__proxy_start_post
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Start Proxy Api Repositories  Repo Id  Proxy Start Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/repositories/{repo_id}/proxy/stop:
+    post:
+      tags:
+      - ingest
+      summary: Stop Proxy
+      operationId: stop_proxy_api_repositories__repo_id__proxy_stop_post
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Stop Proxy Api Repositories  Repo Id  Proxy Stop Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/repositories/{repo_id}/retest:
+    post:
+      tags:
+      - retest
+      summary: Retest
+      operationId: retest_api_repositories__repo_id__retest_post
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RetestRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Retest Api Repositories  Repo Id  Retest Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/findings:
+    get:
+      tags:
+      - triage
+      summary: Search Findings
+      operationId: search_findings_api_findings_get
+      parameters:
+      - name: repo_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Repo Id
+      - name: scan_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Scan Id
+      - name: severity
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: csv, e.g. critical,high
+          title: Severity
+        description: csv, e.g. critical,high
+      - name: triage_status
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: csv of triage statuses
+          title: Triage Status
+        description: csv of triage statuses
+      - name: scanner
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Scanner
+      - name: category
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Category
+      - name: owner
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Owner
+      - name: first_seen_after
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: First Seen After
+      - name: first_seen_before
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: First Seen Before
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 500
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 100000
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Search Findings Api Findings Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/findings/{finding_id}:
+    patch:
+      tags:
+      - triage
+      summary: Update Finding Triage
+      operationId: update_finding_triage_api_findings__finding_id__patch
+      parameters:
+      - name: finding_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Finding Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TriageUpdateRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Update Finding Triage Api Findings  Finding Id  Patch
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/findings/{finding_id}/history:
+    get:
+      tags:
+      - triage
+      summary: Get Finding Triage History
+      operationId: get_finding_triage_history_api_findings__finding_id__history_get
+      parameters:
+      - name: finding_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Finding Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: true
+                title: Response Get Finding Triage History Api Findings  Finding Id  History Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/repositories/{repo_id}/risk-context:
+    put:
+      tags:
+      - risk
+      summary: Set Risk Context
+      operationId: set_risk_context_api_repositories__repo_id__risk_context_put
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RiskContextRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Set Risk Context Api Repositories  Repo Id  Risk Context Put
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/scans/detail/{scan_id}/prioritize:
+    post:
+      tags:
+      - risk
+      summary: Prioritize Scan Findings
+      description: Score every confirmed finding of a scan, persist the scores, return the top ``limit``.
+      operationId: prioritize_scan_findings_api_scans_detail__scan_id__prioritize_post
+      parameters:
+      - name: scan_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Scan Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 25
+          title: Limit
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Prioritize Scan Findings Api Scans Detail  Scan Id  Prioritize Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/scans/{repo_id}/runner-job:
+    post:
+      tags:
+      - runners
+      summary: Enqueue Runner Job
+      operationId: enqueue_runner_job_api_scans__repo_id__runner_job_post
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RunnerJobRequest'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Enqueue Runner Job Api Scans  Repo Id  Runner Job Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/assets:
+    get:
+      tags:
+      - assets
+      summary: List Assets
+      operationId: list_assets_api_assets_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 200
+          title: Limit
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response List Assets Api Assets Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/assets/{asset_id}:
+    get:
+      tags:
+      - assets
+      summary: Get Asset
+      operationId: get_asset_api_assets__asset_id__get
+      parameters:
+      - name: asset_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Asset Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Get Asset Api Assets  Asset Id  Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/assets/{asset_id}/history:
+    get:
+      tags:
+      - assets
+      summary: Get Asset History
+      operationId: get_asset_history_api_assets__asset_id__history_get
+      parameters:
+      - name: asset_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Asset Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 20
+          title: Limit
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Get Asset History Api Assets  Asset Id  History Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/vulnerabilities/by-id/{vulnerability_id}:
+    get:
+      tags:
+      - findings
+      summary: Get Vulnerability By Id
+      operationId: get_vulnerability_by_id_api_vulnerabilities_by_id__vulnerability_id__get
+      parameters:
+      - name: vulnerability_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Vulnerability Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Vulnerability'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/vulnerabilities/{scan_id}:
     get:
       tags:
       - findings
       summary: List Vulnerabilities For Scan
+      description: Evidence-backed findings; ``include_review=true`` adds the review tier.
       operationId: list_vulnerabilities_for_scan_api_vulnerabilities__scan_id__get
+      parameters:
+      - name: scan_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Scan Id
+      - name: include_review
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+          title: Include Review
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Vulnerability'
+                title: Response List Vulnerabilities For Scan Api Vulnerabilities  Scan Id  Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/vulnerabilities/{scan_id}/review:
+    get:
+      tags:
+      - findings
+      summary: List Review Findings For Scan
+      description: Heuristic / location-less leads held back by the evidence gate.
+      operationId: list_review_findings_for_scan_api_vulnerabilities__scan_id__review_get
       parameters:
       - name: scan_id
         in: path
@@ -270,7 +1818,7 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/Vulnerability'
-                title: Response List Vulnerabilities For Scan Api Vulnerabilities  Scan Id  Get
+                title: Response List Review Findings For Scan Api Vulnerabilities  Scan Id  Review Get
         '422':
           description: Validation Error
           content:
@@ -760,6 +2308,272 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/reports/{scan_id}/html:
+    get:
+      tags:
+      - reports
+      summary: Download Html Report
+      operationId: download_html_report_api_reports__scan_id__html_get
+      parameters:
+      - name: scan_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Scan Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/autofix:
+    post:
+      tags:
+      - autofix
+      summary: Create Autofix
+      description: Generate (or fetch from cache) a unified diff for a finding.
+      operationId: create_autofix_api_autofix_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AutofixRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/trends/findings:
+    get:
+      tags:
+      - trends
+      summary: Findings Trend
+      description: 'Findings introduced vs fixed per day for the last ``days`` days.
+
+
+        A finding is "introduced" on the day its scan ran; "fixed" when a
+
+        later scan for the same repo no longer reports the same fingerprint.'
+      operationId: findings_trend_api_trends_findings_get
+      parameters:
+      - name: repo_id
+        in: query
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      - name: days
+        in: query
+        required: false
+        schema:
+          type: integer
+          default: 30
+          title: Days
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Findings Trend Api Trends Findings Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/trends/top-risk:
+    get:
+      tags:
+      - trends
+      summary: Top Risk Findings
+      description: Top-N findings sorted by ``risk_score`` (set by services.risk_score).
+      operationId: top_risk_findings_api_trends_top_risk_get
+      parameters:
+      - name: repo_id
+        in: query
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          default: 20
+          title: Limit
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: true
+                title: Response Top Risk Findings Api Trends Top Risk Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/trends/owners:
+    get:
+      tags:
+      - trends
+      summary: Owner Breakdown
+      description: Findings grouped by ``owner_email`` (set by services.blame).
+      operationId: owner_breakdown_api_trends_owners_get
+      parameters:
+      - name: repo_id
+        in: query
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: true
+                title: Response Owner Breakdown Api Trends Owners Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/reports/evidence-pack:
+    get:
+      tags:
+      - trends
+      summary: Evidence Pack
+      description: "Download a SOC2/PCI evidence ZIP for the given scan.\n\nContents:\n  manifest.json      \u2014 repo metadata,\
+        \ scan timestamp, scanner versions\n  findings.json      \u2014 full finding list with risk scores + owners\n  summary.md\
+        \         \u2014 human-readable summary for auditors\n  scanner_health.json \u2014 which scanners ran / didn't run"
+      operationId: evidence_pack_api_reports_evidence_pack_get
+      parameters:
+      - name: repo_id
+        in: query
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      - name: scan_id
+        in: query
+        required: true
+        schema:
+          type: string
+          title: Scan Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/webhooks:
+    get:
+      tags:
+      - webhooks
+      summary: List Webhooks
+      operationId: list_webhooks_api_webhooks_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  additionalProperties: true
+                  type: object
+                type: array
+                title: Response List Webhooks Api Webhooks Get
+    post:
+      tags:
+      - webhooks
+      summary: Create Webhook
+      operationId: create_webhook_api_webhooks_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateWebhookRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Create Webhook Api Webhooks Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/webhooks/{webhook_id}:
+    delete:
+      tags:
+      - webhooks
+      summary: Delete Webhook
+      operationId: delete_webhook_api_webhooks__webhook_id__delete
+      parameters:
+      - name: webhook_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Webhook Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties:
+                  type: string
+                title: Response Delete Webhook Api Webhooks  Webhook Id  Delete
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/scan-limits:
     get:
       summary: Get Current Scan Limits
@@ -796,94 +2610,6 @@ paths:
           content:
             application/json:
               schema: {}
-  /api/model/status:
-    get:
-      summary: Get Model Status
-      description: 'Get GNN model and update service status
-
-
-        Returns:
-
-        - Model version and loading status
-
-        - Update service status
-
-        - Feedback collection stats'
-      operationId: get_model_status_api_model_status_get
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema: {}
-  /api/model/check-update:
-    post:
-      summary: Check Model Update
-      description: 'Manually trigger a model update check
-
-
-        This will:
-
-        1. Check the configured update source for new versions
-
-        2. Download and install if a newer version is available
-
-        3. Validate the new model before activation
-
-        4. Automatically rollback if validation fails'
-      operationId: check_model_update_api_model_check_update_post
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema: {}
-  /api/model/feedback:
-    post:
-      summary: Submit Model Feedback
-      description: 'Submit feedback on model detection results
-
-
-        This feedback is used to improve future model versions.
-
-        It does NOT trigger immediate retraining.
-
-
-        - **file_path**: Path of the analyzed file
-
-        - **detected_vulns**: Vulnerabilities the model detected
-
-        - **confirmed_vulns**: Which detections were correct (true positives)
-
-        - **false_positives**: Which detections were wrong
-
-        - **missed_vulns**: Vulnerabilities the model should have found'
-      operationId: submit_model_feedback_api_model_feedback_post
-      parameters:
-      - name: file_path
-        in: query
-        required: true
-        schema:
-          type: string
-          title: File Path
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Body_submit_model_feedback_api_model_feedback_post'
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema: {}
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
   /api/integrations/git:
     get:
       tags:
@@ -1114,11 +2840,6 @@ components:
       title: AIFixRequest
     AIScannerSettings:
       properties:
-        enable_zero_day_detector:
-          type: boolean
-          title: Enable Zero Day Detector
-          description: Enable ML-based zero-day detection
-          default: true
         enable_business_logic_scanner:
           type: boolean
           title: Enable Business Logic Scanner
@@ -1141,7 +2862,6 @@ components:
         enable_auth_scanner: false
         enable_business_logic_scanner: true
         enable_llm_security_scanner: true
-        enable_zero_day_detector: true
     AddRepositoryRequest:
       properties:
         provider:
@@ -1184,35 +2904,130 @@ components:
         is_public: true
         provider: github
         repo_url: https://github.com/myorg/myrepo
-    Body_submit_model_feedback_api_model_feedback_post:
+    ApiScanRequest:
       properties:
-        detected_vulns:
+        openapi_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Openapi Url
+        target_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Target Url
+        allow_private:
+          type: boolean
+          title: Allow Private
+          default: false
+        auth_config:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Auth Config
+        secondary_auth_config:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Secondary Auth Config
+        enable_schemathesis:
+          type: boolean
+          title: Enable Schemathesis
+          default: true
+      type: object
+      title: ApiScanRequest
+    ApprovalCreateRequest:
+      properties:
+        repo_id:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Repo Id
+        environment:
+          type: string
+          enum:
+          - development
+          - staging
+          - production
+          title: Environment
+        actions:
           items:
             type: string
           type: array
-          title: Detected Vulns
-        confirmed_vulns:
-          items:
-            type: string
-          type: array
-          title: Confirmed Vulns
-          default: []
-        false_positives:
-          items:
-            type: string
-          type: array
-          title: False Positives
-          default: []
-        missed_vulns:
-          items:
-            type: string
-          type: array
-          title: Missed Vulns
-          default: []
+          maxItems: 3
+          minItems: 1
+          title: Actions
+        reason:
+          type: string
+          maxLength: 1000
+          minLength: 10
+          title: Reason
+        ttl_hours:
+          type: integer
+          maximum: 168.0
+          minimum: 1.0
+          title: Ttl Hours
+          default: 24
+      additionalProperties: false
       type: object
       required:
-      - detected_vulns
-      title: Body_submit_model_feedback_api_model_feedback_post
+      - repo_id
+      - environment
+      - actions
+      - reason
+      title: ApprovalCreateRequest
+    AutofixRequest:
+      properties:
+        vulnerability_id:
+          type: string
+          title: Vulnerability Id
+        repo_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Repo Path
+        provider:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Provider
+        model:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Model
+      type: object
+      required:
+      - vulnerability_id
+      title: AutofixRequest
+    Body_import_har_api_repositories__repo_id__imports_har_post:
+      properties:
+        file:
+          type: string
+          format: binary
+          title: File
+      type: object
+      required:
+      - file
+      title: Body_import_har_api_repositories__repo_id__imports_har_post
+    Body_import_postman_api_repositories__repo_id__imports_postman_post:
+      properties:
+        file:
+          type: string
+          format: binary
+          title: File
+        environment:
+          anyOf:
+          - type: string
+            format: binary
+          - type: 'null'
+          title: Environment
+      type: object
+      required:
+      - file
+      title: Body_import_postman_api_repositories__repo_id__imports_postman_post
     ConnectGitIntegrationRequest:
       properties:
         provider:
@@ -1242,6 +3057,78 @@ components:
         access_token: ghp_xxxxxxxxxxxx
         name: My GitHub Account
         provider: github
+    CreateWebhookRequest:
+      properties:
+        url:
+          type: string
+          title: Url
+        events:
+          items:
+            type: string
+          type: array
+          title: Events
+        secret:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Secret
+        allow_private:
+          type: boolean
+          title: Allow Private
+          default: false
+      type: object
+      required:
+      - url
+      title: CreateWebhookRequest
+    DastTargetRequest:
+      properties:
+        target_url:
+          type: string
+          maxLength: 2048
+          minLength: 8
+          title: Target Url
+        allow_private:
+          type: boolean
+          title: Allow Private
+          default: false
+        openapi_url:
+          anyOf:
+          - type: string
+            maxLength: 2048
+          - type: 'null'
+          title: Openapi Url
+        environment:
+          type: string
+          enum:
+          - development
+          - staging
+          - production
+          title: Environment
+          default: staging
+      type: object
+      required:
+      - target_url
+      title: DastTargetRequest
+    DiffScanRequest:
+      properties:
+        branch:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Branch
+        commit_sha:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Commit Sha
+        changed_files:
+          items:
+            type: string
+          type: array
+          title: Changed Files
+          default: []
+      type: object
+      title: DiffScanRequest
     GitIntegrationStatus:
       properties:
         provider:
@@ -1286,6 +3173,98 @@ components:
       - gitlab
       title: GitProvider
       description: Supported Git providers
+    GuardedDastScanRequest:
+      properties:
+        target_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Target Url
+        profile:
+          type: string
+          title: Profile
+          default: safe
+        allow_private:
+          type: boolean
+          title: Allow Private
+          default: false
+        max_crawl_pages:
+          type: integer
+          maximum: 1000.0
+          minimum: 1.0
+          title: Max Crawl Pages
+          default: 100
+        auth_config:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Auth Config
+        secondary_auth_config:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Secondary Auth Config
+        probe_paths:
+          anyOf:
+          - items:
+              type: string
+            type: array
+          - type: 'null'
+          title: Probe Paths
+        enable_zap:
+          type: boolean
+          title: Enable Zap
+          default: false
+        enable_nuclei:
+          type: boolean
+          title: Enable Nuclei
+          default: false
+        enable_schemathesis:
+          type: boolean
+          title: Enable Schemathesis
+          default: false
+        enable_dom_xss:
+          type: boolean
+          title: Enable Dom Xss
+          default: false
+        enable_nosql:
+          type: boolean
+          title: Enable Nosql
+          default: false
+        enable_jwt_tampering:
+          type: boolean
+          title: Enable Jwt Tampering
+          default: false
+        enable_write_access:
+          type: boolean
+          title: Enable Write Access
+          default: false
+        enable_access_suite:
+          type: boolean
+          title: Enable Access Suite
+          default: false
+        admin_auth_config:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Admin Auth Config
+        nuclei_templates:
+          anyOf:
+          - items:
+              type: string
+            type: array
+          - type: 'null'
+          title: Nuclei Templates
+        authorization_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Authorization Id
+      type: object
+      title: GuardedDastScanRequest
     HTTPValidationError:
       properties:
         detail:
@@ -1295,6 +3274,57 @@ components:
           title: Detail
       type: object
       title: HTTPValidationError
+    IdentityCreate:
+      properties:
+        name:
+          type: string
+          maxLength: 64
+          minLength: 1
+          pattern: ^[A-Za-z0-9_.-]+$
+          title: Name
+        role:
+          type: string
+          enum:
+          - user
+          - admin
+          title: Role
+          default: user
+        user_id:
+          anyOf:
+          - type: string
+            maxLength: 256
+          - type: 'null'
+          title: User Id
+        recipe:
+          additionalProperties: true
+          type: object
+          title: Recipe
+      additionalProperties: false
+      type: object
+      required:
+      - name
+      - recipe
+      title: IdentityCreate
+    ReconScanRequest:
+      properties:
+        target_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Target Url
+        templates:
+          anyOf:
+          - items:
+              type: string
+            type: array
+          - type: 'null'
+          title: Templates
+        allow_private:
+          type: boolean
+          title: Allow Private
+          default: false
+      type: object
+      title: ReconScanRequest
     ReportRequest:
       properties:
         repo_id:
@@ -1377,6 +3407,232 @@ components:
       - name
       - url
       title: Repository
+    RetestRequest:
+      properties:
+        finding_ids:
+          anyOf:
+          - items:
+              type: string
+            type: array
+            maxItems: 200
+          - type: 'null'
+          title: Finding Ids
+        authorization_id:
+          anyOf:
+          - type: string
+            maxLength: 128
+          - type: 'null'
+          title: Authorization Id
+      additionalProperties: false
+      type: object
+      title: RetestRequest
+    RiskContextRequest:
+      properties:
+        exposure:
+          type: string
+          enum:
+          - internet_facing
+          - partner
+          - internal
+          - isolated
+          title: Exposure
+          default: internal
+        data_sensitivity:
+          type: string
+          enum:
+          - regulated
+          - confidential
+          - internal
+          - public
+          title: Data Sensitivity
+          default: internal
+        asset_criticality:
+          type: string
+          enum:
+          - critical
+          - high
+          - medium
+          - low
+          title: Asset Criticality
+          default: medium
+      additionalProperties: false
+      type: object
+      title: RiskContextRequest
+    RunnerEnrollRequest:
+      properties:
+        runner_name:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Runner Name
+        enrollment_token:
+          type: string
+          maxLength: 512
+          minLength: 8
+          title: Enrollment Token
+        capabilities:
+          items:
+            type: string
+          type: array
+          maxItems: 32
+          title: Capabilities
+        scanners:
+          items:
+            type: string
+          type: array
+          maxItems: 64
+          title: Scanners
+        network_zone:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9_-]{0,63}$
+          title: Network Zone
+          default: internal
+        max_concurrent_jobs:
+          type: integer
+          maximum: 64.0
+          minimum: 1.0
+          title: Max Concurrent Jobs
+          default: 2
+      additionalProperties: false
+      type: object
+      required:
+      - runner_name
+      - enrollment_token
+      title: RunnerEnrollRequest
+    RunnerHeartbeatRequest:
+      properties:
+        runner_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Runner Id
+        active_job_ids:
+          items:
+            type: string
+          type: array
+          maxItems: 256
+          title: Active Job Ids
+      additionalProperties: false
+      type: object
+      title: RunnerHeartbeatRequest
+    RunnerJobClaimRequest:
+      properties:
+        runner_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Runner Id
+      additionalProperties: false
+      type: object
+      title: RunnerJobClaimRequest
+    RunnerJobRequest:
+      properties:
+        network_zone:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9_-]{0,63}$
+          title: Network Zone
+          default: internal
+        data_handling:
+          type: string
+          enum:
+          - metadata_only
+          - local_only
+          - full
+          title: Data Handling
+          default: metadata_only
+        profile:
+          anyOf:
+          - type: string
+            enum:
+            - quick
+            - standard
+            - comprehensive
+          - type: 'null'
+          title: Profile
+        required_scanners:
+          items:
+            type: string
+          type: array
+          maxItems: 32
+          title: Required Scanners
+        required_capabilities:
+          items:
+            type: string
+          type: array
+          maxItems: 16
+          title: Required Capabilities
+        branch:
+          anyOf:
+          - type: string
+            maxLength: 255
+          - type: 'null'
+          title: Branch
+        commit_sha:
+          anyOf:
+          - type: string
+            pattern: ^[0-9a-f]{7,40}$
+          - type: 'null'
+          title: Commit Sha
+      additionalProperties: false
+      type: object
+      title: RunnerJobRequest
+    RunnerJobResultRequest:
+      properties:
+        runner_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Runner Id
+        scan_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Scan Id
+        idempotency_key:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Idempotency Key
+        status:
+          type: string
+          enum:
+          - completed
+          - partial
+          - failed
+          title: Status
+          default: completed
+        data_handling:
+          type: string
+          enum:
+          - full
+          - metadata_only
+          - local_only
+          title: Data Handling
+          default: metadata_only
+        summary:
+          additionalProperties:
+            type: integer
+          type: object
+          title: Summary
+        findings:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          maxItems: 20000
+          title: Findings
+        scanner_runs:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          maxItems: 256
+          title: Scanner Runs
+      additionalProperties: false
+      type: object
+      required:
+      - idempotency_key
+      title: RunnerJobResultRequest
     Scan:
       properties:
         id:
@@ -1388,7 +3644,18 @@ components:
         status:
           type: string
           title: Status
-          default: pending
+          default: queued
+        status_reasons:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Status Reasons
+        profile:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Profile
         started_at:
           type: string
           format: date-time
@@ -1406,6 +3673,14 @@ components:
         vulnerabilities_count:
           type: integer
           title: Vulnerabilities Count
+          default: 0
+        review_count:
+          type: integer
+          title: Review Count
+          default: 0
+        suppressed_count:
+          type: integer
+          title: Suppressed Count
           default: 0
         quality_issues_count:
           type: integer
@@ -1492,6 +3767,16 @@ components:
           type: boolean
           title: Enable Eslint
           description: ESLint - JavaScript/TypeScript security
+          default: true
+        enable_brakeman:
+          type: boolean
+          title: Enable Brakeman
+          description: Brakeman - Ruby on Rails SAST
+          default: true
+        enable_njsscan:
+          type: boolean
+          title: Enable Njsscan
+          description: njsscan - JavaScript/Node.js/React Native SAST
           default: true
         enable_pylint:
           type: boolean
@@ -1593,11 +3878,54 @@ components:
           title: Enable Api Fuzzer
           description: API Fuzzer - Dedicated API security testing
           default: true
-        enable_zero_day_detector:
+        zap_spider_max_depth:
+          type: integer
+          title: Zap Spider Max Depth
+          description: ZAP spider max link depth
+          default: 5
+        zap_spider_max_duration_minutes:
+          type: integer
+          title: Zap Spider Max Duration Minutes
+          description: ZAP spider time cap (minutes)
+          default: 5
+        zap_spider_threads:
+          type: integer
+          title: Zap Spider Threads
+          description: ZAP spider thread count
+          default: 2
+        zap_spider_scope_includes:
+          items:
+            type: string
+          type: array
+          title: Zap Spider Scope Includes
+          description: Regex allowlist of URLs to crawl
+        zap_spider_scope_excludes:
+          items:
+            type: string
+          type: array
+          title: Zap Spider Scope Excludes
+          description: Regex denylist of URLs to skip
+        zap_enable_ajax_spider:
           type: boolean
-          title: Enable Zero Day Detector
-          description: ML-based zero-day detection
+          title: Zap Enable Ajax Spider
+          description: Force AJAX spider on (auto-detected for SPAs)
+          default: false
+        zap_ajax_max_duration_minutes:
+          type: integer
+          title: Zap Ajax Max Duration Minutes
+          description: AJAX spider time cap (minutes)
+          default: 5
+        zap_openapi_auto_discover:
+          type: boolean
+          title: Zap Openapi Auto Discover
+          description: Probe /openapi.json /swagger.json /api-docs on the target
           default: true
+        zap_session_dir:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Zap Session Dir
+          description: Persist session here to reuse spider results across runs
         enable_business_logic_scanner:
           type: boolean
           title: Enable Business Logic Scanner
@@ -1613,6 +3941,119 @@ components:
           title: Enable Auth Scanner
           description: Authentication vulnerability scanner
           default: true
+        enable_osv_scanner:
+          type: boolean
+          title: Enable Osv Scanner
+          description: osv-scanner - Multi-ecosystem CVE database
+          default: true
+        enable_cyclonedx:
+          type: boolean
+          title: Enable Cyclonedx
+          description: CycloneDX - Compliance-grade SBOM
+          default: true
+        enable_license_scanner:
+          type: boolean
+          title: Enable License Scanner
+          description: License compliance (copyleft detection)
+          default: true
+        enable_schemathesis:
+          type: boolean
+          title: Enable Schemathesis
+          description: Schemathesis - OpenAPI property-based fuzzing (requires base_url)
+          default: false
+        enable_garak:
+          type: boolean
+          title: Enable Garak
+          description: garak - LLM red-team probes (requires model creds)
+          default: false
+        enable_promptfoo:
+          type: boolean
+          title: Enable Promptfoo
+          description: promptfoo - LLM prompt regression eval
+          default: false
+        enable_prowler:
+          type: boolean
+          title: Enable Prowler
+          description: Prowler - Cloud security audit (requires cloud creds)
+          default: false
+        enable_kube_bench:
+          type: boolean
+          title: Enable Kube Bench
+          description: kube-bench - K8s CIS benchmark
+          default: false
+        enable_kube_hunter:
+          type: boolean
+          title: Enable Kube Hunter
+          description: kube-hunter - K8s runtime probing
+          default: false
+        enable_kics:
+          type: boolean
+          title: Enable Kics
+          description: KICS - IaC misconfiguration scanner (Checkmarx)
+          default: false
+        enable_kubescape:
+          type: boolean
+          title: Enable Kubescape
+          description: Kubescape - Kubernetes manifest/Helm posture
+          default: false
+        enable_agent_skill_scanner:
+          type: boolean
+          title: Enable Agent Skill Scanner
+          description: AI agent skills & MCP config scanner (Cisco skill-scanner + built-in rules)
+          default: true
+        enable_ci_workflow_scanner:
+          type: boolean
+          title: Enable Ci Workflow Scanner
+          description: CI workflow security (zizmor for GitHub Actions + built-in GitLab/Jenkins rules)
+          default: true
+        enable_dependency_confusion_scanner:
+          type: boolean
+          title: Enable Dependency Confusion Scanner
+          description: Dependency confusion config lint (pip, npm, NuGet, Maven/Gradle)
+          default: true
+        dependency_confusion_registry_lookup:
+          type: boolean
+          title: Dependency Confusion Registry Lookup
+          description: Ask public registries whether internal package names are unclaimed
+          default: false
+        dependency_confusion_mirrors:
+          additionalProperties:
+            type: string
+          type: object
+          title: Dependency Confusion Mirrors
+          description: 'Registry mirrors for the unclaimed-name check, e.g. {''npm'': url, ''pypi'': url}'
+        schemathesis_base_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Schemathesis Base Url
+          description: 'Schemathesis: base URL of the running API to fuzz'
+        prowler_provider:
+          type: string
+          title: Prowler Provider
+          description: 'Prowler: cloud provider (aws | gcp | azure)'
+          default: aws
+        garak_model_type:
+          type: string
+          title: Garak Model Type
+          description: 'garak: model type (openai | huggingface | ...)'
+          default: openai
+        garak_model_name:
+          type: string
+          title: Garak Model Name
+          description: 'garak: model name to probe'
+          default: gpt-3.5-turbo
+        kube_bench_targets:
+          type: string
+          title: Kube Bench Targets
+          description: 'kube-bench: CIS targets (e.g. node, master, etcd)'
+          default: node
+        kube_hunter_remote:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Kube Hunter Remote
+          description: 'kube-hunter: remote target host/IP (None = local cluster)'
       type: object
       title: ScannerSettings
       description: Settings for all security scanners - user can enable/disable each scanner
@@ -1621,7 +4062,18 @@ components:
         enable_bandit: true
         enable_semgrep: true
         enable_zap_dast: false
-        enable_zero_day_detector: true
+    SessionRequest:
+      properties:
+        token:
+          type: string
+          maxLength: 512
+          minLength: 16
+          title: Token
+      additionalProperties: false
+      type: object
+      required:
+      - token
+      title: SessionRequest
     SettingsResponse:
       properties:
         llm_api_keys:
@@ -1675,12 +4127,69 @@ components:
           snyk_token: false
         scanner_config: {}
         system: {}
+    TriageStatus:
+      type: string
+      enum:
+      - new
+      - open
+      - needs_triage
+      - confirmed
+      - remediation
+      - resolved
+      - false_positive
+      - accepted_risk
+      - expiry_review
+      title: TriageStatus
+    TriageUpdateRequest:
+      properties:
+        status:
+          $ref: '#/components/schemas/TriageStatus'
+        reason:
+          anyOf:
+          - type: string
+            maxLength: 2000
+          - type: 'null'
+          title: Reason
+        owner:
+          anyOf:
+          - type: string
+            maxLength: 256
+            minLength: 1
+          - type: 'null'
+          title: Owner
+        due_date:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Due Date
+        expires_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Expires At
+        authorization_id:
+          anyOf:
+          - type: string
+            maxLength: 128
+          - type: 'null'
+          title: Authorization Id
+        environment:
+          type: string
+          enum:
+          - development
+          - staging
+          - production
+          title: Environment
+          default: production
+      additionalProperties: false
+      type: object
+      required:
+      - status
+      title: TriageUpdateRequest
     UnifiedScanRequest:
       properties:
-        enable_zero_day:
-          type: boolean
-          title: Enable Zero Day
-          default: true
         enable_business_logic:
           type: boolean
           title: Enable Business Logic
@@ -1757,11 +4266,6 @@ components:
       description: Request model for unified comprehensive scan
     UpdateAIScannerSettingsRequest:
       properties:
-        enable_zero_day_detector:
-          anyOf:
-          - type: boolean
-          - type: 'null'
-          title: Enable Zero Day Detector
         enable_business_logic_scanner:
           anyOf:
           - type: boolean
@@ -1858,6 +4362,16 @@ components:
           - type: boolean
           - type: 'null'
           title: Enable Eslint
+        enable_brakeman:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Enable Brakeman
+        enable_njsscan:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Enable Njsscan
         enable_pylint:
           anyOf:
           - type: boolean
@@ -1958,11 +4472,6 @@ components:
           - type: boolean
           - type: 'null'
           title: Enable Api Fuzzer
-        enable_zero_day_detector:
-          anyOf:
-          - type: boolean
-          - type: 'null'
-          title: Enable Zero Day Detector
         enable_business_logic_scanner:
           anyOf:
           - type: boolean
@@ -1978,6 +4487,118 @@ components:
           - type: boolean
           - type: 'null'
           title: Enable Auth Scanner
+        enable_osv_scanner:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Enable Osv Scanner
+        enable_cyclonedx:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Enable Cyclonedx
+        enable_license_scanner:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Enable License Scanner
+        enable_schemathesis:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Enable Schemathesis
+        enable_garak:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Enable Garak
+        enable_promptfoo:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Enable Promptfoo
+        enable_prowler:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Enable Prowler
+        enable_kube_bench:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Enable Kube Bench
+        enable_kube_hunter:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Enable Kube Hunter
+        enable_kics:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Enable Kics
+        enable_kubescape:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Enable Kubescape
+        enable_agent_skill_scanner:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Enable Agent Skill Scanner
+        enable_ci_workflow_scanner:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Enable Ci Workflow Scanner
+        enable_dependency_confusion_scanner:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Enable Dependency Confusion Scanner
+        dependency_confusion_registry_lookup:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Dependency Confusion Registry Lookup
+        dependency_confusion_mirrors:
+          anyOf:
+          - additionalProperties:
+              type: string
+            type: object
+          - type: 'null'
+          title: Dependency Confusion Mirrors
+        schemathesis_base_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Schemathesis Base Url
+        prowler_provider:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Prowler Provider
+        garak_model_type:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Garak Model Type
+        garak_model_name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Garak Model Name
+        kube_bench_targets:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Kube Bench Targets
+        kube_hunter_remote:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Kube Hunter Remote
       type: object
       title: UpdateScannerSettingsRequest
       description: Request model for updating scanner settings - any scanner can be enabled/disabled
@@ -2002,6 +4623,30 @@ components:
       - msg
       - type
       title: ValidationError
+    VerifyFindingRequest:
+      properties:
+        finding_ids:
+          items:
+            type: string
+          type: array
+          title: Finding Ids
+        verification_mode:
+          type: string
+          title: Verification Mode
+          default: non_destructive
+        environment:
+          type: string
+          title: Environment
+          default: staging
+        authorization_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Authorization Id
+      type: object
+      required:
+      - finding_ids
+      title: VerifyFindingRequest
     Vulnerability:
       properties:
         id:
@@ -2053,6 +4698,16 @@ components:
           - type: number
           - type: 'null'
           title: Cvss Score
+        cve_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Cve Id
+        kev:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Kev
         fix_recommendation:
           anyOf:
           - type: string
@@ -2061,6 +4716,78 @@ components:
         detected_by:
           type: string
           title: Detected By
+        triage_tier:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Triage Tier
+        review_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Review Reason
+        url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Url
+        method:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Method
+        param:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Param
+        evidence:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Evidence
+        runtime_verified:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Runtime Verified
+        triage_status:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Triage Status
+        triage_owner:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Triage Owner
+        triage_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Triage Reason
+        triage_due_date:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Triage Due Date
+        risk_acceptance:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Risk Acceptance
+        risk_score:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Risk Score
+        risk_factors:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Risk Factors
         created_at:
           type: string
           format: date-time

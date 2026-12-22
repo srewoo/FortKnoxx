@@ -16,11 +16,10 @@ WORKDIR /app
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
-COPY requirements-base.txt requirements-ml.txt requirements.txt constraints.txt* ./
+COPY requirements-base.txt requirements.txt constraints.txt ./
 RUN pip install --upgrade pip wheel "setuptools<82" \
     && pip install "numpy<2" \
-    && (pip install -r requirements.txt -c constraints.txt 2>/dev/null \
-        || pip install -r requirements.txt --use-deprecated=legacy-resolver)
+    && pip install -r requirements.txt -c constraints.txt
 
 # Semgrep in an ISOLATED venv: its pinned OpenTelemetry/mcp/PyJWT versions
 # conflict with the app's, and it only ever runs as a subprocess.
@@ -35,9 +34,10 @@ ENV PATH="/opt/venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1
 
-# Runtime tools: git for repo cloning, docker CLI for ZAP DAST + Trivy invocations.
+# Runtime tools: git for repo cloning. No docker CLI: container scanners
+# (ZAP) run through apps/scanner-broker, which alone holds the socket.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        git curl ca-certificates docker.io \
+        git curl ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && useradd -m -u 1000 fortknoxx
 
@@ -49,7 +49,15 @@ ENV FORTKNOXX_SEMGREP_BIN=/opt/semgrep/bin/semgrep \
 WORKDIR /app
 COPY . .
 
-RUN chown -R fortknoxx:fortknoxx /app
+# Code stays root-owned: readable, not writable, by the app user (COPY keeps
+# host modes, and some checkouts have 0700 dirs). Writable state lives in
+# FORTKNOXX_STATE_DIR, the scan-work volume and /tmp (see docker-compose.yml).
+RUN chmod -R a+rX,go-w /app \
+    && mkdir -p /var/lib/fortknoxx /scan_work \
+    && chown fortknoxx:fortknoxx /var/lib/fortknoxx /scan_work \
+    && chmod 0750 /var/lib/fortknoxx /scan_work
+ENV FORTKNOXX_STATE_DIR=/var/lib/fortknoxx \
+    FORTKNOXX_SCAN_WORK_DIR=/scan_work
 USER fortknoxx
 
 EXPOSE 8000

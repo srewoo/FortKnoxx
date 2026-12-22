@@ -283,9 +283,8 @@ class SettingsManager:
         """
         try:
             settings = {
-                "enable_zero_day_detector": True,  # Default to enabled
                 "enable_business_logic_scanner": True,
-                "enable_llm_security_scanner": True,
+                "enable_llm_security_scanner": False,  # experimental (ADR-014)
                 "enable_auth_scanner": True  # Now enabled by default
             }
 
@@ -306,9 +305,8 @@ class SettingsManager:
         except Exception as e:
             logger.error(f"Error getting AI scanner settings: {str(e)}")
             return {
-                "enable_zero_day_detector": True,
                 "enable_business_logic_scanner": True,
-                "enable_llm_security_scanner": True,
+                "enable_llm_security_scanner": False,  # experimental (ADR-014)
                 "enable_auth_scanner": True
             }
 
@@ -325,7 +323,6 @@ class SettingsManager:
         try:
             for key, value in settings.items():
                 if key in [
-                    "enable_zero_day_detector",
                     "enable_business_logic_scanner",
                     "enable_llm_security_scanner",
                     "enable_auth_scanner"

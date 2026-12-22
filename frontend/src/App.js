@@ -138,7 +138,6 @@ const Dashboard = () => {
 
       // AI Analysis is configured if ANY AI scanner is enabled (they work without API keys)
       const aiScannersEnabled =
-        scannerSettings.enable_zero_day_detector !== false ||
         scannerSettings.enable_business_logic_scanner !== false ||
         scannerSettings.enable_llm_security_scanner !== false ||
         scannerSettings.enable_auth_scanner !== false;
@@ -260,7 +259,7 @@ const Dashboard = () => {
       )}
 
       {/* AI-Powered Security Analysis Status */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         <Card className={`${aiStatus.configured ? 'bg-gradient-to-br from-purple-500/10 to-blue-500/10 border-purple-500/20' : 'bg-muted/30 border-dashed'}`}>
           <CardContent className="py-4">
             <div className="flex items-center gap-3">
@@ -291,45 +290,6 @@ const Dashboard = () => {
                 ))}
               </div>
             )}
-          </CardContent>
-        </Card>
-
-        <Card className={`bg-gradient-to-br from-amber-500/10 to-orange-500/10 ${
-          aiStatus.scannerSettings?.enable_zero_day_detector !== false
-            ? 'border-amber-500/20'
-            : 'border-dashed border-muted opacity-60'
-        }`}>
-          <CardContent className="py-4">
-            <div className="flex items-center gap-3">
-              <div className={`h-10 w-10 rounded-lg flex items-center justify-center ${
-                aiStatus.scannerSettings?.enable_zero_day_detector !== false
-                  ? 'bg-amber-500/20'
-                  : 'bg-muted'
-              }`}>
-                <AlertTriangle className={`h-5 w-5 ${
-                  aiStatus.scannerSettings?.enable_zero_day_detector !== false
-                    ? 'text-amber-500'
-                    : 'text-muted-foreground'
-                }`} />
-              </div>
-              <div>
-                <div className="text-sm text-muted-foreground">ML Pattern Detector</div>
-                <div className="font-semibold flex items-center gap-2">
-                  {aiStatus.scannerSettings?.enable_zero_day_detector !== false ? (
-                    <>
-                      <CheckCircle className="h-4 w-4 text-green-500" />
-                      AI-Powered
-                    </>
-                  ) : (
-                    <>
-                      <XCircle className="h-4 w-4 text-muted-foreground" />
-                      Disabled
-                    </>
-                  )}
-                </div>
-              </div>
-            </div>
-            <p className="text-xs text-muted-foreground mt-2">Detects unknown vulnerabilities using pattern analysis</p>
           </CardContent>
         </Card>
 
@@ -1858,7 +1818,6 @@ const SettingsPage = () => {
   });
   const [apiKeyStatus, setApiKeyStatus] = useState({});
   const [aiScannerSettings, setAiScannerSettings] = useState({
-    enable_zero_day_detector: true,
     enable_business_logic_scanner: true,
     enable_llm_security_scanner: true,
     enable_auth_scanner: true
@@ -1902,7 +1861,6 @@ const SettingsPage = () => {
         axios.get(`${API}/settings`),
         axios.get(`${API}/settings/scanners`),
         axios.get(`${API}/settings/ai-scanners`).catch(() => ({ data: {
-          enable_zero_day_detector: true,
           enable_business_logic_scanner: true,
           enable_llm_security_scanner: true,
           enable_auth_scanner: false
@@ -2326,27 +2284,6 @@ const SettingsPage = () => {
         </CardHeader>
         <CardContent className="space-y-6">
           <div className="space-y-4">
-            <div className="flex items-center justify-between p-4 border rounded-lg">
-              <div className="flex-1">
-                <div className="font-medium">ML Pattern Detector</div>
-                <div className="text-sm text-muted-foreground">
-                  ML-based anomaly detection for unknown vulnerabilities
-                </div>
-              </div>
-              <div className="flex items-center gap-3">
-                <Badge variant={aiScannerSettings.enable_zero_day_detector ? "default" : "secondary"}>
-                  {aiScannerSettings.enable_zero_day_detector ? "Enabled" : "Disabled"}
-                </Badge>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => toggleAiScanner("enable_zero_day_detector")}
-                >
-                  {aiScannerSettings.enable_zero_day_detector ? "Disable" : "Enable"}
-                </Button>
-              </div>
-            </div>
-
             <div className="flex items-center justify-between p-4 border rounded-lg">
               <div className="flex-1">
                 <div className="font-medium">Business Logic Scanner</div>

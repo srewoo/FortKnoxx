@@ -13,6 +13,8 @@ on:
     paths:
       - "backend/**"
       - "frontend/**"
+      - "apps/scanner-broker/**"
+      - "docker-compose.yml"
       - "docs/api/**"
       - ".github/workflows/ci.yml"
       - ".pre-commit-config.yaml"
@@ -69,6 +71,8 @@ jobs:
             tests/test_result_safety.py \
             tests/test_schemas.py \
             tests/test_scoring.py \
+            tests/test_compose_hardening.py \
+            tests/test_scanner_broker_client.py \
             tests/api/ \
             tests/db_client/ \
             -q \
@@ -81,6 +85,27 @@ jobs:
         # result to fix.
         run: |
           python scripts/export_openapi.py --check
+
+  scanner-broker:
+    # The only service allowed the Docker socket: its policy tests are the
+    # contract that it cannot be talked into a privileged container.
+    name: scanner-broker policy + tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps/scanner-broker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: pip install -e ".[dev]"
+      - name: Ruff
+        run: ruff check src tests
+      - name: Pytest
+        run: pytest -q
 
   pre-commit:
     name: pre-commit (full repo)

@@ -180,7 +180,8 @@ async def get_installed_scanners() -> dict[str, dict[str, Any]]:
         "zap_dast": {
             "name": "OWASP ZAP (DAST)",
             "type": "Dynamic Web Security",
-            "installed": bool(shutil.which("docker")),
+            # Compose runs ZAP through the scanner broker; the backend has no docker CLI.
+            "installed": bool(shutil.which("docker") or os.environ.get("FORTKNOXX_SCANNER_BROKER_URL")),
         },
         "horusec": {
             "name": "Horusec",

@@ -52,3 +52,9 @@ cyclonedx-python-lib>=7.0.0,<8.0.0
 # silently kills every SAST scan. Pin below 1.28 to keep Semgrep runnable.
 opentelemetry-exporter-otlp-proto-common<1.28
 opentelemetry-exporter-otlp-proto-http<1.28
+
+# --- Pydantic ---
+# requirements-base pins typing-inspection==0.4.2; pydantic 2.14 needs a newer
+# one and crashes at import (DEPRECATED_ALIASES_IDS). Cap at the series the
+# test suite runs on until both are bumped together.
+pydantic>=2.10.0,<2.13

@@ -14,7 +14,7 @@ Shipped on top of the v1.0 scanner platform:
 
 | Feature | What it does | Docs |
 | --- | --- | --- |
-| **Docker Compose stack** | `make up` runs mongo + redis + backend + frontend with healthchecks | [`docker-compose.yml`](docker-compose.yml) |
+| **Docker Compose stack** | `make up` runs mongo + redis + backend + scanner-broker + frontend with healthchecks. The backend has no Docker socket ([ADR-012](docs/adr/ADR-012-docker-socket-scanner-broker.md)) | [`docker-compose.yml`](docker-compose.yml) |
 | **Triage engine** | Cross-scanner dedup via fingerprint + CWE family map, LLM verdict cache, `.fortknoxx/ignore.yml` | [`docs/triage.md`](docs/triage.md) |
 | **Two-tier scan model** | `?tier=fast\|deep\|auto` — secs for PR builds, minutes for nightlies | [`docs/scan-tiers.md`](docs/scan-tiers.md) |
 | **LLM autofix** | Returns *unified diffs* validated by `git apply --check`, cached per `(fingerprint, file_hash)`, Ollama fallback | [`docs/autofix.md`](docs/autofix.md) |
@@ -140,6 +140,19 @@ EPSS, OTel collector). Marginal LLM cost only.
 
 ## 🌟 Key Features
 
+**What FortKnoxx stands behind** ([ADR-014](docs/adr/ADR-014-product-focus-and-feature-tiers.md)):
+SAST with dataflow verification, supply-chain and CI/CD scanning, and proven
+API authorisation testing, behind a human-gated MCP boundary. Every feature
+carries a tier in `backend/engines/feature_tiers.py`:
+
+- **Core**: on by default, backed by a published benchmark or a behaviour test.
+- **Supported**: maintained wrappers. The default-on ones still owe a contract test.
+- **Experimental**: off by default, no support promise. This covers LLM
+  red-teaming (LLM scanner, garak, promptfoo), CNAPP (Prowler, kube-bench,
+  kube-hunter, Kubescape), the recording proxy, the OOB server and the
+  OAuth/GraphQL/LLM API checks. Enable the non-scanner ones with
+  `FORTKNOXX_EXPERIMENTAL=recording_proxy,…`.
+
 ### 🔬 Dataflow-verified SAST
 
 - Semgrep (25 registry packs + FortKnoxx custom taint packs for Java and
@@ -154,25 +167,23 @@ EPSS, OTel collector). Marginal LLM cost only.
 
 ### 🤖 Experimental / runtime engines
 
-#### 1. ML pattern detector (experimental, formerly "Zero-Day Detector")
-- GNN over code property graphs + CodeBERT embeddings.
-- **Trained on synthetic templates of known vulnerability classes**, so it is a
-  learned pattern matcher, not a detector of novel ("zero-day") bugs. It has
-  no published benchmark numbers yet; treat its findings as low-confidence.
+The ML "zero-day" detector was removed after benchmarking showed its GNN put
+the same labels on every file at ~0.5 confidence
+([ADR-013](docs/adr/ADR-013-archive-zero-day-ml-engine.md)).
 
-#### 2. Business Logic Scanner (Runtime Testing)
+#### 1. Business Logic Scanner (Runtime Testing)
 - Detects: IDOR, workflow bypass, race conditions, price manipulation
 - **Static Flow Analysis** + **Runtime Verification**
 - 10+ business logic vulnerability patterns
 - Actual HTTP requests to verify exploitability
 
-#### 3. LLM Security Scanner (Adversarial Testing)
+#### 2. LLM Security Scanner (Adversarial Testing)
 - Wraps Garak and Promptfoo alongside FortKnoxx's own payloads
 - 1 000+ adversarial payloads (prompt injection, jailbreak, data leakage)
 - Real API testing (OpenAI, Anthropic, Gemini)
 - 8 attack categories: injection, jailbreak, prompt extraction, tool abuse, …
 
-#### 4. Auth/AuthZ Scanner (Runtime Testing)
+#### 3. Auth/AuthZ Scanner (Runtime Testing)
 - **JWT**: algorithm confusion, weak secrets, signature bypass
 - **OAuth 2.0**: redirect URI manipulation, PKCE enforcement, scope escalation
 - **Session**: cookie security, fixation, hijacking
@@ -225,10 +236,11 @@ cd FortKnoxx
 cp env.sample .env
 openssl rand -hex 32                                                 # JWT_SECRET_KEY
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"   # ENCRYPTION_MASTER_KEY
-# edit .env, paste both values
+make broker-token            # FORTKNOXX_SCANNER_BROKER_TOKEN(+_HASH) for ZAP via the broker
+# edit .env, paste all four values
 
 # 2. Bring up the full stack
-make up                       # mongo + redis + backend + frontend
+make up                       # mongo + redis + backend + scanner-broker + frontend
 make logs                     # tail everything
 make down                     # stop
 ```
@@ -237,7 +249,7 @@ Then open **http://localhost:3000** and sign in with an API token. On first
 start the backend generates one (it never runs unauthenticated):
 
 ```bash
-docker compose exec backend cat .fortknoxx_admin_token     # Docker
+docker compose exec backend cat /var/lib/fortknoxx/.fortknoxx_admin_token   # Docker
 cat backend/.fortknoxx_admin_token                         # local install
 ```
 
@@ -424,7 +436,7 @@ Full Swagger UI: **http://localhost:8000/docs**
 | Set | Scanners | Tier policy |
 | --- | --- | --- |
 | `FAST_SCANNERS` | Semgrep, Bandit, ESLint, Gitleaks, TruffleHog, ShellCheck, Hadolint, Pylint, Flake8, SQLFluff | runs in fast and deep |
-| `DEEP_ONLY_SCANNERS` | Zero-day GNN, Business Logic, LLM, Auth, CodeQL, ZAP DAST, API Fuzzer, Schemathesis, Garak, Promptfoo, Nuclei, Prowler, kube-bench, kube-hunter, SpotBugs, Pyre, Horusec, Snyk | deep only |
+| `DEEP_ONLY_SCANNERS` | Business Logic, LLM, Auth, CodeQL, ZAP DAST, API Fuzzer, Schemathesis, Garak, Promptfoo, Nuclei, Prowler, kube-bench, kube-hunter, SpotBugs, Pyre, Horusec, Snyk | deep only |
 | `ALWAYS_ON` | Grype, Trivy, Checkov, OSV, license, CycloneDX | both tiers |
 
 The tier is layered on top of the user's saved settings — if you've
@@ -561,7 +573,6 @@ FortKnoxx/
 │   │   ├── auth_scanner/               # JWT / OAuth2 / session
 │   │   ├── logic/                      # business-logic flaws
 │   │   ├── llm_security/               # adversarial LLM testing
-│   │   ├── zero_day/                   # GNN + CodeBERT
 │   │   ├── payloads/                   # 500+ attack payloads
 │   │   └── specialized/                # external scanner adapters
 │   ├── scanners/
@@ -799,8 +810,7 @@ Full Swagger UI: **http://localhost:8000/docs**
 3. **Pentesting** — runtime verification + 500-payload library.
 4. **Compliance audits** — `evidence-pack` ZIP for SOC2/PCI.
 5. **AI/LLM apps** — dedicated prompt-injection / jailbreak scanner.
-6. **ML research** — experimental GNN + CodeBERT pattern detector.
-7. **Vendor evaluation** — `make benchmark` produces numbers you can compare.
+6. **Vendor evaluation** — `make benchmark` produces numbers you can compare.
 
 ---
 

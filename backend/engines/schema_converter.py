@@ -32,7 +32,6 @@ class SchemaConverter:
 
     def convert_all(
         self,
-        zero_day_findings: List[Any],
         business_logic_findings: List[Any],
         llm_findings: List[Any],
         auth_findings: List[Any],
@@ -49,7 +48,6 @@ class SchemaConverter:
         unified_findings = []
 
         # Convert each scanner type
-        unified_findings.extend(self.convert_zero_day(zero_day_findings))
         unified_findings.extend(self.convert_business_logic(business_logic_findings))
         unified_findings.extend(self.convert_llm_security(llm_findings))
         unified_findings.extend(self.convert_auth_scanner(auth_findings))
@@ -60,39 +58,6 @@ class SchemaConverter:
         logger.info(f"Converted {len(unified_findings)} findings to UVS format")
 
         return unified_findings
-
-    def convert_zero_day(self, findings: List[Any]) -> List[UniversalVulnerability]:
-        """Convert Zero-Day ML detector findings to UVS"""
-        converted = []
-
-        for finding in findings:
-            try:
-                vuln = UniversalVulnerability(
-                    title=f"ML-Detected Anomaly: {getattr(finding, 'anomaly_type', 'Unknown')}",
-                    description=getattr(finding, 'description', 'Machine learning detected a potential security anomaly'),
-                    category=VulnerabilityCategory.OTHER,
-                    type="ml_anomaly",
-                    severity=self._map_severity(getattr(finding, 'severity', 'medium')),
-                    confidence=getattr(finding, 'confidence', 0.7),
-                    exploitability=ExploitabilityLevel.THEORETICAL,
-                    file_path=getattr(finding, 'file_path', 'unknown'),
-                    line_start=getattr(finding, 'line_number', 1),
-                    code_snippet=getattr(finding, 'code_snippet', None),
-                    detection_source="zero_day_ml",
-                    business_impact="Potential novel vulnerability detected by ML",
-                    metadata={
-                        "anomaly_score": getattr(finding, 'anomaly_score', 0.0),
-                        "graph_features": getattr(finding, 'graph_features', {}),
-                        "model_version": "gnn-v1.0"
-                    },
-                    repo_id=self.repo_id,
-                    scan_id=self.scan_id
-                )
-                converted.append(vuln)
-            except Exception as e:
-                logger.error(f"Error converting zero-day finding: {e}")
-
-        return converted
 
     def convert_business_logic(self, findings: List[Any]) -> List[UniversalVulnerability]:
         """Convert Business Logic scanner findings to UVS"""

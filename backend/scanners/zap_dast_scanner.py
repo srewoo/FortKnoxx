@@ -23,7 +23,6 @@ import json
 import logging
 import os
 import shutil
-import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -31,10 +30,11 @@ from urllib.parse import urlparse
 
 import httpx
 
+from services.scanner_broker import BrokerError, ScannerBrokerClient, broker_from_env
+
 from .zap import (
     AuthConfig,
     OpenApiConfig,
-    SpiderConfig,
     ZapScanConfig,
     discover_openapi_spec_url,
 )
@@ -44,6 +44,7 @@ from .zap.plugin_map import canonical_for_plugin
 logger = logging.getLogger(__name__)
 
 ZAP_IMAGE = "ghcr.io/zaproxy/zaproxy:stable"
+ZAP_ARGS = ("zap.sh", "-cmd", "-autorun", "/zap/wrk/plan.yaml")
 
 # Risk → severity mapping (ZAP riskcode 0..3).
 _RISK_TO_SEVERITY = {"3": "high", "2": "medium", "1": "low", "0": "info"}
@@ -88,10 +89,16 @@ class ZAPDastScanner:
         return await self.scan_with_config(config)
 
     async def scan_with_config(self, config: ZapScanConfig) -> list[dict]:
-        if not await _docker_available():
-            logger.warning("Docker not available — ZAP DAST skipped")
+        broker = broker_from_env()
+        if broker is not None:
+            if not await broker.available():
+                logger.warning("Scanner broker unavailable: ZAP DAST skipped")
+                return []
+        elif not await _docker_available():
+            logger.warning("Docker not available: ZAP DAST skipped")
             return []
-        await _ensure_image(self.docker_image)
+        else:
+            await _ensure_image(self.docker_image)
 
         # Auto-detect SPA targets so the AJAX spider kicks in even when
         # the user didn't toggle it explicitly.
@@ -107,66 +114,87 @@ class ZAPDastScanner:
         ):
             resolved_spec_url = await discover_openapi_spec_url(config.target_url)
 
-        with tempfile.TemporaryDirectory(dir=_work_root()) as tmpdir:
-            workdir = Path(tmpdir)
-            # ZAP runs as uid 1000 inside the container and must write
-            # its report here; the private 0700 parent keeps it from
-            # other local users.
-            os.chmod(workdir, 0o777)
-            (workdir / "session").mkdir(exist_ok=True)
-            os.chmod(workdir / "session", 0o777)
-
-            # Mount the user's persisted session dir into the container if
-            # they specified one. Otherwise we still write into the temp
-            # session subdir so jobs share state within this run.
-            session_mount = config.session_dir or str(workdir / "session")
-            os.makedirs(session_mount, exist_ok=True)
-
-            if config.openapi.spec_path:
-                shutil.copy(config.openapi.spec_path, workdir / "openapi-spec")
-
-            plan = build_automation_plan(
-                config,
-                report_dir="/zap/wrk",
-                resolved_openapi_url=resolved_spec_url,
-                spa_detected=spa_detected,
-            )
-            (workdir / "plan.yaml").write_text(render_yaml(plan))
-            self._write_auth_scripts(workdir, config.auth)
-
-            cmd = [
-                "docker", "run", "--rm",
-                "-v", f"{workdir}:/zap/wrk:rw",
-                "-v", f"{session_mount}:/zap/wrk/session:rw",
-                self.docker_image,
-                "zap.sh", "-cmd",
-                "-autorun", "/zap/wrk/plan.yaml",
-            ]
-
-            try:
-                proc = await asyncio.create_subprocess_exec(
-                    *cmd,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                )
-                try:
-                    stdout, stderr = await asyncio.wait_for(
-                        proc.communicate(), timeout=config.timeout_seconds
-                    )
-                except asyncio.TimeoutError:
-                    proc.kill()
-                    logger.error("ZAP scan timed out after %ss", config.timeout_seconds)
-                    return _parse_report(workdir / "zap-report.json")
-                logger.info("ZAP output (tail): %s", (stdout or b"").decode(errors="replace")[-3000:])
-                if proc.returncode not in (0, 1, 2):
-                    logger.error(
-                        "ZAP exited %s: %s", proc.returncode, (stderr or b"").decode(errors="replace")[-2000:]
-                    )
-            except Exception as exc:
-                logger.error("ZAP scan invocation failed: %s", exc)
-                return []
-
+        workdir = broker.new_job_dir("zap") if broker else Path(tempfile.mkdtemp(dir=_work_root()))
+        try:
+            # Broker mode: backend and ZAP are both uid 1000, so owner access is
+            # enough. A developer's own uid differs from ZAP's, so open it up;
+            # the 0700 parent from _work_root() still keeps other users out.
+            mode = 0o770 if broker is not None else 0o777
+            self._prepare_workdir(workdir, config, resolved_spec_url, spa_detected, mode)
+            if broker is not None:
+                await self._run_via_broker(broker, workdir, config)
+            else:
+                await self._run_local(workdir, config)
             return _parse_report(workdir / "zap-report.json")
+        except BrokerError as exc:
+            logger.error("ZAP scan refused by scanner broker: %s", exc)
+            return []
+        finally:
+            shutil.rmtree(workdir, ignore_errors=True)
+
+    def _prepare_workdir(
+        self, workdir: Path, config: ZapScanConfig, resolved_spec_url: str | None, spa_detected: bool, mode: int
+    ) -> None:
+        # ZAP runs as uid 1000 inside the container and must write its report here.
+        os.chmod(workdir, mode)
+        session = workdir / "session"
+        if config.session_dir and os.path.isdir(config.session_dir):
+            # Copied in (and back out afterwards) so the container only
+            # ever mounts the job directory.
+            shutil.copytree(config.session_dir, session, dirs_exist_ok=True)
+        session.mkdir(exist_ok=True)
+        os.chmod(session, mode)
+
+        if config.openapi.spec_path:
+            shutil.copy(config.openapi.spec_path, workdir / "openapi-spec")
+
+        plan = build_automation_plan(
+            config,
+            report_dir="/zap/wrk",
+            resolved_openapi_url=resolved_spec_url,
+            spa_detected=spa_detected,
+        )
+        (workdir / "plan.yaml").write_text(render_yaml(plan))
+        self._write_auth_scripts(workdir, config.auth)
+
+    @staticmethod
+    def _save_session(workdir: Path, config: ZapScanConfig) -> None:
+        if config.session_dir:
+            os.makedirs(config.session_dir, exist_ok=True)
+            shutil.copytree(workdir / "session", config.session_dir, dirs_exist_ok=True)
+
+    async def _run_via_broker(self, broker: ScannerBrokerClient, workdir: Path, config: ZapScanConfig) -> None:
+        result = await broker.run("zap", workdir, list(ZAP_ARGS), timeout_s=config.timeout_seconds)
+        if result.timed_out:
+            logger.error("ZAP scan timed out after %ss", config.timeout_seconds)
+        elif result.returncode not in (0, 1, 2):
+            logger.error("ZAP exited %s: %s", result.returncode, result.stderr_tail[-2000:])
+        self._save_session(workdir, config)
+
+    async def _run_local(self, workdir: Path, config: ZapScanConfig) -> None:
+        """Developer mode: a local Docker CLI, with the same sandbox the broker applies."""
+        name = f"fkx-zap-{workdir.name}"
+        cmd = local_sandbox_argv(name, workdir, self.docker_image) + list(ZAP_ARGS)
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+            )
+            try:
+                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=config.timeout_seconds)
+            except TimeoutError:
+                proc.kill()
+                await _docker_kill(name)  # killing the CLI leaves the --rm container running
+                logger.error("ZAP scan timed out after %ss", config.timeout_seconds)
+                return
+            logger.info("ZAP output (tail): %s", (stdout or b"").decode(errors="replace")[-3000:])
+            if proc.returncode not in (0, 1, 2):
+                logger.error(
+                    "ZAP exited %s: %s", proc.returncode, (stderr or b"").decode(errors="replace")[-2000:]
+                )
+        except Exception as exc:
+            logger.error("ZAP scan invocation failed: %s", exc)
+            return
+        self._save_session(workdir, config)
 
     # ------------------------------------------------------------------ internals
 
@@ -246,6 +274,29 @@ async def _docker_available() -> bool:
         return proc.returncode == 0
     except Exception:
         return False
+
+
+def local_sandbox_argv(name: str, workdir: Path, image: str) -> list[str]:
+    """Mirror of apps/scanner-broker's sandbox for runs on a developer's Docker."""
+    return [
+        "docker", "run", "--rm", "--name", name,
+        "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges:true",
+        "--user=1000:1000", "--pids-limit=512", "--memory=4g",
+        "--tmpfs", "/tmp:rw,size=512m",  # noqa: S108 - container tmpfs
+        "--tmpfs", "/home/zap:rw,size=1g,uid=1000,gid=1000",
+        "-v", f"{workdir}:/zap/wrk:rw",
+        image,
+    ]
+
+
+async def _docker_kill(name: str) -> None:
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "docker", "kill", name, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+        )
+        await proc.communicate()
+    except Exception as exc:
+        logger.warning("docker kill %s failed: %s", name, exc)
 
 
 async def _ensure_image(image: str) -> None:

@@ -1,4 +1,4 @@
-.PHONY: up down logs build rebuild ps shell-backend shell-frontend benchmark clean
+.PHONY: up down logs build rebuild ps shell-backend shell-frontend benchmark clean broker-token
 
 up:
 	docker compose up -d
@@ -40,3 +40,8 @@ benchmark: benchmark-fetch
 
 clean:
 	docker compose down -v
+
+# Prints a fresh scanner-broker token and its sha256 for .env. The backend
+# keeps the token; the broker only ever sees the hash.
+broker-token:
+	@python3 -c "import secrets,hashlib;t=secrets.token_urlsafe(32);print('FORTKNOXX_SCANNER_BROKER_TOKEN='+t);print('FORTKNOXX_SCANNER_BROKER_TOKEN_HASH='+hashlib.sha256(t.encode()).hexdigest())"

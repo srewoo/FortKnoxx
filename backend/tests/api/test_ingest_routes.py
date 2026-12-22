@@ -23,7 +23,8 @@ COLLECTION = {"info": {"name": "c"}, "item": [{"request": {"method": "GET", "url
 
 
 @pytest.fixture
-def env():
+def env(monkeypatch):
+    monkeypatch.setenv("FORTKNOXX_EXPERIMENTAL", "recording_proxy")
     db = MemDB()
     db.repositories.docs += [
         {"id": "repo-1", "target_url": "https://shop.example.com", "target_environment": "staging"},
@@ -98,3 +99,11 @@ def test_should_start_and_stop_proxy_and_flush_counts(env):
     assert stopped.status_code == 200 and stopped.json()["exchanges"] == 0
     assert client.post("/api/repositories/repo-1/proxy/stop").status_code == 404
     assert isinstance(httpx.URL("http://127.0.0.1"), httpx.URL) and db.api_imported_routes.docs == []
+
+
+def test_should_hide_the_recording_proxy_unless_the_experiment_is_enabled(env, monkeypatch):
+    client, _ = env
+    monkeypatch.delenv("FORTKNOXX_EXPERIMENTAL")
+    assert client.post("/api/repositories/repo-1/proxy/start").status_code == 404
+    assert client.post("/api/repositories/repo-1/proxy/stop").status_code == 404
+    assert ingest_routes._PROXIES == {}

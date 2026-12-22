@@ -244,9 +244,8 @@ class ScannerSettings(BaseModel):
     zap_session_dir: str | None = Field(default=None, description="Persist session here to reuse spider results across runs")
 
     # AI-Powered Scanners
-    enable_zero_day_detector: bool = Field(default=True, description="ML-based zero-day detection")
     enable_business_logic_scanner: bool = Field(default=True, description="Business logic flaw detection")
-    enable_llm_security_scanner: bool = Field(default=True, description="LLM prompt injection testing")
+    enable_llm_security_scanner: bool = Field(default=False, description="LLM prompt injection testing (experimental, ADR-014)")
     enable_auth_scanner: bool = Field(default=True, description="Authentication vulnerability scanner")
 
     # Extended Coverage (added 2026-05)
@@ -296,23 +295,20 @@ class ScannerSettings(BaseModel):
                 "enable_semgrep": True,
                 "enable_bandit": True,
                 "enable_zap_dast": False,
-                "enable_api_fuzzer": True,
-                "enable_zero_day_detector": True
+                "enable_api_fuzzer": True
             }
         }
 
 
 class AIScannerSettings(BaseModel):
     """DEPRECATED: Use ScannerSettings instead. Kept for backwards compatibility."""
-    enable_zero_day_detector: bool = Field(default=True, description="Enable ML-based zero-day detection")
     enable_business_logic_scanner: bool = Field(default=True, description="Enable business logic flaw detection")
-    enable_llm_security_scanner: bool = Field(default=True, description="Enable LLM prompt injection testing")
+    enable_llm_security_scanner: bool = Field(default=False, description="Enable LLM prompt injection testing (experimental, ADR-014)")
     enable_auth_scanner: bool = Field(default=True, description="Enable authentication vulnerability scanner")
 
     class Config:
         json_schema_extra = {
             "example": {
-                "enable_zero_day_detector": True,
                 "enable_business_logic_scanner": True,
                 "enable_llm_security_scanner": True,
                 "enable_auth_scanner": False
@@ -365,7 +361,6 @@ class UpdateScannerSettingsRequest(BaseModel):
     enable_api_fuzzer: Optional[bool] = None
 
     # AI-Powered Scanners
-    enable_zero_day_detector: Optional[bool] = None
     enable_business_logic_scanner: Optional[bool] = None
     enable_llm_security_scanner: Optional[bool] = None
     enable_auth_scanner: Optional[bool] = None
@@ -399,7 +394,6 @@ class UpdateScannerSettingsRequest(BaseModel):
 
 class UpdateAIScannerSettingsRequest(BaseModel):
     """DEPRECATED: Use UpdateScannerSettingsRequest instead. Kept for backwards compatibility."""
-    enable_zero_day_detector: Optional[bool] = None
     enable_business_logic_scanner: Optional[bool] = None
     enable_llm_security_scanner: Optional[bool] = None
     enable_auth_scanner: Optional[bool] = None

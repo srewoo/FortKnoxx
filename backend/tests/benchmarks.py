@@ -174,7 +174,6 @@ class BenchmarkSuite:
             config = UnifiedScanConfig(
                 repo_path="/tmp/test",
                 language="python",
-                enable_zero_day=True,
                 enable_business_logic=True,
                 enable_llm_security=True,
                 enable_auth_scanner=True,

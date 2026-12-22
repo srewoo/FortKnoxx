@@ -16,7 +16,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/
 import { Badge } from './ui/badge';
 import {
   Shield,
-  Code,
   Activity,
   Lock,
   MessageSquare,
@@ -50,7 +49,6 @@ const ScannerOption = ({ icon: Icon, name, description, enabled, onToggle, isPro
 const ScanConfigurationModal = ({ open, onClose, onStartScan, repository }) => {
   const [config, setConfig] = useState({
     // Scanner toggles
-    enable_zero_day: true,
     enable_business_logic: true,
     enable_llm_security: true,
     enable_auth_scanner: true,
@@ -95,9 +93,8 @@ const ScanConfigurationModal = ({ open, onClose, onStartScan, repository }) => {
     onStartScan(finalConfig);
   };
 
-  const allScannerCount = 7;
+  const allScannerCount = 6;
   const enabledScannerCount = [
-    config.enable_zero_day,
     config.enable_business_logic,
     config.enable_llm_security,
     config.enable_auth_scanner,
@@ -129,15 +126,6 @@ const ScanConfigurationModal = ({ open, onClose, onStartScan, repository }) => {
           </TabsList>
 
           <TabsContent value="scanners" className="space-y-4 mt-4">
-            <ScannerOption
-              icon={Code}
-              name="ML Pattern Detector (experimental)"
-              description="Graph Neural Networks + CodeBERT for novel vulnerability detection"
-              enabled={config.enable_zero_day}
-              onToggle={() => handleToggle('enable_zero_day')}
-              isPro
-            />
-
             <ScannerOption
               icon={Activity}
               name="Business Logic Scanner"

@@ -235,19 +235,6 @@ class TestDictShapedScanners:
 
 
 @dataclass
-class _ZeroDayAnomaly:
-    file_path: str = "a.py"
-    line_number: int = 1
-    severity: str = "high"
-    type: str = "novel-pattern"
-    title: str = "anomaly"
-    description: str = "weird code"
-    code_snippet: str = "x"
-    anomaly_score: float = 0.92
-    confidence: float = 0.85
-
-
-@dataclass
 class _BLViolation:
     file_path: str = "a.py"
     line_number: int = 1
@@ -291,11 +278,6 @@ class _AuthVuln:
 
 
 class TestAITypedScanners:
-    def test_zero_day(self, agg):
-        agg.add_zero_day([_ZeroDayAnomaly()])
-        assert agg.vulnerabilities[0]["detected_by"] == "ML Pattern Detector (experimental)"
-        assert agg.severity_counts["high"] == 1
-
     def test_business_logic(self, agg):
         agg.add_business_logic([_BLViolation()])
         assert agg.vulnerabilities[0]["detected_by"] == "Business Logic Scanner (AI)"
@@ -312,20 +294,19 @@ class TestAITypedScanners:
 
     def test_handles_none_input(self, agg):
         # All AI methods accept None gracefully.
-        agg.add_zero_day(None)
         agg.add_business_logic(None)
         agg.add_llm_security(None)
         agg.add_auth_scanner(None)
         assert agg.vulnerabilities == []
 
     def test_one_bad_object_does_not_stop_the_rest(self, agg):
-        good = _ZeroDayAnomaly(file_path="good.py")
+        good = _BLViolation(file_path="good.py")
 
         class _Broken:
             # Missing all the attributes Vulnerability needs.
             pass
 
-        agg.add_zero_day([_Broken(), good])
+        agg.add_business_logic([_Broken(), good])
         # Good one survives, bad one is logged + skipped.
         assert len(agg.vulnerabilities) == 1
         assert agg.vulnerabilities[0]["file_path"] == "good.py"

@@ -113,62 +113,6 @@ class DockerSecurityScanner:
         logger.info(f"Container scan completed: {len(self.vulnerabilities)} vulnerabilities")
         return self.vulnerabilities
 
-    async def run_docker_bench_security(
-        self,
-        output_file: Optional[str] = None
-    ) -> Dict[str, Any]:
-        """
-        Run Docker Bench for Security
-        Tests Docker host configuration against CIS benchmarks
-
-        Args:
-            output_file: Optional file to save results
-
-        Returns:
-            Security benchmark results
-        """
-        logger.info("Running Docker Bench Security...")
-
-        cmd = [
-            "docker", "run", "--rm",
-            "--net=host",
-            "--pid=host",
-            "--userns=host",
-            "--cap-add=audit_control",
-            "-v", "/etc:/etc:ro",
-            "-v", "/usr/bin/containerd:/usr/bin/containerd:ro",
-            "-v", "/usr/bin/runc:/usr/bin/runc:ro",
-            "-v", "/usr/lib/systemd:/usr/lib/systemd:ro",
-            "-v", "/var/lib:/var/lib:ro",
-            "-v", "/var/run/docker.sock:/var/run/docker.sock:ro",
-            "docker/docker-bench-security"
-        ]
-
-        try:
-            process = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE
-            )
-
-            stdout, stderr = await process.communicate()
-
-            output = stdout.decode()
-
-            # Parse results
-            results = self._parse_docker_bench_output(output)
-
-            if output_file:
-                with open(output_file, 'w') as f:
-                    f.write(output)
-
-            logger.info("Docker Bench Security completed")
-            return results
-
-        except Exception as e:
-            logger.error(f"Error running Docker Bench: {str(e)}")
-            return {"error": str(e)}
-
     async def _scan_with_hadolint(
         self,
         dockerfile_path: str
@@ -338,24 +282,32 @@ class DockerSecurityScanner:
         self,
         image_name: str
     ) -> List[ContainerVulnerability]:
-        """Basic Docker image inspection"""
+        """Basic Docker image inspection.
 
-        cmd = ["docker", "inspect", image_name]
+        Goes through the scanner broker when one is configured: the backend
+        holds no Docker socket in the compose deployment.
+        """
+        from services.scanner_broker import broker_from_env
 
         try:
-            process = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE
-            )
+            broker = broker_from_env()
+            if broker is not None:
+                inspection = await broker.inspect_image(image_name)
+                if inspection is None:
+                    logger.info("Image %s not present on the scanner host; inspection skipped", image_name)
+                    return []
+            else:
+                process = await asyncio.create_subprocess_exec(
+                    "docker", "image", "inspect", "--", image_name,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                stdout, stderr = await process.communicate()
+                if process.returncode != 0:
+                    logger.error(f"Docker inspect failed: {stderr.decode()}")
+                    return []
+                inspection = json.loads(stdout.decode())[0]
 
-            stdout, stderr = await process.communicate()
-
-            if process.returncode != 0:
-                logger.error(f"Docker inspect failed: {stderr.decode()}")
-                return []
-
-            inspection = json.loads(stdout.decode())[0]
             vulnerabilities = []
 
             # Check if running as root
@@ -384,31 +336,6 @@ class DockerSecurityScanner:
         except Exception as e:
             logger.error(f"Error inspecting Docker image: {str(e)}")
             return []
-
-    def _parse_docker_bench_output(self, output: str) -> Dict[str, Any]:
-        """Parse Docker Bench Security output"""
-
-        results = {
-            "passed": 0,
-            "warnings": 0,
-            "failed": 0,
-            "info": 0,
-            "issues": []
-        }
-
-        for line in output.split('\n'):
-            if '[PASS]' in line:
-                results["passed"] += 1
-            elif '[WARN]' in line:
-                results["warnings"] += 1
-                results["issues"].append({"level": "warning", "message": line})
-            elif '[INFO]' in line:
-                results["info"] += 1
-            elif '[NOTE]' in line or '[FAIL]' in line:
-                results["failed"] += 1
-                results["issues"].append({"level": "failed", "message": line})
-
-        return results
 
     def generate_report(self) -> Dict[str, Any]:
         """Generate container security report"""

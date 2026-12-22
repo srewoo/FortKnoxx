@@ -10,7 +10,6 @@ src = ["."]
 extend-exclude = [
     "venv",
     ".venv",
-    "engines/zero_day/training",
 ]
 
 [tool.ruff.lint]
@@ -47,7 +46,6 @@ no_strict_optional = true
 explicit_package_bases = true
 exclude = [
     "venv",
-    "engines/zero_day/training",
 ]
 
 [tool.pytest.ini_options]
@@ -70,7 +68,6 @@ source = ["."]
 omit = [
     "venv/*",
     "tests/*",
-    "engines/zero_day/training/*",
 ]
 
 [tool.coverage.report]

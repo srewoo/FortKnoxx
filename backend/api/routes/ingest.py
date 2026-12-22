@@ -17,6 +17,7 @@ from engines.api_testing.ingest.har import IngestFormatError, parse_har
 from engines.api_testing.ingest.postman import parse_postman
 from engines.api_testing.ingest.proxy import ProxyRefused, RecordingProxy
 from engines.api_testing.ingest.store import import_routes
+from engines.feature_tiers import require_experimental
 
 router = APIRouter(tags=["ingest"])
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
@@ -77,7 +78,12 @@ async def import_postman(repo_id: str, file: UploadFile, environment: UploadFile
     return {**result, "source": source}
 
 
-@router.post("/repositories/{repo_id}/proxy/start")
+# The recording proxy is experimental (ADR-014): 404 unless
+# FORTKNOXX_EXPERIMENTAL includes "recording_proxy". HAR/Postman imports are not gated.
+_proxy_enabled = Depends(require_experimental("recording_proxy"))
+
+
+@router.post("/repositories/{repo_id}/proxy/start", dependencies=[_proxy_enabled])
 async def start_proxy(repo_id: str, db=Depends(deps.get_db)) -> dict[str, Any]:
     repo = await _repo(db, repo_id)
     if repo.get("target_environment") == "production":
@@ -96,7 +102,7 @@ async def start_proxy(repo_id: str, db=Depends(deps.get_db)) -> dict[str, Any]:
     return {"port": port, "host": proxy.host}
 
 
-@router.post("/repositories/{repo_id}/proxy/stop")
+@router.post("/repositories/{repo_id}/proxy/stop", dependencies=[_proxy_enabled])
 async def stop_proxy(repo_id: str, db=Depends(deps.get_db)) -> dict[str, Any]:
     await _repo(db, repo_id)
     proxy = _PROXIES.pop(repo_id, None)

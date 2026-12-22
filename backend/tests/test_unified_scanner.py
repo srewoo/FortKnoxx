@@ -171,7 +171,6 @@ class TestUnifiedScanner:
         config = UnifiedScanConfig(
             repo_path="/tmp/test_repo",
             language="python",
-            enable_zero_day=True,
             enable_business_logic=True,
             enable_llm_security=False,  # Disable to avoid API calls
             enable_auth_scanner=True,
@@ -188,7 +187,6 @@ class TestUnifiedScanner:
     @pytest.mark.asyncio
     async def test_scanner_types_enum(self):
         """Test scanner type enumeration"""
-        assert ScannerType.ZERO_DAY.value == "zero_day"
         assert ScannerType.BUSINESS_LOGIC.value == "business_logic"
         assert ScannerType.LLM_SECURITY.value == "llm_security"
         assert ScannerType.AUTH_SCANNER.value == "auth_scanner"
@@ -223,7 +221,6 @@ class TestUnifiedScanner:
 
         # Simulate different findings
         scanner.results.critical_count = 3
-        scanner.results.zero_day_findings = [{"test": "finding"}]
         scanner.results.llm_findings = [{"test": "finding"}]
 
         recommendations = scanner._generate_recommendations()
@@ -256,7 +253,7 @@ class TestUnifiedScanner:
         assert "by_severity" in report["summary"]
 
         # Check findings structure
-        assert "zero_day" in report["findings_by_scanner"]
+        assert "zero_day" not in report["findings_by_scanner"], "ML engine archived (ADR-012)"
         assert "business_logic" in report["findings_by_scanner"]
         assert "llm_security" in report["findings_by_scanner"]
 

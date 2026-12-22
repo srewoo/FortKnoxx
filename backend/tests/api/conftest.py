@@ -185,7 +185,6 @@ class FakeSettingsManager:
         )
         self._scanner_settings = ScannerSettings()
         self._ai_scanner_settings = AIScannerSettings(
-            enable_zero_day_detector=True,
             enable_business_logic_scanner=True,
             enable_llm_security_scanner=True,
             enable_auth_scanner=False,

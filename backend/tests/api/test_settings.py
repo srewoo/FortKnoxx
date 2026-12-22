@@ -68,12 +68,12 @@ def test_put_scanners_config_acks(client):
 def test_get_ai_scanners_returns_settings(client):
     resp = client.get("/api/settings/ai-scanners")
     body = resp.json()
-    assert "enable_zero_day_detector" in body
-    assert isinstance(body["enable_zero_day_detector"], bool)
+    assert isinstance(body["enable_business_logic_scanner"], bool)
+    assert "enable_zero_day_detector" not in body, "ML engine archived (ADR-012)"
 
 
 def test_post_ai_scanners_only_updates_provided_fields(client, fake_db):
-    # Initial state has zero-day enabled. Toggle a different field.
+    # Toggle one field; the snapshot still carries the others.
     resp = client.post(
         "/api/settings/ai-scanners",
         json={"enable_auth_scanner": True},
@@ -81,4 +81,4 @@ def test_post_ai_scanners_only_updates_provided_fields(client, fake_db):
     body = resp.json()
     assert body["message"].lower().startswith("ai scanner settings updated")
     # The unchanged keys should still be present in the returned snapshot.
-    assert "enable_zero_day_detector" in body["updated"]
+    assert "enable_business_logic_scanner" in body["updated"]
