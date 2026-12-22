@@ -143,22 +143,31 @@ class TestTrivy:
 
 
 class TestCheckov:
-    def test_happy_path(self, agg):
-        agg.add_checkov(
-            [
-                {
-                    "check_name": "CKV_AWS_8",
-                    "file_path": "main.tf",
-                    "file_line_range": [10, 20],
-                    "check_result": {
-                        "result": {"severity": "HIGH", "evaluated_keys": ["resource.aws_s3_bucket"]}
-                    },
-                }
-            ]
-        )
+    # Shape copied from real `checkov -o json` output (3.2.x). The previous test used
+    # an invented shape with severity under check_result.result, which hid the fact
+    # that every real finding crashed the parser.
+    REAL = {
+        "check_id": "CKV_AWS_20",
+        "check_name": "S3 Bucket has an ACL defined which allows public READ access.",
+        "check_result": {"result": "FAILED", "evaluated_keys": ["acl"]},
+        "file_path": "/main.tf",
+        "repo_file_path": "/main.tf",
+        "file_line_range": [1, 4],
+        "severity": None,
+        "guideline": "https://docs.prismacloud.io/en/policy-reference/aws-s3-1-acl-read",
+    }
+
+    def test_real_checkov_output_is_stored(self, agg):
+        agg.add_checkov([dict(self.REAL)])
+        v = agg.vulnerabilities[0]
+        assert v["title"].startswith("S3 Bucket has an ACL")
+        assert (v["line_start"], v["line_end"]) == (1, 4)
+        assert v["severity"] == "medium"  # OSS Checkov has no severity
+        assert "CKV_AWS_20" in v["description"]
+
+    def test_top_level_severity_is_used_when_present(self, agg):
+        agg.add_checkov([{**self.REAL, "severity": "HIGH"}])
         assert agg.vulnerabilities[0]["severity"] == "high"
-        assert agg.vulnerabilities[0]["line_start"] == 10
-        assert agg.vulnerabilities[0]["line_end"] == 20
 
     def test_malformed_file_line_range(self, agg):
         agg.add_checkov(

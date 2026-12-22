@@ -16,14 +16,13 @@ import json
 import logging
 import shutil
 from pathlib import Path
-from typing import Dict, List, Set
 
 logger = logging.getLogger(__name__)
 
 # Licenses we treat as policy-blocking by default. Project policy may
 # override later via settings; keeping this list narrow avoids false
 # positives on permissive ecosystems.
-COPYLEFT: Set[str] = {
+COPYLEFT: set[str] = {
     "GPL-2.0", "GPL-3.0", "GPL-2.0-only", "GPL-3.0-only",
     "GPL-2.0-or-later", "GPL-3.0-or-later",
     "AGPL-3.0", "AGPL-3.0-only", "AGPL-3.0-or-later",
@@ -42,12 +41,12 @@ class LicenseScanner:
     async def is_available(self) -> bool:
         return bool(self.pip_licenses or self.license_checker)
 
-    async def scan(self, repo_path: str) -> List[Dict]:
+    async def scan(self, repo_path: str) -> list[dict]:
         repo = Path(repo_path)
-        findings: List[Dict] = []
+        findings: list[dict] = []
 
-        if self.pip_licenses and (repo / "requirements.txt").exists():
-            findings.extend(await self._scan_python())
+        # pip-licenses reports the packages installed in *this* interpreter, i.e.
+        # FortKnoxx's own dependencies, not the scanned repo's. Never run it here.
         if self.license_checker and (repo / "package.json").exists():
             findings.extend(await self._scan_npm(repo_path))
 
@@ -55,7 +54,7 @@ class LicenseScanner:
             logger.info("license scanner: no copyleft dependencies found (or no manifests)")
         return findings
 
-    async def _scan_python(self) -> List[Dict]:
+    async def _scan_python(self) -> list[dict]:
         cmd = [self.pip_licenses, "--format=json", "--with-urls"]
         try:
             proc = await asyncio.create_subprocess_exec(
@@ -75,7 +74,7 @@ class LicenseScanner:
             if _is_copyleft(p.get("License", ""))
         ]
 
-    async def _scan_npm(self, repo_path: str) -> List[Dict]:
+    async def _scan_npm(self, repo_path: str) -> list[dict]:
         cmd = [self.license_checker, "--json", "--production"]
         try:
             proc = await asyncio.create_subprocess_exec(
@@ -99,7 +98,7 @@ class LicenseScanner:
         return findings
 
     @staticmethod
-    def _mk_finding(name, version, license_str, ecosystem, url) -> Dict:
+    def _mk_finding(name, version, license_str, ecosystem, url) -> dict:
         return {
             "id": f"LICENSE-{ecosystem.upper()}-{name}",
             "title": f"Copyleft license: {name} ({license_str})",

@@ -1,8 +1,8 @@
 openapi: 3.1.0
 info:
   title: FortKnoxx Security Intelligence Platform
-  description: 'Unified security scanning API: SAST, DAST, SCA, IaC, secrets, container, plus experimental engines (ML pattern
-    detector, business logic, LLM adversarial, auth).'
+  description: 'Unified security scanning API: SAST, DAST, SCA, IaC, secrets and container scanning, plus business-logic,
+    LLM and auth analysis engines.'
   version: 1.0.0
 paths:
   /api/:
@@ -262,8 +262,10 @@ paths:
                 type: array
                 title: Response List Repositories Api Repositories Get
     post:
+      tags:
+      - repositories
       summary: Add Repository
-      description: Add a repository for scanning (supports both public repos and private repos with tokens)
+      description: Add a repository for scanning (public, or private with a token).
       operationId: add_repository_api_repositories_post
       requestBody:
         content:
@@ -276,7 +278,10 @@ paths:
           description: Successful Response
           content:
             application/json:
-              schema: {}
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Add Repository Api Repositories Post
         '422':
           description: Validation Error
           content:
@@ -378,12 +383,21 @@ paths:
                 $ref: '#/components/schemas/HTTPValidationError'
   /api/scans/{repo_id}:
     post:
+      tags:
+      - scans
       summary: Start Scan
-      description: "Start a security scan for a repository.\n\n``tier`` query param:\n  \u2022 ``fast``  \u2014 secrets +\
-        \ linters + Semgrep/Bandit/ESLint (~seconds).\n  \u2022 ``deep``  \u2014 full sweep including ML, DAST, runtime probes\
-        \ (minutes).\n  \u2022 ``auto``  \u2014 pick fast for small diffs, deep for large/release branches.\n\n``profile``\
-        \ (quick | standard | comprehensive, see GET /api/policies)\noverrides ``tier`` and adds required scanners, a time\
-        \ limit, and the\nrelease-gate policy for this scan."
+      description: 'Start a security scan for a repository.
+
+
+        ``tier``: ``fast`` (secrets, linters, Semgrep/Bandit/ESLint), ``deep``
+
+        (full sweep incl. DAST and runtime probes) or ``auto`` (fast for small
+
+        diffs, deep for large/release branches). ``profile`` (quick | standard |
+
+        comprehensive, see GET /api/policies) overrides ``tier`` and adds required
+
+        scanners, a time limit and the release-gate policy.'
       operationId: start_scan_api_scans__repo_id__post
       parameters:
       - name: repo_id
@@ -2060,8 +2074,9 @@ paths:
                 $ref: '#/components/schemas/HTTPValidationError'
   /api/ai/fix-recommendation:
     post:
+      tags:
+      - ai
       summary: Get Ai Fix Recommendation
-      description: Generate AI-powered fix recommendation for a vulnerability
       operationId: get_ai_fix_recommendation_api_ai_fix_recommendation_post
       requestBody:
         content:
@@ -2083,15 +2098,37 @@ paths:
                 $ref: '#/components/schemas/HTTPValidationError'
   /api/owasp/categories:
     get:
+      tags:
+      - meta
       summary: Get Owasp Categories
-      description: Get OWASP Top 10 categories
       operationId: get_owasp_categories_api_owasp_categories_get
       responses:
         '200':
           description: Successful Response
           content:
             application/json:
-              schema: {}
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Get Owasp Categories Api Owasp Categories Get
+  /api/scan-limits:
+    get:
+      tags:
+      - meta
+      summary: Get Current Scan Limits
+      description: 'Limits for large repositories. Set via SCAN_* environment variables
+
+        (SCAN_MAX_FILES_AI, SCAN_SCANNER_TIMEOUT, SCAN_TOTAL_TIMEOUT, ...).'
+      operationId: get_current_scan_limits_api_scan_limits_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Get Current Scan Limits Api Scan Limits Get
   /api/stats/{repo_id}:
     get:
       tags:
@@ -2404,7 +2441,7 @@ paths:
       tags:
       - trends
       summary: Top Risk Findings
-      description: Top-N findings sorted by ``risk_score`` (set by services.risk_score).
+      description: Top-N findings sorted by ``risk_score`` (set by services.contextual_risk).
       operationId: top_risk_findings_api_trends_top_risk_get
       parameters:
       - name: repo_id
@@ -2574,42 +2611,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-  /api/scan-limits:
-    get:
-      summary: Get Current Scan Limits
-      description: 'Get current scan limits configuration.
-
-        These limits help handle large repositories efficiently.
-
-
-        Configure via environment variables:
-
-        - SCAN_MAX_FILES_AI: Max files for AI analysis (default: 500)
-
-        - SCAN_MAX_FILE_SIZE_KB: Max file size in KB (default: 500)
-
-        - SCAN_MAX_REPO_SIZE_MB: Max repo size warning threshold (default: 500)
-
-        - SCAN_SCANNER_TIMEOUT: Per-scanner timeout in seconds (default: 300)
-
-        - SCAN_AI_SCANNER_TIMEOUT: AI scanner timeout in seconds (default: 600)
-
-        - SCAN_CLONE_TIMEOUT: Git clone timeout in seconds (default: 600)
-
-        - SCAN_TOTAL_TIMEOUT: Total scan timeout in seconds (default: 3600)
-
-        - SCAN_MAX_VULNS_AI: Max vulnerabilities for AI analysis (default: 100)
-
-        - SCAN_LLM_BATCH_SIZE: LLM processing batch size (default: 10)
-
-        - SCAN_LLM_REQUEST_TIMEOUT: Per-LLM request timeout (default: 60)'
-      operationId: get_current_scan_limits_api_scan_limits_get
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema: {}
   /api/integrations/git:
     get:
       tags:
@@ -2736,8 +2737,9 @@ paths:
                 $ref: '#/components/schemas/HTTPValidationError'
   /api/repositories/{repo_id}/unified-scan:
     post:
+      tags:
+      - unified-scan
       summary: Unified Scan Repository
-      description: Run comprehensive unified security scan with all AI-powered scanners
       operationId: unified_scan_repository_api_repositories__repo_id__unified_scan_post
       parameters:
       - name: repo_id
@@ -2766,8 +2768,9 @@ paths:
                 $ref: '#/components/schemas/HTTPValidationError'
   /api/repositories/{repo_id}/latest-scan:
     get:
+      tags:
+      - unified-scan
       summary: Get Latest Scan
-      description: Get latest unified scan results for a repository
       operationId: get_latest_scan_api_repositories__repo_id__latest_scan_get
       parameters:
       - name: repo_id
@@ -2776,36 +2779,6 @@ paths:
         schema:
           type: string
           title: Repo Id
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema: {}
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/repositories/{repo_id}/scan:
-    post:
-      summary: Scan Repository
-      description: Clone and scan a repository (legacy endpoint)
-      operationId: scan_repository_api_repositories__repo_id__scan_post
-      parameters:
-      - name: repo_id
-        in: path
-        required: true
-        schema:
-          type: string
-          title: Repo Id
-      - name: branch
-        in: query
-        required: false
-        schema:
-          type: string
-          title: Branch
       responses:
         '200':
           description: Successful Response
@@ -2848,8 +2821,8 @@ components:
         enable_llm_security_scanner:
           type: boolean
           title: Enable Llm Security Scanner
-          description: Enable LLM prompt injection testing
-          default: true
+          description: Enable LLM prompt injection testing (experimental, ADR-014)
+          default: false
         enable_auth_scanner:
           type: boolean
           title: Enable Auth Scanner
@@ -3934,8 +3907,8 @@ components:
         enable_llm_security_scanner:
           type: boolean
           title: Enable Llm Security Scanner
-          description: LLM prompt injection testing
-          default: true
+          description: LLM prompt injection testing (experimental, ADR-014)
+          default: false
         enable_auth_scanner:
           type: boolean
           title: Enable Auth Scanner
@@ -3949,13 +3922,13 @@ components:
         enable_cyclonedx:
           type: boolean
           title: Enable Cyclonedx
-          description: CycloneDX - Compliance-grade SBOM
-          default: true
+          description: 'CycloneDX SBOM (experimental: not wired into scans; SBOMs come from Syft)'
+          default: false
         enable_license_scanner:
           type: boolean
           title: Enable License Scanner
-          description: License compliance (copyleft detection)
-          default: true
+          description: 'License compliance (experimental: not wired into scans; Syft covers licences)'
+          default: false
         enable_schemathesis:
           type: boolean
           title: Enable Schemathesis
@@ -4263,7 +4236,6 @@ components:
           title: Language
       type: object
       title: UnifiedScanRequest
-      description: Request model for unified comprehensive scan
     UpdateAIScannerSettingsRequest:
       properties:
         enable_business_logic_scanner:

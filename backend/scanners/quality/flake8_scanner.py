@@ -11,13 +11,10 @@ Features:
 """
 
 import asyncio
-import json
 import logging
 import os
 import shutil
 import subprocess
-from pathlib import Path
-from typing import Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -78,8 +75,8 @@ class Flake8Scanner:
         repo_path: str,
         max_line_length: int = 120,
         max_complexity: int = 10,
-        config_file: Optional[str] = None
-    ) -> List[Dict]:
+        config_file: str | None = None
+    ) -> list[dict]:
         """
         Run Flake8 scan on Python files.
 
@@ -97,70 +94,32 @@ class Flake8Scanner:
             return []
 
         try:
-            # Build flake8 command
+            # Default format only. ``--format=json`` needs the flake8-json plugin;
+            # without it flake8 prints the literal word "json" per violation, which
+            # parsed to zero findings, so flake8 never reported anything.
             cmd = [
-                self.tool_path,
-                f"--max-line-length={max_line_length}",
-                f"--max-complexity={max_complexity}",
-                "--format=json",  # Requires flake8-json plugin, fallback below
-                "--exclude=.git,__pycache__,*.egg-info,build,dist,venv,.venv,node_modules",
-                "--ignore=E501,W503",  # Ignore line too long and line break before binary operator
-                repo_path
-            ]
-
-            if config_file and os.path.exists(config_file):
-                cmd.insert(1, f"--config={config_file}")
-
-            # Try JSON format first
-            result = await asyncio.to_thread(
-                subprocess.run,
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=300
-            )
-
-            # Check if JSON output worked
-            if result.stdout:
-                try:
-                    findings = json.loads(result.stdout)
-                    return self._parse_json_results(findings, repo_path)
-                except json.JSONDecodeError:
-                    # Fall back to default format parsing
-                    return self._parse_default_results(result.stdout, repo_path)
-
-            # If no stdout, try default format
-            cmd_default = [
                 self.tool_path,
                 f"--max-line-length={max_line_length}",
                 f"--max-complexity={max_complexity}",
                 "--format=default",
                 "--exclude=.git,__pycache__,*.egg-info,build,dist,venv,.venv,node_modules",
                 "--ignore=E501,W503",
-                repo_path
+                repo_path,
             ]
+            if config_file and os.path.exists(config_file):
+                cmd.insert(1, f"--config={config_file}")
 
-            result = await asyncio.to_thread(
-                subprocess.run,
-                cmd_default,
-                capture_output=True,
-                text=True,
-                timeout=300
-            )
+            result = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, text=True, timeout=300)
+            # rc 1 = violations found; anything else with no output is a crash.
+            if result.returncode not in (0, 1):
+                raise RuntimeError(f"flake8 exited {result.returncode}: {result.stderr[:300]}")
+            return self._parse_default_results(result.stdout, repo_path) if result.stdout else []
 
-            if result.stdout:
-                return self._parse_default_results(result.stdout, repo_path)
+        except subprocess.TimeoutExpired as exc:
+            # Raise so the execution report records a failed scanner, not a clean result.
+            raise RuntimeError("flake8 timed out") from exc
 
-            return []
-
-        except subprocess.TimeoutExpired:
-            logger.error("Flake8 scan timed out")
-            return []
-        except Exception as e:
-            logger.error(f"Flake8 scan error: {str(e)}")
-            return []
-
-    def _parse_json_results(self, findings: Dict, repo_path: str) -> List[Dict]:
+    def _parse_json_results(self, findings: dict, repo_path: str) -> list[dict]:
         """Parse Flake8 JSON output"""
         results = []
 
@@ -181,7 +140,7 @@ class Flake8Scanner:
 
         return results
 
-    def _parse_default_results(self, output: str, repo_path: str) -> List[Dict]:
+    def _parse_default_results(self, output: str, repo_path: str) -> list[dict]:
         """Parse Flake8 default format output (file:line:col: code message)"""
         results = []
 
@@ -220,7 +179,7 @@ class Flake8Scanner:
 
         return results
 
-    def _create_result(self, file_path: str, line: int, column: int, code: str, message: str) -> Dict:
+    def _create_result(self, file_path: str, line: int, column: int, code: str, message: str) -> dict:
         """Create a standardized result dictionary"""
         # Determine severity based on code prefix
         severity = "low"
@@ -259,7 +218,7 @@ class Flake8Scanner:
             "style_category": category,
         }
 
-    def get_style_summary(self, findings: List[Dict]) -> Dict:
+    def get_style_summary(self, findings: list[dict]) -> dict:
         """Generate a summary of style violations"""
         summary = {
             "total_violations": len(findings),

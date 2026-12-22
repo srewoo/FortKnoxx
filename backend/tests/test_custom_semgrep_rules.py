@@ -58,8 +58,8 @@ def _semgrep_bin():
     """Resolve a RUNNABLE semgrep, preferring the backend's own (server's
     resolver skips a broken global install shadowing the venv copy)."""
     try:
-        import server
-        resolved = server._resolve_semgrep()
+        from services.scan_pipeline.core_runners import resolve_semgrep
+        resolved = resolve_semgrep()
         if resolved:
             return resolved
     except Exception:

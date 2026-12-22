@@ -231,7 +231,7 @@ def resolve_model_id(model_id: str | None, provider: str) -> str:
     return DEFAULT_MODEL_BY_PROVIDER.get(provider.lower(), DEFAULT_MODEL_BY_PROVIDER["anthropic"])
 
 
-def list_models(provider: str) -> list[dict[str, str]]:
+def list_models(provider: str) -> list[dict[str, str | bool]]:
     """Frontend-facing model list for a provider."""
     pool = {
         "openai": OPENAI_MODELS,

@@ -18,7 +18,6 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +60,7 @@ class PylintScanner:
         """Check if pylint is installed"""
         return self.tool_path is not None
 
-    async def scan(self, repo_path: str, config_file: Optional[str] = None) -> List[Dict]:
+    async def scan(self, repo_path: str, config_file: str | None = None) -> list[dict]:
         """
         Run Pylint scan on Python files in the repository.
 
@@ -90,7 +89,9 @@ class PylintScanner:
                 "--output-format=json",
                 "--disable=C0114,C0115,C0116",  # Disable missing docstring warnings
                 "--max-line-length=120",
-                "--ignore-patterns=test_*,*_test.py,conftest.py",
+                # Regexes, not globs: the old "*_test.py" was an invalid regex, so pylint
+                # exited with a usage error on every run and reported nothing.
+                r"--ignore-patterns=^test_.*\.py$,.*_test\.py$,^conftest\.py$",
             ]
 
             if config_file and os.path.exists(config_file):
@@ -110,7 +111,9 @@ class PylintScanner:
                 cwd=repo_path
             )
 
-            # Pylint returns non-zero even for warnings, so check for valid JSON
+            # Exit status is a bitmask of message types (1-31); 32 means a usage error.
+            if result.returncode & 32 or (not result.stdout and result.stderr.strip()):
+                raise RuntimeError(f"pylint failed (rc {result.returncode}): {result.stderr[:300]}")
             if result.stdout:
                 try:
                     findings = json.loads(result.stdout)
@@ -121,14 +124,11 @@ class PylintScanner:
 
             return []
 
-        except subprocess.TimeoutExpired:
-            logger.error("Pylint scan timed out")
-            return []
-        except Exception as e:
-            logger.error(f"Pylint scan error: {str(e)}")
-            return []
+        except subprocess.TimeoutExpired as exc:
+            # Raise so the execution report records a failed scanner, not a clean result.
+            raise RuntimeError("pylint timed out") from exc
 
-    def _parse_results(self, findings: List[Dict], repo_path: str) -> List[Dict]:
+    def _parse_results(self, findings: list[dict], repo_path: str) -> list[dict]:
         """Parse Pylint JSON output into standard format"""
         results = []
 
@@ -163,7 +163,7 @@ class PylintScanner:
 
         return results
 
-    def get_quality_summary(self, findings: List[Dict]) -> Dict:
+    def get_quality_summary(self, findings: list[dict]) -> dict:
         """Generate a summary of code quality metrics"""
         summary = {
             "total_issues": len(findings),

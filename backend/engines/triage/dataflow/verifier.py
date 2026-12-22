@@ -6,7 +6,8 @@ Returns one of:
                     unreachable (dead branch). Treated as a likely FP.
   * ``unknown``   — something on the path is not modelled. Finding is kept.
 
-Only Java is supported today; other languages return ``unsupported``.
+Java and Python are registered (see ``registry.py``); other languages return
+``unsupported``.
 """
 
 from __future__ import annotations
@@ -125,13 +126,16 @@ def verify_java(
 def verify_file(
     path: str | Path, line: int, family: str, end_line: int | None = None, *, project: Any = None,
 ) -> Verdict:
+    from .registry import adapter_for  # lazy: adapters import this module
+
     p = Path(path)
-    if p.suffix != ".java":
+    adapter = adapter_for(p)
+    if adapter is None:
         return Verdict("unsupported", f"no dataflow model for {p.suffix or 'this file type'}")
     try:
-        if project is not None and project.has_file(str(p)):
-            return verify_java(b"", line, family, end_line, project=project, path=str(p))
-        return verify_java(p.read_bytes(), line, family, end_line)
+        if project is not None and adapter.language == "java" and project.has_file(str(p)):
+            return adapter.verify(b"", line, family, end_line, project=project, path=str(p))
+        return adapter.verify(p.read_bytes(), line, family, end_line)
     except OSError as exc:
         return Verdict("unknown", f"could not read source: {exc.__class__.__name__}")
     except Exception:  # noqa: BLE001 - verifier must never break a scan

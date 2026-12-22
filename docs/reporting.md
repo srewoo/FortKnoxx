@@ -15,18 +15,19 @@ work happens here.
 
 ## Risk score (0–100)
 
+One formula: the six-factor contextual score in `services/contextual_risk.py`
+(SIE spec §9.4), served by `/api/risk/*`:
+
 ```
-risk = severity × reachability × (0.5 + 0.5·EPSS) × asset_criticality
+R = 25% technical severity + 20% exploitability + 15% exposure
+  + 15% data sensitivity + 15% business criticality + 10% evidence confidence
 ```
 
-* **severity** — critical 1.0, high 0.8, medium 0.5, low 0.2, info 0.05
-* **reachability** — `True` 1.0, unknown 0.4, `False` 0.1
-* **EPSS** — Exploit Prediction Scoring System (FIRST.org free API),
-  cached 24h per CVE in MongoDB
-* **asset_criticality** — repo tag in `{critical, high, medium, low}`
-
-Implemented in `services/risk_score.py`. Run on findings before persisting
-so the dashboards can sort by `risk_score` directly.
+CVSS, EPSS, CISA KEV and reachability are kept as separate fields in
+`risk_factors`; a KEV-listed CVE is floored at 90. EPSS comes from FIRST.org
+(`services/epss.py`), cached 24 h per CVE in MongoDB. The older
+`severity × reachability × EPSS × asset` formula (`services/risk_score.py`)
+was never called in production and was removed on 2026-12-22.
 
 ## Owner attribution
 

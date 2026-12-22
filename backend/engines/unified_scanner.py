@@ -5,10 +5,11 @@ Orchestrates all specialized scanners and provides consolidated results
 
 import asyncio
 import logging
-from typing import List, Dict, Optional, Any
+import time
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +30,7 @@ class UnifiedScanConfig:
 
     # Repository details
     repo_path: str
-    language: Optional[str] = None
+    language: str | None = None
 
     # Scanner toggles
     enable_business_logic: bool = True
@@ -41,18 +42,18 @@ class UnifiedScanConfig:
 
     # Runtime testing configs
     enable_runtime_testing: bool = True
-    base_url: Optional[str] = None
-    auth_headers: Optional[Dict[str, str]] = None
+    base_url: str | None = None
+    auth_headers: dict[str, str] | None = None
 
     # LLM API keys
-    llm_api_keys: Optional[Dict[str, str]] = None
+    llm_api_keys: dict[str, str] | None = None
 
     # Docker images to scan
-    docker_images: List[str] = field(default_factory=list)
+    docker_images: list[str] = field(default_factory=list)
 
     # IaC directories
-    terraform_dirs: List[str] = field(default_factory=list)
-    kubernetes_dirs: List[str] = field(default_factory=list)
+    terraform_dirs: list[str] = field(default_factory=list)
+    kubernetes_dirs: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -67,21 +68,21 @@ class UnifiedScanResult:
     low_count: int = 0
 
     # Results by scanner (raw format)
-    business_logic_findings: List[Any] = field(default_factory=list)
-    llm_findings: List[Any] = field(default_factory=list)
-    auth_findings: List[Any] = field(default_factory=list)
-    codeql_findings: List[Any] = field(default_factory=list)
-    docker_findings: List[Any] = field(default_factory=list)
-    iac_findings: List[Any] = field(default_factory=list)
+    business_logic_findings: list[Any] = field(default_factory=list)
+    llm_findings: list[Any] = field(default_factory=list)
+    auth_findings: list[Any] = field(default_factory=list)
+    codeql_findings: list[Any] = field(default_factory=list)
+    docker_findings: list[Any] = field(default_factory=list)
+    iac_findings: list[Any] = field(default_factory=list)
 
     # Universal Vulnerability Schema (UVS) findings - CONSISTENT OUTPUT FORMAT
     # This list contains ALL findings converted to a standardized format
-    unified_vulnerabilities: List[Any] = field(default_factory=list)
+    unified_vulnerabilities: list[Any] = field(default_factory=list)
 
     # Execution metadata
     scan_duration_seconds: float = 0.0
-    scanners_run: List[str] = field(default_factory=list)
-    scanners_failed: List[str] = field(default_factory=list)
+    scanners_run: list[str] = field(default_factory=list)
+    scanners_failed: list[str] = field(default_factory=list)
 
 
 class UnifiedSecurityScanner:
@@ -255,9 +256,9 @@ class UnifiedSecurityScanner:
         """Run LLM Security scanner"""
         try:
             logger.info("Running LLM Security Scanner...")
-            from .llm_security.surface_discovery import LLMSurfaceDiscovery
-            from .llm_security.payload_generator import PayloadGenerator
             from .llm_security.adversarial_tester import AdversarialTester
+            from .llm_security.payload_generator import PayloadGenerator
+            from .llm_security.surface_discovery import LLMSurfaceDiscovery
 
             # Discover LLM endpoints
             discovery = LLMSurfaceDiscovery()
@@ -292,8 +293,8 @@ class UnifiedSecurityScanner:
         """Run Authentication scanner"""
         try:
             logger.info("Running Authentication Scanner...")
-            from .auth_scanner.static_analyzer import AuthStaticAnalyzer
             from .auth_scanner.runtime_simulator import AuthAttackSimulator
+            from .auth_scanner.static_analyzer import AuthStaticAnalyzer
 
             # Static analysis
             analyzer = AuthStaticAnalyzer()
@@ -321,7 +322,7 @@ class UnifiedSecurityScanner:
         """Run CodeQL semantic analysis"""
         try:
             logger.info("Running CodeQL Scanner...")
-            from .specialized.codeql_scanner import CodeQLScanner, CodeQLLanguage
+            from .specialized.codeql_scanner import CodeQLLanguage, CodeQLScanner
 
             # Determine language
             language_map = {
@@ -447,7 +448,7 @@ class UnifiedSecurityScanner:
         self.results.medium_count = medium
         self.results.low_count = low
 
-    def generate_consolidated_report(self) -> Dict[str, Any]:
+    def generate_consolidated_report(self) -> dict[str, Any]:
         """Generate consolidated security report"""
 
         return {
@@ -493,7 +494,7 @@ class UnifiedSecurityScanner:
         # Normalize to 0-100
         return min(100.0, score)
 
-    def _generate_recommendations(self) -> List[str]:
+    def _generate_recommendations(self) -> list[str]:
         """Generate top security recommendations"""
 
         recommendations = []

@@ -352,3 +352,18 @@ async def test_mutation_diversity():
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v", "-s"])
+
+
+def test_comprehensive_scan_with_no_engines_completes(tmp_path):
+    """Regression: _convert_to_universal_schema used ``time`` without importing it,
+    so every unified scan crashed with NameError."""
+    import asyncio
+
+    from engines.unified_scanner import UnifiedScanConfig, UnifiedSecurityScanner
+
+    config = UnifiedScanConfig(
+        repo_path=str(tmp_path), enable_business_logic=False, enable_llm_security=False,
+        enable_auth_scanner=False, enable_codeql=False,
+    )
+    result = asyncio.run(UnifiedSecurityScanner(config).run_comprehensive_scan())
+    assert result.total_vulnerabilities == 0

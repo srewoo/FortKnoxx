@@ -187,6 +187,7 @@ checkov>=3.0.0
 # Dataflow verifier parser (engines/triage/dataflow).
 tree-sitter==0.24.0
 tree-sitter-java==0.23.5
+tree-sitter-python>=0.23.6,<0.24
 bandit
 gitpython==3.1.45
 # trufflehog3 removed: scanners/trufflehog_scanner.py runs the Go `trufflehog`
@@ -223,6 +224,9 @@ reportlab>=4.0.0
 matplotlib>=3.8.0
 
 # ---- Dev / test ----
+# Hardened XML parsing for scanner output (schemathesis JUnit, SpotBugs XML).
+defusedxml>=0.7.1,<0.8
+
 pytest==7.4.4
 pytest-asyncio>=0.21.0
 pytest-cov>=4.1.0

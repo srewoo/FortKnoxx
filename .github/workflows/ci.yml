@@ -14,6 +14,7 @@ on:
       - "backend/**"
       - "frontend/**"
       - "apps/scanner-broker/**"
+      - "scripts/**"
       - "docker-compose.yml"
       - "docs/api/**"
       - ".github/workflows/ci.yml"
@@ -53,30 +54,32 @@ jobs:
           pip install "numpy<2"
           pip install -r requirements-base.txt
 
-      - name: Ruff (lint + format check)
+      - name: Ruff (ratchet - lint + format may only get stricter)
+        # A blanket `ruff check .` stayed red for months because of the backlog,
+        # so it was ignored. The ratchet fails on any new violation or any
+        # newly unformatted file; `--update` lowers the baseline after cleanup.
         run: |
           pip install ruff==0.7.4
-          ruff check .
-          ruff format --check .
+          python scripts/ruff_ratchet.py
+
+      - name: File size (300-line rule, ratchet)
+        working-directory: .
+        run: python scripts/check_file_sizes.py
 
       - name: Mypy (lenient — see pyproject.toml)
         run: |
           pip install "mypy>=1.13" "types-requests" "pydantic>=2.0"
           mypy --config-file pyproject.toml api services llm db_client
 
-      - name: Pytest (unit + API smoke)
+      - name: Pytest (full suite + coverage floor)
+        # Was a hand-picked list of 7 files; the other ~1,200 tests never ran in CI.
+        # Contract tests (tests/contract) skip here: they need real scanner
+        # binaries and run nightly in contract-nightly.yml.
+        env:
+          MONGO_URL: mongodb://localhost:27017
+          DB_NAME: fortknoxx_ci
         run: |
-          pytest \
-            tests/test_model_registry.py \
-            tests/test_result_safety.py \
-            tests/test_schemas.py \
-            tests/test_scoring.py \
-            tests/test_compose_hardening.py \
-            tests/test_scanner_broker_client.py \
-            tests/api/ \
-            tests/db_client/ \
-            -q \
-            --maxfail=1
+          pytest -q -p no:cacheprovider --maxfail=5 --cov=. --cov-report=term --cov-fail-under=65
 
       - name: OpenAPI contract is up to date
         # Fails the build if the generated schema drifts from the
@@ -119,6 +122,10 @@ jobs:
       - name: Install pre-commit
         run: pip install pre-commit==4.0.1
       - name: Run hooks
+        # ruff/ruff-format are enforced by backend/scripts/ruff_ratchet.py in the
+        # lint-and-test job; run on --all-files they only re-report the backlog.
+        env:
+          SKIP: ruff,ruff-format
         run: pre-commit run --all-files --show-diff-on-failure
 
   frontend:
@@ -146,6 +153,8 @@ jobs:
           else
             echo "no lint script defined; skipping"
           fi
+      - name: Test
+        run: CI=true yarn test --watchAll=false
       - name: Build
         env:
           # Build is just a smoke test — no real backend URL needed.

@@ -7,10 +7,8 @@ Postgres path is covered by Phase 9 testcontainers integration tests.
 
 from __future__ import annotations
 
-import os
 import uuid
 from contextlib import asynccontextmanager
-from unittest.mock import patch
 
 import pytest
 
@@ -94,13 +92,51 @@ async def test_respects_explicit_actor_and_tenant():
 
 
 @pytest.mark.asyncio
-async def test_no_op_when_postgres_disabled_and_no_factory():
-    with patch.dict(os.environ, {}, clear=False):
-        os.environ.pop("POSTGRES_DSN", None)
-        ok = await record_audit(
-            action="x", target_type="y", target_id="z",
-        )
-        assert ok is False
+async def test_postgres_disabled_without_db_bound_skips(monkeypatch):
+    from api import deps
+
+    monkeypatch.delenv("POSTGRES_DSN", raising=False)
+    monkeypatch.setattr(deps.state, "db", None)
+    assert await record_audit(action="x", target_type="y", target_id="z") is False
+
+
+class _FakeAuditCollection:
+    def __init__(self, fail: bool = False):
+        self.docs: list[dict] = []
+        self.fail = fail
+
+    async def insert_one(self, doc):
+        if self.fail:
+            raise RuntimeError("mongo down")
+        self.docs.append(doc)
+
+
+@pytest.mark.asyncio
+async def test_postgres_disabled_appends_to_mongo_audit_log(monkeypatch):
+    from types import SimpleNamespace
+
+    from api import deps
+
+    audit = _FakeAuditCollection()
+    monkeypatch.delenv("POSTGRES_DSN", raising=False)
+    monkeypatch.setattr(deps.state, "db", SimpleNamespace(audit_log=audit))
+    ok = await record_audit(action="repository.deleted", target_type="repository", target_id="r1",
+                            diff={"by": "admin"})
+    assert ok is True
+    doc = audit.docs[0]
+    assert (doc["action"], doc["target_id"], doc["diff"]) == ("repository.deleted", "r1", {"by": "admin"})
+    assert doc["tenant_id"] and doc["actor_id"] and doc["ts"]
+
+
+@pytest.mark.asyncio
+async def test_mongo_audit_failure_never_raises(monkeypatch):
+    from types import SimpleNamespace
+
+    from api import deps
+
+    monkeypatch.delenv("POSTGRES_DSN", raising=False)
+    monkeypatch.setattr(deps.state, "db", SimpleNamespace(audit_log=_FakeAuditCollection(fail=True)))
+    assert await record_audit(action="x", target_type="y", target_id="z") is False
 
 
 @pytest.mark.asyncio

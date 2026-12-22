@@ -20,22 +20,17 @@ without touching module state.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
-
-if TYPE_CHECKING:
-    from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
+from typing import Any
 
 
 @dataclass
 class _AppState:
-    db: AsyncIOMotorDatabase | None = None
-    client: AsyncIOMotorClient | None = None
+    db: Any = None  # AsyncIOMotorDatabase (motor ships no type stubs)
+    client: Any = None  # AsyncIOMotorClient
     settings_manager: Any | None = None
     git_integration_service: Any | None = None
     encryption_service: Any | None = None
     scanner_health_report: Any | None = None
-    model_manager: Any | None = None
-    update_service: Any | None = None
     llm_orchestrator: Any | None = None
     extras: dict = field(default_factory=dict)
 
@@ -51,8 +46,6 @@ def bind(
     git_integration_service=None,
     encryption_service=None,
     scanner_health_report=None,
-    model_manager=None,
-    update_service=None,
     llm_orchestrator=None,
     **extras,
 ) -> None:
@@ -69,10 +62,6 @@ def bind(
         state.encryption_service = encryption_service
     if scanner_health_report is not None:
         state.scanner_health_report = scanner_health_report
-    if model_manager is not None:
-        state.model_manager = model_manager
-    if update_service is not None:
-        state.update_service = update_service
     if llm_orchestrator is not None:
         state.llm_orchestrator = llm_orchestrator
     if extras:
@@ -121,9 +110,6 @@ def get_encryption():
 def get_scanner_health_report():
     return state.scanner_health_report
 
-
-def get_model_manager():
-    return state.model_manager
 
 
 def get_llm_orchestrator():

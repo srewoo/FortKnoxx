@@ -23,6 +23,8 @@ from llm.model_registry import DEFAULT_MODEL_BY_PROVIDER, LEGACY_MODEL_MIGRATION
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 APP_JS = REPO_ROOT / "frontend" / "src" / "App.js"
+# The AI-fix model picker moved out of App.js into the ScanDetail page folder.
+FRONTEND_SOURCES = (APP_JS, *sorted((REPO_ROOT / "frontend" / "src" / "pages" / "ScanDetail").glob("*.js*")))
 
 
 def _extract_js_object(source: str, var_name: str) -> dict[str, str]:
@@ -49,11 +51,11 @@ def _extract_js_object(source: str, var_name: str) -> dict[str, str]:
 def js_app_source() -> str:
     if not APP_JS.exists():
         pytest.skip(f"frontend not found at {APP_JS}")
-    return APP_JS.read_text(encoding="utf-8")
+    return "\n".join(p.read_text(encoding="utf-8") for p in FRONTEND_SOURCES if p.is_file())
 
 
 def test_js_modelMigration_matches_python(js_app_source: str):
-    js_map = _extract_js_object(js_app_source, "modelMigration")
+    js_map = _extract_js_object(js_app_source, "MODEL_MIGRATION")
 
     if js_map != LEGACY_MODEL_MIGRATION:
         diff = {

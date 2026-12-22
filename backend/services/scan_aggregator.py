@@ -184,20 +184,26 @@ class ScanAggregator:
                 logger.warning("Failed to process Trivy finding, skipping: %s", exc)
 
     def add_checkov(self, findings: Iterable[Any]) -> None:
+        # Real Checkov output: ``check_result`` is {"result": "FAILED", "evaluated_keys": [...]}
+        # and severity is top-level (None without a Prisma API key). Reading severity
+        # from check_result.result crashed on every finding, so none were ever stored.
         for check in safe_findings(findings, "Checkov"):
             try:
-                severity = normalize_severity(
-                    check.get("check_result", {}).get("result", {}).get("severity", "MEDIUM")
-                )
+                result = check.get("check_result") if isinstance(check.get("check_result"), dict) else {}
+                severity = normalize_severity(check.get("severity") or "MEDIUM")
                 file_line_range = check.get("file_line_range") or [0, 0]
                 if not isinstance(file_line_range, list) or len(file_line_range) < 2:
                     file_line_range = [0, 0]
-                evaluated_keys = check.get("check_result", {}).get("result", {}).get("evaluated_keys") or [""]
-                description = evaluated_keys[0] if isinstance(evaluated_keys, list) and evaluated_keys else ""
+                evaluated_keys = result.get("evaluated_keys") or []
+                keys = ", ".join(str(k) for k in evaluated_keys) if isinstance(evaluated_keys, list) else ""
+                check_id = check.get("check_id", "")
+                description = f"{check_id}: {keys}" if keys else check_id
+                if check.get("guideline"):
+                    description = f"{description}\nGuideline: {check['guideline']}"
                 vuln = Vulnerability(
                     repo_id=self.repo_id,
                     scan_id=self.scan_id,
-                    file_path=check.get("file_path", "unknown"),
+                    file_path=check.get("repo_file_path") or check.get("file_path", "unknown"),
                     line_start=file_line_range[0],
                     line_end=file_line_range[1],
                     severity=severity,

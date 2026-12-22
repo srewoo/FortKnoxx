@@ -21,7 +21,7 @@ from typing import Any
 
 import httpx
 
-from services.risk_score import _epss_for_cve
+from services.epss import epss_for_cve as _epss_for_cve
 
 logger = logging.getLogger(__name__)
 

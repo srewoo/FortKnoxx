@@ -91,3 +91,25 @@ def test_should_group_juliet_multifile_parts_into_one_testcase():
 
     assert testcase_id("CWE89_SQL_Injection__connect_tcp_executeBatch_52b") == "CWE89_SQL_Injection__connect_tcp_executeBatch_52"
     assert testcase_id("CWE89_SQL_Injection__connect_tcp_executeBatch_01") == "CWE89_SQL_Injection__connect_tcp_executeBatch_01"
+
+
+def test_unique_true_positives_counts_cases_no_other_engine_found():
+    from benchmarks.harness.uniqueness import unique_true_positives
+
+    truth = [
+        {"case_id": "a", "cwe": "CWE-89", "is_vulnerable": True},
+        {"case_id": "b", "cwe": "CWE-89", "is_vulnerable": True},
+        {"case_id": "c", "cwe": "CWE-89", "is_vulnerable": False},
+    ]
+    preds = [
+        {"scanner": "fortknoxx", "engine": "semgrep", "case_id": "a", "cwe": "CWE-89"},
+        {"scanner": "fortknoxx", "engine": "dataflow", "case_id": "a", "cwe": "CWE-89"},
+        {"scanner": "fortknoxx", "engine": "dataflow", "case_id": "b", "cwe": "CWE-89"},
+        {"scanner": "fortknoxx", "engine": "semgrep", "case_id": "c", "cwe": "CWE-89"},  # FP, not a TP
+        {"scanner": "fortknoxx", "engine": "semgrep", "case_id": "b", "cwe": "CWE-79"},  # wrong family
+        {"scanner": "semgrep", "case_id": "b", "cwe": "CWE-89"},  # raw view is ignored
+    ]
+    assert unique_true_positives(preds, truth) == {
+        "dataflow": {"tp": 2, "unique": 1},
+        "semgrep": {"tp": 1, "unique": 0},
+    }

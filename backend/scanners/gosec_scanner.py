@@ -3,16 +3,15 @@ Gosec Scanner - Go Security Checker
 Inspects Go source code for security problems
 """
 
-import logging
-import subprocess
 import json
+import logging
 import os
-from typing import List, Dict
+import subprocess
 
 logger = logging.getLogger(__name__)
 
 
-async def scan(repo_path: str) -> List[Dict]:
+async def scan(repo_path: str) -> list[dict]:
     """
     Run Gosec scanner for Go security vulnerabilities
 
@@ -53,8 +52,12 @@ async def scan(repo_path: str) -> List[Dict]:
             timeout=300
         )
 
-        # Gosec returns non-zero exit code when issues found
-        if not result.stdout:
+        # Exit 1 means issues found. No JSON plus stderr is a crash (e.g. gosec built
+        # against a different Go toolchain: "package ... without types"); raise so
+        # the scan records a failed scanner instead of a clean Go result.
+        if not result.stdout.strip():
+            if result.stderr.strip():
+                raise RuntimeError(f"gosec failed (rc {result.returncode}): {result.stderr.strip()[:300]}")
             return []
 
         try:
@@ -89,12 +92,8 @@ async def scan(repo_path: str) -> List[Dict]:
         logger.info(f"Gosec found {len(issues)} Go security issues")
         return issues
 
-    except subprocess.TimeoutExpired:
-        logger.warning("Gosec scan timed out")
-        return []
-    except Exception as e:
-        logger.error(f"Gosec scan failed: {str(e)}")
-        return []
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("gosec timed out") from exc
 
 
 def _is_gosec_installed() -> bool:
@@ -130,7 +129,7 @@ def _map_gosec_severity(severity: str) -> str:
     return mapping.get(severity.upper(), "medium")
 
 
-def _build_description(finding: Dict) -> str:
+def _build_description(finding: dict) -> str:
     """Build detailed description from Gosec finding"""
     description = finding.get("details", "")
 

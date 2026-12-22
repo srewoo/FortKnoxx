@@ -28,9 +28,46 @@ command_exists() {
     command -v "$1" &> /dev/null
 }
 
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+cd "$ROOT"
+
 # Function to check if port is in use
 port_in_use() {
-    lsof -i:$1 &> /dev/null
+    lsof -i:"$1" &> /dev/null
+}
+
+# True if process $1 is $2 or a descendant of it (yarn start -> node holds the port).
+is_ours() {
+    local p="$1" root="$2" i
+    for i in 1 2 3 4 5 6; do
+        [ "$p" = "$root" ] && return 0
+        p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')
+        [ -z "$p" ] || [ "$p" = "1" ] && return 1
+    done
+    return 1
+}
+
+# Stop whatever FortKnoxx itself started earlier on this port (PID from
+# .server_pids); refuse to touch a process we didn't start.
+free_port() {
+    local port="$1" key="$2" pid="" owner
+    port_in_use "$port" || return 0
+    [ -f .server_pids ] && pid=$(grep "^${key}=" .server_pids | cut -d= -f2)
+    if [ -n "$pid" ]; then
+        for owner in $(lsof -ti:"$port"); do
+            if is_ours "$owner" "$pid"; then
+                echo "  Stopping previous FortKnoxx process on port $port (PID $owner)..."
+                kill "$owner" "$pid" 2>/dev/null || true
+            fi
+        done
+        sleep 2
+    fi
+    if port_in_use "$port"; then
+        echo "  ❌ Port $port is used by another program:"
+        lsof -i:"$port" | head -3
+        echo "     Stop it, or run ./stop_servers.sh if it is an old FortKnoxx process."
+        exit 1
+    fi
 }
 
 # ============================================
@@ -71,8 +108,10 @@ else
     MISSING_DEPS=1
 fi
 
-# Check MongoDB
-if command_exists mongod; then
+# Check MongoDB (a server already listening, e.g. in Docker, is fine too)
+if port_in_use 27017; then
+    echo "  ✓ MongoDB already listening on 27017"
+elif command_exists mongod; then
     echo "  ✓ MongoDB found"
 else
     echo "  ❌ MongoDB not found"
@@ -187,12 +226,7 @@ echo ""
 echo "🚀 Step 4: Starting Backend (FastAPI)..."
 echo ""
 
-# Kill existing backend if running
-if port_in_use 8000; then
-    echo "  ⚠  Port 8000 in use. Stopping existing process..."
-    lsof -ti:8000 | xargs kill -9 2>/dev/null || true
-    sleep 1
-fi
+free_port 8000 BACKEND_PID
 
 # Validate existing venv was built with Python 3.10+ — recreate if not
 if [ -d "backend/venv" ]; then
@@ -234,37 +268,30 @@ if [ ! -f "backend/venv/bin/uvicorn" ]; then
     cd backend
     source venv/bin/activate
     pip install -q --upgrade pip wheel "setuptools<82"
-    # Pin numpy<2 first — scipy/sklearn wheels are built against NumPy 1.x and
+    # Pin numpy<2 first: scipy/sklearn wheels are built against NumPy 1.x and
     # crash with "_ARRAY_API not found" on NumPy 2.x.
     pip install -q "numpy<2"
-    # Use constraints.txt to resolve known conflicts between checkov, torch,
-    # transformers, safety, and huggingface deps. Falls back gracefully if
-    # the file is missing (e.g. fresh clone without constraints.txt).
-    if [ -f "constraints.txt" ]; then
-        CONSTRAINTS_FLAG="-c constraints.txt"
-    else
-        echo "  ⚠  constraints.txt not found — installing without version constraints"
-        CONSTRAINTS_FLAG=""
-    fi
-    if ! pip install -q -r requirements.txt $CONSTRAINTS_FLAG; then
-        echo "  ⚠  Strict resolver failed. Retrying with legacy resolver..."
-        pip install -r requirements.txt $CONSTRAINTS_FLAG --use-deprecated=legacy-resolver
-    fi
+    # Always apply constraints.txt with the strict resolver. A legacy-resolver
+    # fallback used to hide that the constraints were never applied.
+    pip install -q -r requirements.txt -c constraints.txt
     cd ..
     echo "  ✓ Dependencies installed"
 fi
 
-# Start backend
+# Start backend. Isolated scanner tools (Semgrep, njsscan, gosec, ...) from
+# ./install_all_scanners.sh live in backend/.tools/bin and must come first on
+# PATH, ahead of any global copies.
 echo "  Starting backend server..."
 cd backend
 source venv/bin/activate
+export PATH="$ROOT/backend/.tools/bin:$PATH"
 nohup uvicorn server:app --host 0.0.0.0 --port 8000 > backend.log 2>&1 &
 BACKEND_PID=$!
 cd ..
 
-# Wait for backend to start (ML models take ~5-10 seconds to load)
-echo "  Waiting for backend to initialize (loading ML models)..."
-for i in {1..15}; do
+# Wait for backend to start (scanner health checks run at startup)
+echo "  Waiting for backend to initialize..."
+for i in {1..30}; do
     if port_in_use 8000; then
         # Give it one more second to ensure it's stable
         sleep 1
@@ -293,12 +320,7 @@ echo ""
 echo "💻 Step 5: Starting Frontend (React)..."
 echo ""
 
-# Kill existing frontend if running
-if port_in_use 3000; then
-    echo "  ⚠  Port 3000 in use. Stopping existing process..."
-    lsof -ti:3000 | xargs kill -9 2>/dev/null || true
-    sleep 1
-fi
+free_port 3000 FRONTEND_PID
 
 # Install frontend dependencies if needed
 if [ ! -d "frontend/node_modules" ]; then

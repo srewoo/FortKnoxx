@@ -17,7 +17,6 @@ import logging
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Dict, List
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +64,7 @@ class ShellCheckScanner:
         """Check if shellcheck is installed"""
         return self.tool_path is not None
 
-    async def scan(self, repo_path: str) -> List[Dict]:
+    async def scan(self, repo_path: str) -> list[dict]:
         """
         Run ShellCheck on all shell scripts in the repository.
 
@@ -93,7 +92,7 @@ class ShellCheckScanner:
             for file_path in repo.rglob("*"):
                 if file_path.is_file() and file_path.suffix == "":
                     try:
-                        with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
+                        with open(file_path, encoding="utf-8", errors="ignore") as f:
                             first_line = f.readline()
                             if first_line.startswith("#!") and any(
                                 shell in first_line for shell in ["bash", "sh", "zsh", "ksh"]
@@ -126,7 +125,7 @@ class ShellCheckScanner:
             logger.error(f"ShellCheck scan error: {str(e)}")
             return []
 
-    async def _scan_file(self, file_path: Path, repo_path: str) -> List[Dict]:
+    async def _scan_file(self, file_path: Path, repo_path: str) -> list[dict]:
         """Scan a single shell script file"""
         try:
             cmd = [
@@ -162,7 +161,7 @@ class ShellCheckScanner:
             logger.debug(f"ShellCheck error for {file_path}: {str(e)}")
             return []
 
-    def _parse_results(self, data: Dict, repo_path: str) -> List[Dict]:
+    def _parse_results(self, data: dict, repo_path: str) -> list[dict]:
         """Parse ShellCheck JSON output"""
         results = []
 
@@ -192,7 +191,8 @@ class ShellCheckScanner:
                 "code_snippet": "",
                 "detected_by": "ShellCheck",
                 "rule_id": code,
-                "fix": comment.get("fix", {}).get("replacements", []),
+                # ShellCheck emits "fix": null when it has no suggestion.
+                "fix": (comment.get("fix") or {}).get("replacements", []),
                 "wiki_url": f"https://www.shellcheck.net/wiki/{code}",
             }
 
@@ -200,7 +200,7 @@ class ShellCheckScanner:
 
         return results
 
-    def get_shell_summary(self, findings: List[Dict]) -> Dict:
+    def get_shell_summary(self, findings: list[dict]) -> dict:
         """Generate a summary of shell script issues"""
         summary = {
             "total_issues": len(findings),

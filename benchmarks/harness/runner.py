@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .ground_truth import DATASET_SPECS, GroundTruthCase, load_ground_truth
+from .uniqueness import render_unique, unique_true_positives
 from .metrics import compute_metrics, render_summary
 from .scanners import SCANNERS, product_triage
 
@@ -117,7 +118,9 @@ class BenchmarkRunner:
         metrics = compute_metrics(preds, [_gt_to_dict(c) for c in cases])
         run = BenchmarkRun(dataset, timestamp, len(cases), preds, [m.to_dict() for m in metrics])
         (run_dir / f"{dataset}.json").write_text(json.dumps(vars(run), indent=2))
-        (run_dir / f"{dataset}.md").write_text(render_summary(metrics, dataset=dataset))
+        truth = [_gt_to_dict(c) for c in cases]
+        unique = render_unique(unique_true_positives(preds, truth), dataset=dataset)
+        (run_dir / f"{dataset}.md").write_text(render_summary(metrics, dataset=dataset) + "\n" + unique)
         logger.info("wrote results for %s → %s", dataset, run_dir)
         return run
 

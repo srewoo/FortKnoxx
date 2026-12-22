@@ -88,4 +88,11 @@ export default [
       "sonarjs/no-collapsible-if": "warn",
     },
   },
+  {
+    // Jest (CRA) test files and setup.
+    files: ["src/**/*.test.{js,jsx}", "src/setupTests.js"],
+    languageOptions: {
+      globals: { ...globals.jest, ...globals.node },
+    },
+  },
 ];

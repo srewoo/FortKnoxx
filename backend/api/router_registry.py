@@ -1,0 +1,85 @@
+"""Mounts every route module on the authenticated or the public router.
+
+Every /api route requires authentication unless it is mounted on the public
+router (liveness probe, session login, runner endpoints that carry their own
+per-runner tokens). Default deny: a module added to ``AUTHENTICATED`` is
+protected without anyone having to remember to protect it.
+"""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends
+
+from api.routes import (
+    ai_fix,
+    approvals,
+    assets,
+    auth_session,
+    autofix,
+    catalog,
+    findings,
+    health,
+    identities,
+    ingest,
+    integrations,
+    meta,
+    policies,
+    reports,
+    repositories,
+    retest,
+    risk,
+    runner_jobs,
+    runners,
+    scan_start,
+    scans,
+    settings,
+    stats,
+    trends,
+    triage,
+    unified_scan,
+    webhooks,
+)
+from auth.api_auth import require_api_auth
+
+# Order is significant where paths overlap: scan_start's POST /scans/{repo_id}
+# is registered before the scans module, as it always was.
+AUTHENTICATED = (
+    auth_session,
+    repositories,
+    scan_start,
+    scans,
+    policies,
+    approvals,
+    identities,
+    catalog,
+    ingest,
+    retest,
+    triage,
+    risk,
+    runner_jobs,
+    assets,
+    findings,
+    ai_fix,
+    meta,
+    stats,
+    settings,
+    reports,
+    autofix,
+    trends,
+    webhooks,
+    integrations,
+    unified_scan,
+)
+
+
+def build_routers() -> tuple[APIRouter, APIRouter]:
+    """Return ``(public_router, api_router)``, both prefixed with /api."""
+    api_router = APIRouter(prefix="/api", dependencies=[Depends(require_api_auth)])
+    public_router = APIRouter(prefix="/api")
+    public_router.include_router(health.router)
+    public_router.include_router(auth_session.public_router)
+    # Runner endpoints authenticate with enrollment / per-runner tokens instead.
+    public_router.include_router(runners.router)
+    for module in AUTHENTICATED:
+        api_router.include_router(module.router)
+    return public_router, api_router

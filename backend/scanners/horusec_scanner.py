@@ -4,16 +4,16 @@ Open-source tool that performs static code analysis to identify security flaws
 Supports: Python, JavaScript, Go, Java, C#, Ruby, PHP, Kotlin, Dart, and more
 """
 
-import logging
-import subprocess
 import json
+import logging
 import os
-from typing import List, Dict
+import subprocess
+import tempfile
 
 logger = logging.getLogger(__name__)
 
 
-async def scan(repo_path: str) -> List[Dict]:
+async def scan(repo_path: str) -> list[dict]:
     """
     Run Horusec multi-language security scanner
 
@@ -34,42 +34,25 @@ async def scan(repo_path: str) -> List[Dict]:
             logger.warning("Horusec not found, skipping scan. Install: curl -fsSL https://raw.githubusercontent.com/ZupIT/horusec/main/deployments/scripts/install.sh | bash")
             return []
 
-        cmd = [
-            "horusec", "start",
-            "-p", repo_path,
-            "-o", "json",
-            "-O", "/dev/stdout",
-            "--disable-docker",  # Run without Docker for speed
-            "-i", ".git,node_modules,vendor,venv,.venv,__pycache__",  # Ignore paths
-            "--enable-git-history=false"  # Skip git history for speed
-        ]
-
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=600  # 10 minute timeout
-        )
-
-        output = result.stdout
-
-        if not output:
-            return []
-
-        # Find JSON in output (Horusec may include other text)
-        json_start = output.find('{')
-        json_end = output.rfind('}') + 1
-
-        if json_start == -1 or json_end == 0:
-            return []
-
-        json_str = output[json_start:json_end]
-
-        try:
-            data = json.loads(json_str)
-        except json.JSONDecodeError:
-            logger.warning("Failed to parse Horusec output")
-            return []
+        # Horusec only accepts an output path ending in .json; the old
+        # "-O /dev/stdout" was a usage error on every run, so it never reported.
+        with tempfile.TemporaryDirectory(prefix="fkx-horusec-") as out_dir:
+            out_file = os.path.join(out_dir, "report.json")
+            cmd = [
+                "horusec", "start",
+                "-p", repo_path,
+                "-o", "json",
+                "-O", out_file,
+                "--disable-docker",  # Run without Docker for speed
+                "-i", ".git,node_modules,vendor,venv,.venv,__pycache__",
+                "--enable-git-history=false",
+            ]
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+            if not os.path.exists(out_file):
+                raise RuntimeError(f"Horusec wrote no report (rc {result.returncode}): "
+                                   f"{(result.stderr or result.stdout)[-300:]}")
+            with open(out_file) as fh:
+                data = json.load(fh)
 
         issues = []
 
@@ -112,12 +95,8 @@ async def scan(repo_path: str) -> List[Dict]:
         logger.info(f"Horusec found {len(issues)} security issues")
         return issues
 
-    except subprocess.TimeoutExpired:
-        logger.warning("Horusec scan timed out")
-        return []
-    except Exception as e:
-        logger.error(f"Horusec scan failed: {str(e)}")
-        return []
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("Horusec timed out") from exc
 
 
 def _is_horusec_installed() -> bool:
@@ -147,7 +126,7 @@ def _map_severity(severity: str) -> str:
     return mapping.get(severity.upper(), "medium")
 
 
-def _get_short_title(vuln: Dict) -> str:
+def _get_short_title(vuln: dict) -> str:
     """Get a short title from vulnerability details"""
     details = vuln.get("details", "")
 
@@ -162,7 +141,7 @@ def _get_short_title(vuln: Dict) -> str:
         return vuln.get("type", "Security Issue")
 
 
-def _get_owasp_category(vuln: Dict) -> str:
+def _get_owasp_category(vuln: dict) -> str:
     """Map Horusec finding to OWASP category"""
     details_lower = vuln.get("details", "").lower()
     vuln_type = vuln.get("type", "").lower()
@@ -183,7 +162,7 @@ def _get_owasp_category(vuln: Dict) -> str:
         return "A03"  # Default
 
 
-def _extract_cwe(vuln: Dict) -> str:
+def _extract_cwe(vuln: dict) -> str:
     """Extract CWE from vulnerability info"""
     details = vuln.get("details", "")
 

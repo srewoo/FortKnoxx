@@ -10,9 +10,8 @@ Extracted from server.py during Phase 1.5. Notes:
   repos. The merged handler removes from both stores, deletes
   associated scans, vulnerabilities, quality issues, and compliance
   issues. Idempotent: 404 only when neither store knows the id.
-- ``POST /repositories`` (the Git integration creation flow) is not
-  extracted yet; it has heavy dependencies on the integration service
-  and will move in a follow-up.
+- ``POST /repositories`` registers through the Git integration service
+  and mirrors the repo into the main collection for the dashboard.
 """
 
 from __future__ import annotations
@@ -28,6 +27,7 @@ from api import deps
 from api.schemas import Repository
 from services.audit_writer import record_audit
 from services.target_guard import TargetGuardError, validate_target_url
+from settings.models import AddRepositoryRequest
 
 router = APIRouter(tags=["repositories"])
 logger = logging.getLogger(__name__)
@@ -163,3 +163,45 @@ async def delete_repository(
     )
 
     return {"success": True, "message": "Repository deleted successfully"}
+
+
+async def _register_with_integration(git, request: AddRepositoryRequest) -> dict:
+    # Public repos and repos with a caller-supplied token skip the stored integration token.
+    if request.is_public or request.access_token:
+        return await git.add_public_repository(
+            provider=request.provider, repo_url=request.repo_url, auto_scan=request.auto_scan,
+            branch=request.branch, access_token=request.access_token,
+        )
+    return await git.add_repository(
+        provider=request.provider, repo_url=request.repo_url, auto_scan=request.auto_scan, branch=request.branch,
+    )
+
+
+@router.post("/repositories")
+async def add_repository(
+    request: AddRepositoryRequest,
+    db=Depends(deps.get_db),
+    git=Depends(deps.get_git_integration),
+) -> dict:
+    """Add a repository for scanning (public, or private with a token)."""
+    result = await _register_with_integration(git, request)
+    if not result["success"]:
+        raise HTTPException(status_code=400, detail=result.get("error"))
+    repo_data = result.get("repository") or {}
+    if repo_data:
+        # Mirror into the main collection so the dashboard lists it.
+        main_repo = Repository(
+            id=repo_data.get("repo_id"),
+            name=repo_data.get("name"),
+            url=repo_data.get("clone_url"),
+            branch=repo_data.get("default_branch", "main"),
+            security_score=None,
+            access_token=request.access_token,
+        )
+        doc = main_repo.model_dump()
+        doc["created_at"] = doc["created_at"].isoformat()
+        doc["provider"] = repo_data.get("provider")
+        doc["full_name"] = repo_data.get("full_name")
+        doc["added_via"] = repo_data.get("added_via", "git_integration")
+        await db.repositories.update_one({"id": main_repo.id}, {"$set": doc}, upsert=True)
+    return result

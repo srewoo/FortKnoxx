@@ -48,6 +48,28 @@ exclude = [
     "venv",
 ]
 
+# CI type-checks api/, services/, llm/ and db_client/. Modules they merely
+# import (scanner wrappers, engines, analysis) carry a legacy error backlog;
+# check them for types used across the boundary but don't report their errors.
+[[tool.mypy.overrides]]
+module = ["scanners.*", "analysis.*", "engines.*", "utils.*", "settings.*", "secrets_vault.*", "integrations.*"]
+follow_imports = "silent"
+
+[[tool.mypy.overrides]]
+module = ["yaml", "yaml.*"]
+ignore_missing_imports = true
+
+# The Python dataflow flow engine is one class assembled from mixins
+# (expr/call/stmt/ctrl); each mixin calls methods another provides.
+[[tool.mypy.overrides]]
+module = [
+    "engines.triage.dataflow.python_call",
+    "engines.triage.dataflow.python_ctrl",
+    "engines.triage.dataflow.python_expr",
+    "engines.triage.dataflow.python_stmt",
+]
+disable_error_code = ["attr-defined"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # `asyncio_mode = "auto"` requires pytest-asyncio; once it's pinned in
@@ -60,6 +82,7 @@ addopts = [
 markers = [
     "integration: tests that touch real DB/Kafka/Redis (use testcontainers)",
     "slow: tests >5s",
+    "benchmark: performance checks in tests/test_unified_scanner.py",
     "asyncio: legacy marker on tests/test_unified_scanner.py — Phase 9 will rewrite under pytest-asyncio",
 ]
 

@@ -3,12 +3,10 @@ Grype Scanner - Container and Dependency Vulnerability Scanner
 Free and open-source vulnerability scanner from Anchore
 """
 
-import subprocess
 import json
-import os
-import shutil
-from typing import List, Dict
 import logging
+import shutil
+import subprocess
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +33,7 @@ class GrypeScanner:
         """Check if Grype is installed"""
         return self.grype_path is not None
 
-    async def scan(self, repo_path: str) -> List[Dict]:
+    async def scan(self, repo_path: str) -> list[dict]:
         """
         Scan directory for dependency vulnerabilities
 
@@ -70,29 +68,20 @@ class GrypeScanner:
                     return []
 
                 try:
-                    data = json.loads(result.stdout)
+                    data = _json_document(result.stdout)
                     vulnerabilities = self._parse_results(data)
                     logger.info(f"Grype found {len(vulnerabilities)} vulnerabilities")
                     return vulnerabilities
                 except json.JSONDecodeError as e:
-                    logger.error(f"Failed to parse Grype JSON output: {str(e)[:100]}")
-                    logger.debug(f"Grype stdout: {result.stdout[:500]}")
-                    return []
+                    raise RuntimeError(f"Grype output was not JSON: {result.stdout[:200]!r}") from e
 
-            logger.warning(f"Grype returned unexpected exit code: {result.returncode}")
-            return []
+            raise RuntimeError(f"Grype exited {result.returncode}: {result.stderr[:300]}")
 
-        except subprocess.TimeoutExpired:
-            logger.error("Grype scan timed out")
-            return []
-        except json.JSONDecodeError as e:
-            logger.error(f"Failed to parse Grype output: {str(e)}")
-            return []
-        except Exception as e:
-            logger.error(f"Grype scan error: {str(e)}")
-            return []
+        except subprocess.TimeoutExpired as exc:
+            # Raise so the execution report records a failed scanner, not a clean result.
+            raise RuntimeError("Grype timed out") from exc
 
-    def _parse_results(self, data: Dict) -> List[Dict]:
+    def _parse_results(self, data: dict) -> list[dict]:
         """Parse Grype JSON output to vulnerability format"""
         vulnerabilities = []
 
@@ -128,7 +117,7 @@ class GrypeScanner:
 
         return vulnerabilities
 
-    def _get_package_file(self, artifact: Dict) -> str:
+    def _get_package_file(self, artifact: dict) -> str:
         """Determine which dependency file contains this package"""
         package_type = artifact.get('type', '').lower()
         name = artifact.get('name', '')
@@ -149,7 +138,7 @@ class GrypeScanner:
         else:
             return f"dependencies ({package_type})"
 
-    def _build_description(self, vuln_data: Dict, artifact: Dict) -> str:
+    def _build_description(self, vuln_data: dict, artifact: dict) -> str:
         """Build detailed vulnerability description"""
         vuln_id = vuln_data.get('id', 'Unknown')
         description = vuln_data.get('description', 'No description available')
@@ -191,7 +180,7 @@ class GrypeScanner:
         }
         return mapping.get(grype_severity, 'medium')
 
-    def _get_cvss_score(self, vuln_data: Dict) -> float:
+    def _get_cvss_score(self, vuln_data: dict) -> float:
         """Extract CVSS score"""
         # Try to get CVSS v3 score first, then v2
         cvss_list = vuln_data.get('cvss', [])
@@ -207,7 +196,7 @@ class GrypeScanner:
 
         return 0.0
 
-    def _extract_cwe(self, vuln_data: Dict) -> str:
+    def _extract_cwe(self, vuln_data: dict) -> str:
         """Extract CWE from vulnerability data"""
         import re
         # Look for CWE in references or description
@@ -222,7 +211,7 @@ class GrypeScanner:
 
         return None
 
-    def _get_fixed_version(self, vuln_data: Dict) -> str:
+    def _get_fixed_version(self, vuln_data: dict) -> str:
         """Get the version where vulnerability is fixed"""
         fix = vuln_data.get('fix', {})
         versions = fix.get('versions', [])
@@ -231,3 +220,12 @@ class GrypeScanner:
             return versions[0]
 
         return None
+
+
+def _json_document(stdout: str) -> dict:
+    """Grype can print warnings (e.g. 'error purl scheme is not "pkg"') to stdout
+    before the JSON report; parse from the first line that starts a JSON object."""
+    for i, line in enumerate(stdout.splitlines()):
+        if line.lstrip().startswith("{"):
+            return json.loads("\n".join(stdout.splitlines()[i:]))
+    return json.loads(stdout)

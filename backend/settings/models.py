@@ -3,10 +3,11 @@ Settings Models for FortKnoxx
 Stores configuration and API keys in MongoDB
 """
 
-from pydantic import BaseModel, Field
-from typing import Optional, Dict, Any, List
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
+from typing import Any, Optional
+
+from pydantic import BaseModel, Field
 
 
 class SettingCategory(str, Enum):
@@ -27,13 +28,13 @@ class GitIntegration(BaseModel):
     """Model for a Git provider integration"""
     provider: GitProvider
     name: str = Field(..., description="Display name for this integration")
-    access_token: Optional[str] = Field(default=None, description="Personal access token or OAuth token")
-    base_url: Optional[str] = Field(default=None, description="Base URL for self-hosted instances (e.g., GitLab Enterprise)")
+    access_token: str | None = Field(default=None, description="Personal access token or OAuth token")
+    base_url: str | None = Field(default=None, description="Base URL for self-hosted instances (e.g., GitLab Enterprise)")
     is_connected: bool = Field(default=False, description="Whether the integration is active")
-    username: Optional[str] = Field(default=None, description="Connected username/org")
-    webhook_secret: Optional[str] = Field(default=None, description="Secret for webhook verification")
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    username: str | None = Field(default=None, description="Connected username/org")
+    webhook_secret: str | None = Field(default=None, description="Secret for webhook verification")
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     class Config:
         json_schema_extra = {
@@ -60,8 +61,8 @@ class GitRepository(BaseModel):
     default_branch: str = Field(default="main", description="Default branch name")
     private: bool = Field(default=False, description="Whether the repo is private")
     auto_scan: bool = Field(default=False, description="Auto-scan on push events")
-    last_scanned: Optional[datetime] = Field(default=None, description="Last scan timestamp")
-    added_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    last_scanned: datetime | None = Field(default=None, description="Last scan timestamp")
+    added_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     class Config:
         json_schema_extra = {
@@ -81,11 +82,11 @@ class GitRepository(BaseModel):
 
 class APIKeySetting(BaseModel):
     """Model for API key settings"""
-    openai_api_key: Optional[str] = Field(default=None, description="OpenAI API key for GPT models")
-    anthropic_api_key: Optional[str] = Field(default=None, description="Anthropic API key for Claude models")
-    gemini_api_key: Optional[str] = Field(default=None, description="Google Gemini API key")
-    github_token: Optional[str] = Field(default=None, description="GitHub token for better rate limits")
-    snyk_token: Optional[str] = Field(default=None, description="Snyk authentication token")
+    openai_api_key: str | None = Field(default=None, description="OpenAI API key for GPT models")
+    anthropic_api_key: str | None = Field(default=None, description="Anthropic API key for Claude models")
+    gemini_api_key: str | None = Field(default=None, description="Google Gemini API key")
+    github_token: str | None = Field(default=None, description="GitHub token for better rate limits")
+    snyk_token: str | None = Field(default=None, description="Snyk authentication token")
 
     class Config:
         json_schema_extra = {
@@ -101,13 +102,13 @@ class APIKeySetting(BaseModel):
 
 class Setting(BaseModel):
     """Generic setting document"""
-    setting_id: str = Field(default_factory=lambda: f"setting_{datetime.now(timezone.utc).timestamp()}")
+    setting_id: str = Field(default_factory=lambda: f"setting_{datetime.now(UTC).timestamp()}")
     category: SettingCategory
     key: str = Field(..., description="Setting key/name")
     value: Any = Field(..., description="Setting value (can be any type)")
     encrypted: bool = Field(default=False, description="Whether the value is encrypted")
-    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    updated_by: Optional[str] = Field(default=None, description="User who last updated this setting")
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    updated_by: str | None = Field(default=None, description="User who last updated this setting")
 
     class Config:
         json_schema_extra = {
@@ -128,15 +129,15 @@ class GitIntegrationStatus(BaseModel):
     provider: GitProvider
     name: str
     is_connected: bool
-    username: Optional[str] = None
-    base_url: Optional[str] = None
+    username: str | None = None
+    base_url: str | None = None
     has_webhook: bool = False
-    updated_at: Optional[datetime] = None
+    updated_at: datetime | None = None
 
 
 class SettingsResponse(BaseModel):
     """Response model for settings API"""
-    llm_api_keys: Dict[str, bool] = Field(
+    llm_api_keys: dict[str, bool] = Field(
         default_factory=dict,
         description="Status of LLM API keys (key: is_set)"
     )
@@ -144,19 +145,19 @@ class SettingsResponse(BaseModel):
         default=None,
         description="All scanner enable/disable settings"
     )
-    ai_scanner_settings: Dict[str, bool] = Field(
+    ai_scanner_settings: dict[str, bool] = Field(
         default_factory=dict,
         description="DEPRECATED: Use scanner_settings instead"
     )
-    scanner_config: Dict[str, Any] = Field(
+    scanner_config: dict[str, Any] = Field(
         default_factory=dict,
         description="Scanner configurations"
     )
-    system: Dict[str, Any] = Field(
+    system: dict[str, Any] = Field(
         default_factory=dict,
         description="System settings"
     )
-    git_integrations: List[GitIntegrationStatus] = Field(
+    git_integrations: list[GitIntegrationStatus] = Field(
         default_factory=list,
         description="Connected Git provider integrations"
     )
@@ -250,8 +251,8 @@ class ScannerSettings(BaseModel):
 
     # Extended Coverage (added 2026-05)
     enable_osv_scanner: bool = Field(default=True, description="osv-scanner - Multi-ecosystem CVE database")
-    enable_cyclonedx: bool = Field(default=True, description="CycloneDX - Compliance-grade SBOM")
-    enable_license_scanner: bool = Field(default=True, description="License compliance (copyleft detection)")
+    enable_cyclonedx: bool = Field(default=False, description="CycloneDX SBOM (experimental: not wired into scans; SBOMs come from Syft)")
+    enable_license_scanner: bool = Field(default=False, description="License compliance (experimental: not wired into scans; Syft covers licences)")
     enable_schemathesis: bool = Field(default=False, description="Schemathesis - OpenAPI property-based fuzzing (requires base_url)")
     enable_garak: bool = Field(default=False, description="garak - LLM red-team probes (requires model creds)")
     enable_promptfoo: bool = Field(default=False, description="promptfoo - LLM prompt regression eval")
@@ -319,93 +320,93 @@ class AIScannerSettings(BaseModel):
 class UpdateScannerSettingsRequest(BaseModel):
     """Request model for updating scanner settings - any scanner can be enabled/disabled"""
     # Core Security Scanners
-    enable_semgrep: Optional[bool] = None
-    enable_bandit: Optional[bool] = None
-    enable_gitleaks: Optional[bool] = None
-    enable_trufflehog: Optional[bool] = None
-    enable_trivy: Optional[bool] = None
-    enable_grype: Optional[bool] = None
-    enable_checkov: Optional[bool] = None
-    enable_eslint: Optional[bool] = None
-    enable_brakeman: Optional[bool] = None
-    enable_njsscan: Optional[bool] = None
+    enable_semgrep: bool | None = None
+    enable_bandit: bool | None = None
+    enable_gitleaks: bool | None = None
+    enable_trufflehog: bool | None = None
+    enable_trivy: bool | None = None
+    enable_grype: bool | None = None
+    enable_checkov: bool | None = None
+    enable_eslint: bool | None = None
+    enable_brakeman: bool | None = None
+    enable_njsscan: bool | None = None
 
     # Quality Scanners
-    enable_pylint: Optional[bool] = None
-    enable_flake8: Optional[bool] = None
-    enable_radon: Optional[bool] = None
-    enable_shellcheck: Optional[bool] = None
-    enable_hadolint: Optional[bool] = None
-    enable_sqlfluff: Optional[bool] = None
-    enable_pydeps: Optional[bool] = None
+    enable_pylint: bool | None = None
+    enable_flake8: bool | None = None
+    enable_radon: bool | None = None
+    enable_shellcheck: bool | None = None
+    enable_hadolint: bool | None = None
+    enable_sqlfluff: bool | None = None
+    enable_pydeps: bool | None = None
 
     # Compliance Scanners
-    enable_pip_audit: Optional[bool] = None
-    enable_npm_audit: Optional[bool] = None
-    enable_syft: Optional[bool] = None
+    enable_pip_audit: bool | None = None
+    enable_npm_audit: bool | None = None
+    enable_syft: bool | None = None
 
     # Advanced Scanners
-    enable_nuclei: Optional[bool] = None
-    enable_codeql: Optional[bool] = None
+    enable_nuclei: bool | None = None
+    enable_codeql: bool | None = None
 
     # High-Value Scanners
-    enable_snyk: Optional[bool] = None
-    enable_gosec: Optional[bool] = None
-    enable_spotbugs: Optional[bool] = None
-    enable_pyre: Optional[bool] = None
-    enable_horusec: Optional[bool] = None
+    enable_snyk: bool | None = None
+    enable_gosec: bool | None = None
+    enable_spotbugs: bool | None = None
+    enable_pyre: bool | None = None
+    enable_horusec: bool | None = None
 
     # Web & API Security
-    enable_zap: Optional[bool] = None
-    enable_zap_dast: Optional[bool] = None
-    enable_api_fuzzer: Optional[bool] = None
+    enable_zap: bool | None = None
+    enable_zap_dast: bool | None = None
+    enable_api_fuzzer: bool | None = None
 
     # AI-Powered Scanners
-    enable_business_logic_scanner: Optional[bool] = None
-    enable_llm_security_scanner: Optional[bool] = None
-    enable_auth_scanner: Optional[bool] = None
+    enable_business_logic_scanner: bool | None = None
+    enable_llm_security_scanner: bool | None = None
+    enable_auth_scanner: bool | None = None
 
     # Extended Coverage
-    enable_osv_scanner: Optional[bool] = None
-    enable_cyclonedx: Optional[bool] = None
-    enable_license_scanner: Optional[bool] = None
-    enable_schemathesis: Optional[bool] = None
-    enable_garak: Optional[bool] = None
-    enable_promptfoo: Optional[bool] = None
-    enable_prowler: Optional[bool] = None
-    enable_kube_bench: Optional[bool] = None
-    enable_kube_hunter: Optional[bool] = None
-    enable_kics: Optional[bool] = None
-    enable_kubescape: Optional[bool] = None
-    enable_agent_skill_scanner: Optional[bool] = None
-    enable_ci_workflow_scanner: Optional[bool] = None
-    enable_dependency_confusion_scanner: Optional[bool] = None
-    dependency_confusion_registry_lookup: Optional[bool] = None
-    dependency_confusion_mirrors: Optional[dict[str, str]] = None
+    enable_osv_scanner: bool | None = None
+    enable_cyclonedx: bool | None = None
+    enable_license_scanner: bool | None = None
+    enable_schemathesis: bool | None = None
+    enable_garak: bool | None = None
+    enable_promptfoo: bool | None = None
+    enable_prowler: bool | None = None
+    enable_kube_bench: bool | None = None
+    enable_kube_hunter: bool | None = None
+    enable_kics: bool | None = None
+    enable_kubescape: bool | None = None
+    enable_agent_skill_scanner: bool | None = None
+    enable_ci_workflow_scanner: bool | None = None
+    enable_dependency_confusion_scanner: bool | None = None
+    dependency_confusion_registry_lookup: bool | None = None
+    dependency_confusion_mirrors: dict[str, str] | None = None
 
     # Extended scanner config inputs (non-secret)
-    schemathesis_base_url: Optional[str] = None
-    prowler_provider: Optional[str] = None
-    garak_model_type: Optional[str] = None
-    garak_model_name: Optional[str] = None
-    kube_bench_targets: Optional[str] = None
-    kube_hunter_remote: Optional[str] = None
+    schemathesis_base_url: str | None = None
+    prowler_provider: str | None = None
+    garak_model_type: str | None = None
+    garak_model_name: str | None = None
+    kube_bench_targets: str | None = None
+    kube_hunter_remote: str | None = None
 
 
 class UpdateAIScannerSettingsRequest(BaseModel):
     """DEPRECATED: Use UpdateScannerSettingsRequest instead. Kept for backwards compatibility."""
-    enable_business_logic_scanner: Optional[bool] = None
-    enable_llm_security_scanner: Optional[bool] = None
-    enable_auth_scanner: Optional[bool] = None
+    enable_business_logic_scanner: bool | None = None
+    enable_llm_security_scanner: bool | None = None
+    enable_auth_scanner: bool | None = None
 
 
 class UpdateAPIKeysRequest(BaseModel):
     """Request model for updating API keys"""
-    openai_api_key: Optional[str] = None
-    anthropic_api_key: Optional[str] = None
-    gemini_api_key: Optional[str] = None
-    github_token: Optional[str] = None
-    snyk_token: Optional[str] = None
+    openai_api_key: str | None = None
+    anthropic_api_key: str | None = None
+    gemini_api_key: str | None = None
+    github_token: str | None = None
+    snyk_token: str | None = None
 
     class Config:
         json_schema_extra = {
@@ -424,7 +425,7 @@ class ConnectGitIntegrationRequest(BaseModel):
     provider: GitProvider
     name: str = Field(..., description="Display name for this integration")
     access_token: str = Field(..., description="Personal access token")
-    base_url: Optional[str] = Field(default=None, description="Base URL for self-hosted (e.g., https://gitlab.company.com)")
+    base_url: str | None = Field(default=None, description="Base URL for self-hosted (e.g., https://gitlab.company.com)")
 
     class Config:
         json_schema_extra = {
@@ -442,8 +443,8 @@ class AddRepositoryRequest(BaseModel):
     provider: GitProvider
     repo_url: str = Field(..., description="Repository URL (e.g., https://github.com/owner/repo)")
     auto_scan: bool = Field(default=False, description="Enable auto-scan on push")
-    branch: Optional[str] = Field(default=None, description="Branch to scan (defaults to default branch)")
-    access_token: Optional[str] = Field(default=None, description="Access token for private repos (optional for public repos)")
+    branch: str | None = Field(default=None, description="Branch to scan (defaults to default branch)")
+    access_token: str | None = Field(default=None, description="Access token for private repos (optional for public repos)")
     is_public: bool = Field(default=False, description="Whether this is a public repository (no token required)")
 
     class Config:
@@ -464,9 +465,9 @@ class WebhookEvent(BaseModel):
     event_type: str = Field(..., description="Event type (e.g., push, pull_request)")
     repository: str = Field(..., description="Repository full name")
     branch: str = Field(..., description="Branch name")
-    commit_sha: Optional[str] = None
-    sender: Optional[str] = None
-    payload: Dict[str, Any] = Field(default_factory=dict)
+    commit_sha: str | None = None
+    sender: str | None = None
+    payload: dict[str, Any] = Field(default_factory=dict)
 
 
 # Resolve forward references

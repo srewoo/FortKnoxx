@@ -20,88 +20,46 @@ else
     OS="unknown"
 fi
 
-# Function to check if port is in use
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+cd "$ROOT" || exit 1
+
 port_in_use() {
-    lsof -i:$1 &> /dev/null
+    lsof -i:"$1" &> /dev/null
 }
 
 STOPPED_COUNT=0
 
-# ============================================
-# Stop Backend (Port 8000)
-# ============================================
+# Stop a process FortKnoxx started (PID saved by start_servers.sh) and its
+# children: SIGTERM first, SIGKILL only if it ignores that. Never kills a
+# process we didn't start, even if it holds our port.
+stop_service() {
+    local label="$1" key="$2" port="$3" pid="" pids
+    [ -f .server_pids ] && pid=$(grep "^${key}=" .server_pids | cut -d= -f2)
+    [ -z "$pid" ] && [ -f "${4:-}" ] && pid=$(cat "$4")  # legacy *.pid file
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+        pids="$pid $(pgrep -P "$pid" 2>/dev/null | tr '\n' ' ')"
+        echo "  Stopping $label (PID $pid)..."
+        kill $pids 2>/dev/null
+        for _ in 1 2 3 4 5; do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+        kill -9 $pids 2>/dev/null
+        echo "  ✓ $label stopped"
+        ((STOPPED_COUNT++))
+    else
+        echo "  $label not running (no saved PID)"
+    fi
+    [ -n "${4:-}" ] && rm -f "$4"
+    if port_in_use "$port"; then
+        echo "  ⚠  Port $port is still in use by a process FortKnoxx didn't start:"
+        lsof -i:"$port" | head -3
+    fi
+}
+
 echo "🚀 Stopping Backend..."
-
-if port_in_use 8000; then
-    echo "  Killing processes on port 8000..."
-    lsof -ti:8000 | xargs kill -9 2>/dev/null
-    sleep 1
-
-    if port_in_use 8000; then
-        echo "  ⚠  Failed to stop backend"
-    else
-        echo "  ✓ Backend stopped"
-        ((STOPPED_COUNT++))
-    fi
-else
-    echo "  Backend not running"
-fi
-
-# Also check PID file
-if [ -f ".server_pids" ]; then
-    BACKEND_PID=$(grep "BACKEND_PID" .server_pids | cut -d'=' -f2)
-    if [ -n "$BACKEND_PID" ]; then
-        kill -9 $BACKEND_PID 2>/dev/null && echo "  ✓ Killed backend process (PID: $BACKEND_PID)"
-    fi
-fi
-
-# Legacy PID file support
-if [ -f "backend.pid" ]; then
-    PID=$(cat backend.pid)
-    kill -9 $PID 2>/dev/null && echo "  ✓ Killed backend (PID: $PID)"
-    rm backend.pid
-fi
-
+stop_service "Backend" BACKEND_PID 8000 backend.pid
 echo ""
-
-# ============================================
-# Stop Frontend (Port 3000)
-# ============================================
 echo "💻 Stopping Frontend..."
-
-if port_in_use 3000; then
-    echo "  Killing processes on port 3000..."
-    lsof -ti:3000 | xargs kill -9 2>/dev/null
-    sleep 1
-
-    if port_in_use 3000; then
-        echo "  ⚠  Failed to stop frontend"
-    else
-        echo "  ✓ Frontend stopped"
-        ((STOPPED_COUNT++))
-    fi
-else
-    echo "  Frontend not running"
-fi
-
-# Also check PID file
-if [ -f ".server_pids" ]; then
-    FRONTEND_PID=$(grep "FRONTEND_PID" .server_pids | cut -d'=' -f2)
-    if [ -n "$FRONTEND_PID" ]; then
-        kill -9 $FRONTEND_PID 2>/dev/null && echo "  ✓ Killed frontend process (PID: $FRONTEND_PID)"
-    fi
-fi
-
-# Legacy PID file support
-if [ -f "frontend.pid" ]; then
-    PID=$(cat frontend.pid)
-    kill -9 $PID 2>/dev/null && echo "  ✓ Killed frontend (PID: $PID)"
-    rm frontend.pid
-fi
-
-# Clean up PID file
-rm -f .server_pids 2>/dev/null
-
+stop_service "Frontend" FRONTEND_PID 3000 frontend.pid
+rm -f .server_pids
 echo ""
 
 # ============================================

@@ -30,6 +30,18 @@ if (config.enableHealthCheck) {
 }
 
 const webpackConfig = {
+  // Jest 27 (CRA 5) ignores webpack aliases and package "exports", so mirror
+  // the "@/..." alias and point react-router v7 at its CJS builds.
+  jest: {
+    configure: {
+      moduleNameMapper: {
+        "^@/(.*)$": "<rootDir>/src/$1",
+        "^react-router-dom$": "<rootDir>/node_modules/react-router-dom/dist/index.js",
+        "^react-router$": "<rootDir>/node_modules/react-router/dist/development/index.js",
+        "^react-router/dom$": "<rootDir>/node_modules/react-router/dist/development/dom-export.js",
+      },
+    },
+  },
   webpack: {
     alias: {
       '@': path.resolve(__dirname, 'src'),

@@ -8,11 +8,10 @@ graceful ``[]`` when the binary is missing, the repo has no JS/TS sources,
 or anything goes wrong.
 """
 
-import logging
-import subprocess
 import json
+import logging
 import os
-from typing import List, Dict
+import subprocess
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +22,7 @@ _RESULT_SECTIONS = ("nodejs", "templates", "secrets")
 _JS_EXTENSIONS = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue")
 
 
-async def scan(repo_path: str) -> List[Dict]:
+async def scan(repo_path: str) -> list[dict]:
     """
     Run njsscan against a JavaScript / Node.js / React Native codebase.
 
@@ -47,38 +46,40 @@ async def scan(repo_path: str) -> List[Dict]:
             return []
 
         cmd = ["njsscan", "--json", repo_path]
-
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=300,
-        )
-
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=300, env=_env_with_working_semgrep())
         if not result.stdout:
+            if result.returncode not in (0, 1):
+                raise RuntimeError(f"njsscan exited {result.returncode}: {result.stderr[:300]}")
             return []
-
-        try:
-            data = json.loads(result.stdout)
-        except json.JSONDecodeError:
-            logger.warning("Failed to parse njsscan output")
-            return []
-
+        data = json.loads(result.stdout)
+        # njsscan runs Semgrep internally and reports its crashes under "errors"
+        # while returning no findings; that used to read as a clean result.
         issues = _parse_results(data)
+        if not issues and data.get("errors"):
+            raise RuntimeError(f"njsscan engine error: {str(data['errors'][0])[:300]}")
         logger.info(f"njsscan found {len(issues)} JS/Node security issues")
         return issues
 
-    except subprocess.TimeoutExpired:
-        logger.warning("njsscan scan timed out")
-        return []
-    except Exception as e:
-        logger.error(f"njsscan scan failed: {str(e)}")
-        return []
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("njsscan timed out") from exc
 
 
-def _parse_results(data: Dict) -> List[Dict]:
+def _env_with_working_semgrep() -> dict[str, str]:
+    """Put the Semgrep that actually runs first on PATH (njsscan shells out to it)."""
+    import os
+
+    from services.scan_pipeline.core_runners import resolve_semgrep
+
+    env = dict(os.environ)
+    semgrep = resolve_semgrep()
+    if semgrep:
+        env["PATH"] = os.path.dirname(semgrep) + os.pathsep + env.get("PATH", "")
+    return env
+
+
+def _parse_results(data: dict) -> list[dict]:
     """Flatten njsscan's nested rule->files structure into vuln dicts."""
-    issues: List[Dict] = []
+    issues: list[dict] = []
     for section in _RESULT_SECTIONS:
         rules = data.get(section)
         if not isinstance(rules, dict):
@@ -92,7 +93,7 @@ def _parse_results(data: Dict) -> List[Dict]:
     return issues
 
 
-def _to_vuln(rule_id: str, metadata: Dict, file_entry: Dict) -> Dict:
+def _to_vuln(rule_id: str, metadata: dict, file_entry: dict) -> dict:
     """Convert one njsscan match into the internal vuln dict."""
     match_lines = file_entry.get("match_lines") or [0, 0]
     if not isinstance(match_lines, list) or len(match_lines) < 2:

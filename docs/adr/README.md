@@ -23,6 +23,10 @@ and the reasoning behind it. We follow the framework in CLAUDE.md §17:
 | 009 | Accepted | Repository is the "Application" for live API testing     |
 | 010 | Accepted | Test-identity credential storage (Fernet behind interface) |
 | 011 | Accepted | Patent freedom-to-operate gate for F1, F3, F6              |
+| 012 | Accepted | Docker socket moved to a scanner broker                    |
+| 013 | Accepted | Archive the zero-day ML engine                             |
+| 014 | Accepted | Product focus and feature tiers                            |
+| 015 | Proposed | One datastore (MongoDB) until Postgres has a real job      |
 
 ## How to add a new ADR
 

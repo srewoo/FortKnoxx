@@ -19,7 +19,8 @@ Shipped on top of the v1.0 scanner platform:
 | **Two-tier scan model** | `?tier=fast\|deep\|auto` — secs for PR builds, minutes for nightlies | [`docs/scan-tiers.md`](docs/scan-tiers.md) |
 | **LLM autofix** | Returns *unified diffs* validated by `git apply --check`, cached per `(fingerprint, file_hash)`, Ollama fallback | [`docs/autofix.md`](docs/autofix.md) |
 | **API authentication** | Every `/api` route requires a token (Bearer or HttpOnly session cookie); per-runner tokens for local runners; CORS allowlist | [Auth](#auth) |
-| **Dataflow verifier + detector** | Java engine that refutes provably-safe SAST findings and finds cross-method/file taint flows Semgrep OSS can't | [`backend/engines/triage/dataflow/`](backend/engines/triage/dataflow/) |
+| **Dataflow verifier + detector** | Java and Python engines that refute provably-safe SAST findings (fail open); the Java detector also finds cross-method/file taint flows Semgrep OSS can't | [`backend/engines/triage/dataflow/`](backend/engines/triage/dataflow/) |
+| **Scanner contracts** | Every default-on wrapper is tested nightly against a known-vulnerable fixture with the real tool; core scanners are re-checked at runtime and a silent zero marks the scan PARTIAL | [`docs/scanner-contracts.md`](docs/scanner-contracts.md) |
 | **Benchmark harness** | `make benchmark` against OWASP Benchmark / NIST Juliet / SecurityEval → precision / recall / F1 / Youden | [`docs/benchmarks/latest.md`](docs/benchmarks/latest.md) |
 | **Risk + trends + owners** | EPSS-weighted risk score, `git blame` owner attribution, trend dashboard, SOC2/PCI evidence ZIP | [`docs/reporting.md`](docs/reporting.md) |
 | **CNAPP-lite + OTel** | Code↔cloud correlation via IaC resources; OpenTelemetry tracing on FastAPI + scanner / LLM spans | [`docs/cnapp-and-otel.md`](docs/cnapp-and-otel.md) |
@@ -29,7 +30,8 @@ Shipped on top of the v1.0 scanner platform:
 **Tests:** `cd backend && venv/bin/python -m pytest tests` (backend, incl. API
 auth default-deny walk over every route, runner negative tests, dataflow
 soundness regressions, Semgrep rule fixtures via `semgrep --test`) plus
-`benchmarks/harness/test_metrics.py`.
+`benchmarks/harness/test_metrics.py`. Real-binary scanner contracts:
+`FORTKNOXX_CONTRACT=1 venv/bin/python -m pytest tests/contract`.
 
 ### 📊 Measured detection quality (reproduce with `make benchmark`)
 
@@ -60,7 +62,9 @@ vulnerabilities that raw Semgrep had found (checked per case on every run).
 * SecurityEval has no safe samples, so it measures recall only. New Python
   rules were noise-checked on ~260K lines of Flask/Werkzeug/Jinja/Django/
   FastAPI/Requests code: 9 hits, 3 of them real.
-* The dataflow engine is Java-only; Python/JS/Go precision rests on the
+* The dataflow verifier covers Java and Python (Python added 2026-12-22,
+  zero true positives suppressed on SecurityEval, but SecurityEval has no safe
+  samples so its precision gain is unmeasured). JS/Go precision rests on the
   scanners' own rules.
 
 #### Real web applications (end-to-end through the API)
@@ -158,8 +162,9 @@ carries a tier in `backend/engines/feature_tiers.py`:
 - Semgrep (25 registry packs + FortKnoxx custom taint packs for Java and
   Python web apps) + Bandit + Gosec, run from one shared config
   (`backend/engines/sast_config.py`) used by both production and the benchmark.
-- Every Java injection / XSS / path-traversal finding is re-checked by an
-  intraprocedural **dataflow verifier** (`backend/engines/triage/dataflow/`):
+- Every Java and Python injection / XSS / path-traversal / SSRF finding is
+  re-checked by an intraprocedural **dataflow verifier** (`backend/engines/triage/dataflow/`;
+  per-language switches `FORTKNOXX_DATAFLOW_VERIFY_JAVA=0` / `_PYTHON=0`):
   constant folding, dead-branch elimination, map/list slot tracking,
   per-weakness sanitizers, same-file helper calls. Provably safe findings move
   to `suppressed_findings` with a reason (auditable, never deleted); anything
@@ -553,7 +558,7 @@ for metrics. No second instrumentation layer required.
 ```
 FortKnoxx/
 ├── backend/
-│   ├── server.py                       # FastAPI app + scan orchestration
+│   ├── server.py                       # FastAPI app wiring (routes in api/, scans in services/scan_pipeline/)
 │   ├── api/
 │   │   ├── deps.py                     # DI container
 │   │   ├── routes/
@@ -627,13 +632,14 @@ source venv/bin/activate
 
 uvicorn server:app --reload --port 8000
 
-# Tests
+# Tests (CI runs the full suite with a 65% coverage floor)
 venv/bin/python -m pytest tests/ -q
-venv/bin/python -m pytest tests/test_triage.py tests/test_zap.py -q
+FORTKNOXX_CONTRACT=1 venv/bin/python -m pytest tests/contract -q   # real scanner binaries
 
-# Lint + format
-ruff check .
-ruff format .
+# Lint + format: CI's ratchet fails on any new violation or unformatted file
+ruff check <files> && ruff format <files>
+python scripts/ruff_ratchet.py            # what CI runs
+python ../scripts/check_file_sizes.py     # 300-line rule (ratchet)
 ```
 
 ### Frontend
@@ -652,8 +658,12 @@ yarn test
 2. Register the toggle in `backend/settings/models.py` (`enable_<name>: bool`).
 3. Classify it in `backend/engines/tiers.py` — exactly one of
    `FAST_SCANNERS`, `DEEP_ONLY_SCANNERS`, or `ALWAYS_ON`.
-4. Wire it into `process_scan_results` in `server.py`.
-5. Add a row to `install_all_scanners.sh` if it has a CLI dependency.
+4. Add a `ScannerSpec` to `services/scan_pipeline/catalog_static.py` (or
+   `catalog_runtime.py`) and its aggregator bucket in `collect.AGGREGATION`.
+   Raise on crashes; never return `[]` for a failure.
+5. Classify it in `engines/feature_tiers.py` and add a contract case in
+   `backend/scanner_contracts/cases.py` (known-vulnerable fixture + expected finding).
+6. Add a row to `install_all_scanners.sh` and the nightly workflow if it has a CLI dependency.
 
 ---
 

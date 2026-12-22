@@ -1,52 +1,30 @@
-"""Unit tests for risk_score + blame attribution."""
+"""Unit tests for EPSS lookup + blame attribution."""
 
 from __future__ import annotations
 
 import asyncio
 import subprocess
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
-
-import pytest
+from unittest.mock import AsyncMock
 
 from services import blame
-from services.risk_score import score_finding, score_findings
+from services.epss import epss_for_cve
+
+# --------------------------------------------------------------------------- epss
 
 
-# --------------------------------------------------------------------------- risk_score
+def test_epss_ignores_non_cve_ids_without_a_network_call():
+    assert asyncio.run(epss_for_cve("GHSA-xxxx")) == 0.0
+    assert asyncio.run(epss_for_cve("")) == 0.0
 
 
-def test_severity_drives_baseline_score():
-    crit = asyncio.run(score_finding({"severity": "critical"}))
-    low = asyncio.run(score_finding({"severity": "low"}))
-    assert crit > low
+def test_epss_uses_a_fresh_cache_entry():
+    import datetime as dt
 
-
-def test_reachable_finding_scores_higher_than_unreachable():
-    base = {"severity": "high"}
-    high_reach = asyncio.run(score_finding({**base, "reachable": True}))
-    no_reach = asyncio.run(score_finding({**base, "reachable": False}))
-    assert high_reach > no_reach
-
-
-def test_asset_criticality_modifies_score():
-    f = {"severity": "high"}
-    crit_asset = asyncio.run(score_finding(f, asset_criticality="critical"))
-    low_asset = asyncio.run(score_finding(f, asset_criticality="low"))
-    assert crit_asset > low_asset
-
-
-def test_score_findings_in_place_assigns_risk_score():
-    findings = [{"severity": "critical"}, {"severity": "low"}]
-    out = asyncio.run(score_findings(findings))
-    assert all("risk_score" in f for f in out)
-    assert 0 <= out[0]["risk_score"] <= 100
-
-
-def test_score_finding_no_cve_returns_finite_score():
-    score = asyncio.run(score_finding({"severity": "medium"}))
-    assert isinstance(score, int)
-    assert 0 <= score <= 100
+    cache = AsyncMock()
+    cache.find_one.return_value = {"score": 0.42, "fetched_at": dt.datetime.now(dt.UTC)}
+    db = {"epss_cache": cache}
+    assert asyncio.run(epss_for_cve("CVE-2024-0001", db=db)) == 0.42
 
 
 # --------------------------------------------------------------------------- blame

@@ -8,7 +8,9 @@ finding in a verifiable family is re-checked with intraprocedural dataflow:
 * ``confirmed`` -> kept; confidence raised (a concrete source->sink path).
 * ``unknown``/``unsupported`` -> kept unchanged (fail open).
 
-Default-on; ``FORTKNOXX_DATAFLOW_VERIFY=0`` disables it for a fast rollback.
+Languages are looked up in ``dataflow.registry`` (Java, Python). Default-on;
+``FORTKNOXX_DATAFLOW_VERIFY=0`` disables everything for a fast rollback and
+``FORTKNOXX_DATAFLOW_VERIFY_<LANG>=0`` (e.g. ``..._PYTHON=0``) one language.
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ from typing import Any
 
 from .cwe_map import canonical_cwe_family
 from .dataflow import verify_file
-from .dataflow.java_model import VERIFIABLE_FAMILIES
+from .dataflow.registry import adapter_for
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +47,9 @@ def _resolve(path: str, repo_path: str | None) -> Path | None:
 
 def _project_for(findings: list[dict[str, Any]], repo_path: str | None):
     """One cross-file index per scan, only if there is Java to verify."""
-    if not repo_path or not any(str(f.get("file_path", "")).endswith(".java") for f in findings):
+    if not repo_path or adapter_for("x.java") is None:
+        return None
+    if not any(str(f.get("file_path", "")).endswith(".java") for f in findings):
         return None
     try:
         from .dataflow.project import ProjectIndex
@@ -68,7 +72,8 @@ def apply_dataflow_verification(
         family = f.get("cwe_family") or canonical_cwe_family(f.get("cwe") or f.get("cwe_id"))
         path = f.get("file_path")
         line = f.get("line_start") or 0
-        if family not in VERIFIABLE_FAMILIES or not path or not line or not str(path).endswith(".java"):
+        adapter = adapter_for(str(path)) if path else None
+        if adapter is None or family not in adapter.verifiable_families or not line:
             kept.append(f)
             continue
         resolved = _resolve(str(path), repo_path)
@@ -78,7 +83,7 @@ def apply_dataflow_verification(
             continue
         verdict = verify_file(resolved, int(line), family, f.get("line_end") or None, project=project)
         counts[verdict.status] += 1
-        f["dataflow"] = {"status": verdict.status, "reason": verdict.reason, "engine": "fortknoxx-dataflow-java/1"}
+        f["dataflow"] = {"status": verdict.status, "reason": verdict.reason, "engine": adapter.engine_id}
         if verdict.status == "refuted":
             f["suppressed_reason"] = f"dataflow: {verdict.reason}"
             suppressed.append(f)

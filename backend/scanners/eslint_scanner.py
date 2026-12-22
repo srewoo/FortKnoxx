@@ -3,12 +3,11 @@ ESLint Security Scanner - JavaScript/TypeScript Security Linter
 Free and open-source security plugin for ESLint
 """
 
-import subprocess
 import json
+import logging
 import os
 import shutil
-from typing import List, Dict
-import logging
+import subprocess
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +36,7 @@ class ESLintSecurityScanner:
         """Check if ESLint is installed"""
         return self.eslint_path is not None
 
-    async def scan(self, repo_path: str) -> List[Dict]:
+    async def scan(self, repo_path: str) -> list[dict]:
         """
         Scan JavaScript/TypeScript files for security issues
 
@@ -61,47 +60,40 @@ class ESLintSecurityScanner:
             # Create temporary ESLint config
             config_file = self._create_config(repo_path)
 
+            # ESLint 9 defaults to flat config and drops --ext/--ignore-path, so the
+            # old invocation exited with a usage error and reported nothing. Run in
+            # legacy (eslintrc) mode and resolve plugins next to the global ESLint.
             cmd = [
                 self.eslint_path,
                 repo_path,
+                "--no-eslintrc",
                 "--config", config_file,
                 "--format", "json",
                 "--ext", ".js,.jsx,.ts,.tsx",
-                "--ignore-path", os.path.join(repo_path, '.gitignore')
+                "--resolve-plugins-relative-to", _global_node_modules(self.eslint_path),
             ]
-
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=300
-            )
-
-            # ESLint returns 1 when issues found
-            if result.stdout:
-                data = json.loads(result.stdout)
-                vulnerabilities = self._parse_results(data)
-
-                # Cleanup config
+            gitignore = os.path.join(repo_path, ".gitignore")
+            if os.path.exists(gitignore):
+                cmd += ["--ignore-path", gitignore]
+            env = {**os.environ, "ESLINT_USE_FLAT_CONFIG": "false"}
+            try:
+                result = subprocess.run(cmd, capture_output=True, text=True, timeout=300, env=env)
+            finally:
                 if os.path.exists(config_file):
                     os.remove(config_file)
 
-                logger.info(f"ESLint found {len(vulnerabilities)} security issues")
-                return vulnerabilities
+            # Exit 1 = problems found; 2 = configuration or crash.
+            if result.returncode not in (0, 1) or not result.stdout.strip():
+                raise RuntimeError(f"ESLint exited {result.returncode}: {result.stderr.strip()[:300]}")
+            vulnerabilities = self._parse_results(json.loads(result.stdout))
+            logger.info(f"ESLint found {len(vulnerabilities)} security issues")
+            return vulnerabilities
 
-            return []
+        except subprocess.TimeoutExpired as exc:
+            # Raise so the execution report records a failed scanner, not a clean result.
+            raise RuntimeError("ESLint timed out") from exc
 
-        except subprocess.TimeoutExpired:
-            logger.error("ESLint scan timed out")
-            return []
-        except json.JSONDecodeError:
-            logger.error("Failed to parse ESLint output")
-            return []
-        except Exception as e:
-            logger.error(f"ESLint scan error: {str(e)}")
-            return []
-
-    def _find_js_files(self, repo_path: str) -> List[str]:
+    def _find_js_files(self, repo_path: str) -> list[str]:
         """Find JavaScript/TypeScript files"""
         js_files = []
         extensions = ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs']
@@ -167,7 +159,7 @@ class ESLintSecurityScanner:
 
         return config_file
 
-    def _parse_results(self, data: List[Dict]) -> List[Dict]:
+    def _parse_results(self, data: list[dict]) -> list[dict]:
         """Parse ESLint JSON output to vulnerability format"""
         vulnerabilities = []
 
@@ -202,7 +194,7 @@ class ESLintSecurityScanner:
 
         return vulnerabilities
 
-    def _build_description(self, rule_id: str, msg: Dict) -> str:
+    def _build_description(self, rule_id: str, msg: dict) -> str:
         """Build detailed description for ESLint finding"""
         message = msg.get('message', '')
 
@@ -256,9 +248,7 @@ class ESLintSecurityScanner:
             return 'A03'  # Injection (XSS)
         elif 'csrf' in rule_id:
             return 'A01'  # Broken Access Control
-        elif 'timing' in rule_id:
-            return 'A02'  # Cryptographic Failures
-        elif 'random' in rule_id:
+        elif 'timing' in rule_id or 'random' in rule_id:
             return 'A02'  # Cryptographic Failures
         else:
             return 'A05'  # Security Misconfiguration
@@ -277,3 +267,10 @@ class ESLintSecurityScanner:
             'no-implied-eval': 'CWE-94',
         }
         return cwe_map.get(rule_id, 'CWE-693')
+
+
+def _global_node_modules(eslint_path: str) -> str:
+    """``.../node_modules/eslint/bin/eslint.js`` -> ``.../node_modules`` (where plugins live)."""
+    real = os.path.realpath(eslint_path)
+    marker = os.sep + "node_modules" + os.sep
+    return real.split(marker)[0] + marker.rstrip(os.sep) if marker in real else os.path.dirname(real)

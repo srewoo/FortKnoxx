@@ -1,4 +1,4 @@
-"""Tests for server._resolve_semgrep().
+"""Tests for services.scan_pipeline.core_runners.resolve_semgrep().
 
 Guards the fix for a real outage: a broken global Semgrep (mismatched
 opentelemetry -> `_create_exp_backoff_generator` ImportError on `--version`)
@@ -13,15 +13,15 @@ import subprocess
 
 import pytest
 
-import server
+from services.scan_pipeline import core_runners
 
 
 @pytest.fixture(autouse=True)
 def _clear_cache():
     # _resolve_semgrep is lru_cached — reset between tests.
-    server._resolve_semgrep.cache_clear()
+    core_runners.resolve_semgrep.cache_clear()
     yield
-    server._resolve_semgrep.cache_clear()
+    core_runners.resolve_semgrep.cache_clear()
 
 
 def _fake_run(ok_paths):
@@ -40,25 +40,25 @@ def test_skips_broken_binary_and_picks_working(monkeypatch, tmp_path):
     working.write_text("#!/bin/sh\necho 1.66.0\n")
 
     # venv candidate (sys.executable dir) -> the working pysemgrep.
-    monkeypatch.setattr(server.sys, "executable", str(tmp_path / "python"))
-    monkeypatch.setattr(server.os.path, "exists", lambda p: p in {str(broken), str(working)})
+    monkeypatch.setattr(core_runners.sys, "executable", str(tmp_path / "python"))
+    monkeypatch.setattr(core_runners.os.path, "exists", lambda p: p in {str(broken), str(working)})
     # PATH lookup returns the broken one first.
-    monkeypatch.setattr(server.shutil, "which", lambda name: str(broken))
+    monkeypatch.setattr(core_runners.shutil, "which", lambda name: str(broken))
 
     # pysemgrep next to sys.executable == working
     def fake_join(a, b):
         return str(working) if b == "pysemgrep" else str(tmp_path / b)
-    monkeypatch.setattr(server.os.path, "join", fake_join)
+    monkeypatch.setattr(core_runners.os.path, "join", fake_join)
 
-    monkeypatch.setattr(server.subprocess, "run", _fake_run({str(working)}))
+    monkeypatch.setattr(core_runners.subprocess, "run", _fake_run({str(working)}))
 
-    assert server._resolve_semgrep() == str(working)
+    assert core_runners.resolve_semgrep() == str(working)
 
 
 def test_returns_none_when_nothing_runs(monkeypatch):
-    monkeypatch.setattr(server.os.path, "exists", lambda p: False)
-    monkeypatch.setattr(server.shutil, "which", lambda name: None)
-    assert server._resolve_semgrep() is None
+    monkeypatch.setattr(core_runners.os.path, "exists", lambda p: False)
+    monkeypatch.setattr(core_runners.shutil, "which", lambda name: None)
+    assert core_runners.resolve_semgrep() is None
 
 
 def test_real_environment_has_working_semgrep():
@@ -67,7 +67,7 @@ def test_real_environment_has_working_semgrep():
     Skips rather than fails if the dev box genuinely has no Semgrep, so CI on
     a minimal image stays green.
     """
-    resolved = server._resolve_semgrep()
+    resolved = core_runners.resolve_semgrep()
     if resolved is None:
         pytest.skip("no runnable semgrep in this environment")
     probe = subprocess.run([resolved, "--version"], capture_output=True, text=True, timeout=30)

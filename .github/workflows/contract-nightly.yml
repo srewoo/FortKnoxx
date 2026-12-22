@@ -1,0 +1,136 @@
+# Nightly scanner contract tests (backend/tests/contract).
+#
+# WHY: every wrapper is run against a known-vulnerable fixture with the real
+# tool. A wrapper that crashes, mis-parses, or silently returns nothing fails
+# here instead of shipping as a "clean" scan result. Two environments:
+#
+#   toolchain  every supported tool installed at a pinned version, strict:
+#              a missing tool fails unless listed in ALLOW_MISSING.
+#   image      the backend image users actually deploy, non-strict: shows
+#              which default-on scanners are absent there (report artifact).
+
+name: scanner-contracts
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "backend/scanners/**"
+      - "backend/scanner_contracts/**"
+      - "backend/services/scan_pipeline/**"
+      - "backend/services/scan_aggregator.py"
+      - "backend/tests/contract/**"
+      - ".github/workflows/contract-nightly.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GITLEAKS_VERSION: "8.21.2"
+  HADOLINT_VERSION: "2.12.0"
+  TRIVY_VERSION: "0.58.1"
+  GRYPE_VERSION: "0.86.1"
+  SYFT_VERSION: "1.18.1"
+  TRUFFLEHOG_VERSION: "3.88.0"
+  OSV_SCANNER_VERSION: "1.9.2"
+  GOSEC_VERSION: "2.31.0"
+
+jobs:
+  toolchain:
+    name: contracts (full toolchain, strict)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "stable"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Python deps and Python-based scanners
+        run: |
+          python -m pip install --upgrade pip
+          pip install "numpy<2"
+          pip install -r requirements-base.txt
+          pip install semgrep njsscan sqlfluff radon pydeps pyre-check
+
+      - name: Binary scanners (pinned releases)
+        run: |
+          set -euo pipefail
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck
+          mkdir -p "$HOME/bin" && echo "$HOME/bin" >> "$GITHUB_PATH"
+          dl() { curl -fsSL --retry 3 "$1" | tar -xz -C "$HOME/bin" "$2"; }
+          dl "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" gitleaks
+          dl "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" trivy
+          dl "https://github.com/anchore/grype/releases/download/v${GRYPE_VERSION}/grype_${GRYPE_VERSION}_linux_amd64.tar.gz" grype
+          dl "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz" syft
+          dl "https://github.com/trufflesecurity/trufflehog/releases/download/v${TRUFFLEHOG_VERSION}/trufflehog_${TRUFFLEHOG_VERSION}_linux_amd64.tar.gz" trufflehog
+          curl -fsSL --retry 3 -o "$HOME/bin/hadolint" \
+            "https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-Linux-x86_64"
+          curl -fsSL --retry 3 -o "$HOME/bin/osv-scanner" \
+            "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+          chmod +x "$HOME/bin/hadolint" "$HOME/bin/osv-scanner"
+          go install "github.com/securego/gosec/v2/cmd/gosec@v${GOSEC_VERSION}"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          npm install -g eslint@9 eslint-plugin-security@3
+
+      - name: Contract tests
+        env:
+          FORTKNOXX_CONTRACT: "1"
+          FORTKNOXX_CONTRACT_STRICT: "1"
+          # Not installed here: kics/kubescape (experimental or IaC images),
+          # horusec (upstream archived), pyre (needs a configured project).
+          FORTKNOXX_CONTRACT_ALLOW_MISSING: kics,kubescape,horusec,pyre
+          FORTKNOXX_CONTRACT_OUT: ${{ runner.temp }}/contract-out
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+          MONGO_URL: mongodb://localhost:27017
+          DB_NAME: fortknoxx_ci
+        run: pytest tests/contract -q -p no:cacheprovider -rs
+
+      - name: Upload normalised findings (diff these between runs)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: contract-findings-toolchain
+          path: ${{ runner.temp }}/contract-out
+          if-no-files-found: ignore
+
+  image:
+    name: contracts (shipped backend image)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build backend image
+        run: docker build -t fortknoxx-backend:contract backend
+      - name: Run contracts inside the image
+        # Non-strict: the point is the report of what the image can and cannot run.
+        run: |
+          mkdir -p contract-out
+          docker run --rm --user 0 \
+            -e FORTKNOXX_CONTRACT=1 -e FORTKNOXX_CONTRACT_OUT=/out \
+            -e MONGO_URL=mongodb://localhost:27017 -e DB_NAME=fortknoxx_ci \
+            -v "$PWD/backend/tests:/app/tests:ro" -v "$PWD/contract-out:/out" \
+            --entrypoint python fortknoxx-backend:contract \
+            -m pytest /app/tests/contract -q -p no:cacheprovider -rs | tee contract-out/summary.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: contract-findings-image
+          path: contract-out

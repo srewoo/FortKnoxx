@@ -30,7 +30,7 @@ class JWTHandler:
         self.access_token_expire_minutes = access_token_expire_minutes
 
         # Token revocation list (in production, use Redis)
-        self.revoked_tokens = set()
+        self.revoked_tokens: set[str] = set()
 
     def create_access_token(
         self,

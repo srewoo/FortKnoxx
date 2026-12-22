@@ -66,7 +66,7 @@ async def top_risk_findings(
     limit: int = 20,
     db=Depends(deps.get_db),
 ) -> list[dict]:
-    """Top-N findings sorted by ``risk_score`` (set by services.risk_score)."""
+    """Top-N findings sorted by ``risk_score`` (set by services.contextual_risk)."""
     if limit < 1 or limit > 200:
         raise HTTPException(status_code=400, detail="limit must be 1..200")
     cursor = (
@@ -126,7 +126,7 @@ async def evidence_pack(
     findings = await db.vulnerabilities.find({"scan_id": scan_id}, {"_id": 0}).to_list(50000)
     health_doc = await db.scanner_runs.find_one({"scan_id": scan_id}, {"_id": 0}) or {}
 
-    manifest = {
+    manifest: dict[str, Any] = {
         "format_version": 1,
         "generated_at": dt.datetime.now(dt.UTC).isoformat(),
         "repository": {k: repo.get(k) for k in ("id", "name", "url", "branch")},

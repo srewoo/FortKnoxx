@@ -14,7 +14,7 @@ signals in the UI. Built as standalone components so we don't churn
   no critical findings, < 5 high findings, < 20 confirmed true positives.
   Wire into required PR checks.
 * **Highest current risk** — circular gauge fed by `risk_score` from
-  `services/risk_score.py`.
+  `services/contextual_risk.py`.
 * **Dedup snapshot** — number of confirmed-by-≥2-scanners findings,
   cache-hit count from the LLM verdict cache.
 * **Trend chart** — daily findings introduced over a configurable

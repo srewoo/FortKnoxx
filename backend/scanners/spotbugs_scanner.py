@@ -4,16 +4,16 @@ Finds bugs in Java programs through bytecode analysis
 """
 
 import logging
-import subprocess
 import os
-import xml.etree.ElementTree as ET
-from typing import List, Dict
+import subprocess
 import tempfile
+
+import defusedxml.ElementTree as ET  # scanner output can carry hostile data
 
 logger = logging.getLogger(__name__)
 
 
-async def scan(repo_path: str) -> List[Dict]:
+async def scan(repo_path: str) -> list[dict]:
     """
     Run SpotBugs scanner for Java security issues
 
@@ -50,7 +50,7 @@ async def scan(repo_path: str) -> List[Dict]:
         return []
 
 
-async def _scan_directory(class_dir: str, repo_path: str) -> List[Dict]:
+async def _scan_directory(class_dir: str, repo_path: str) -> list[dict]:
     """Scan a directory of compiled Java classes"""
     issues = []
 
@@ -88,7 +88,7 @@ async def _scan_directory(class_dir: str, repo_path: str) -> List[Dict]:
     return issues
 
 
-def _parse_spotbugs_xml(xml_file: str, repo_path: str) -> List[Dict]:
+def _parse_spotbugs_xml(xml_file: str, repo_path: str) -> list[dict]:
     """Parse SpotBugs XML output"""
     issues = []
 
@@ -165,7 +165,7 @@ def _is_spotbugs_installed() -> bool:
         return False
 
 
-def _find_class_directories(repo_path: str) -> List[str]:
+def _find_class_directories(repo_path: str) -> list[str]:
     """Find directories containing compiled Java classes"""
     class_dirs = set()
 
@@ -237,9 +237,7 @@ def _get_owasp_category(category: str, bug_type: str) -> str:
     """Map SpotBugs category/bug type to OWASP category"""
     bug_type_lower = bug_type.lower()
 
-    if "sql" in bug_type_lower or "injection" in bug_type_lower:
-        return "A03"  # Injection
-    elif "xss" in bug_type_lower or "script" in bug_type_lower:
+    if "sql" in bug_type_lower or "injection" in bug_type_lower or "xss" in bug_type_lower or "script" in bug_type_lower:
         return "A03"  # Injection
     elif "crypto" in bug_type_lower or "cipher" in bug_type_lower or "random" in bug_type_lower:
         return "A02"  # Cryptographic Failures
