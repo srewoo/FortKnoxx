@@ -85,7 +85,10 @@ jobs:
         # Fails the build if the generated schema drifts from the
         # checked-in `docs/api/openapi.yaml`. Run
         # `python backend/scripts/export_openapi.py` and commit the
-        # result to fix.
+        # result to fix. Importing the app needs these set; nothing connects.
+        env:
+          MONGO_URL: mongodb://localhost:27017
+          DB_NAME: fortknoxx_ci
         run: |
           python scripts/export_openapi.py --check
 
