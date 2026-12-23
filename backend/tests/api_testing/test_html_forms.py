@@ -58,14 +58,39 @@ def test_should_recognise_a_delete_form(inner):
     "inner",
     [
         '<input name="amount">',
-        '<input type="password" name="new_password">',
+        '<input type="password" name="new_password" value="x">',
         '<input type="file" name="f">',
         "<button>Send invite</button>",
         '<button name="do" value="a">A</button><button name="do" value="b">B</button>',
+        '<input name="pwd"><button>Change password</button>',
     ],
 )
 def test_should_leave_forms_with_side_effects_alone(inner):
     assert not harmless(_form(inner))
+
+
+def test_should_allow_an_account_form_with_a_blank_password_box():
+    form = _form(
+        '<input name="first_name" value="Al"><input type="email" name="email" value="al@x.test">'
+        '<input type="password" name="password"><input type="submit" value="Save">'
+    )
+    assert harmless(form)
+
+
+def test_should_read_the_method_override_and_keep_it_out_of_the_record():
+    form = _form('<input type="hidden" name="_method" value="patch"><input name="a" value="1">')
+    assert form.method == "POST" and form.effective_method == "PATCH"
+    assert form.record == ("7",)  # the path id, not the framework _method field
+    assert dict(form.payload())["_method"] == "patch"  # still submitted, so the override takes effect
+
+
+def test_should_match_the_route_by_the_overridden_method():
+    form = _form('<input type="hidden" name="_method" value="patch"><input name="a">')
+    assert route_of(form, [("PATCH", "/x/{id}"), ("POST", "/y/{id}")]) == "/x/{id}"
+
+
+def test_should_still_match_post_forms_without_an_override():
+    assert route_of(_form('<input name="a">'), [("POST", "/x/{id}")]) == "/x/{id}"
 
 
 @pytest.mark.parametrize(

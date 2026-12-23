@@ -129,6 +129,7 @@ def delete_tests(
                     "its id; it was gone from the owner's page.",
                 ),
                 case,
+                deletes[0].effective_method,
             ),
         )
     return list(tests.values())[:MAX_DELETES]

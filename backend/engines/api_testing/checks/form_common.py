@@ -30,7 +30,10 @@ def new_marker() -> str:
 
 
 def harmless(form: Form) -> bool:
-    words = " ".join([form.path, form.label, *(f.name for f in form.fields)])
+    # A blank password/account field is left blank, so its name alone does not make the form risky;
+    # a filled one would resubmit a secret, and action words in the path, label or other fields still count.
+    names = [f.name for f in form.fields if f.value or not _ACCOUNT_FIELD.search(f.name)]
+    words = " ".join([form.path, form.label, *names])
     return form.submits <= 1 and not _SIDE_EFFECT.search(words) and all(f.kind != "file" for f in form.fields)
 
 
@@ -72,7 +75,7 @@ class Reversible(Protocol):
     async def cleanup(self) -> None: ...
 
 
-def finish(test: ProofTest, case: Reversible) -> ProofTest:
+def finish(test: ProofTest, case: Reversible, method: str = "POST") -> ProofTest:
     async def cleanup() -> None:
         await case.cleanup()
         test.left_data = case.leftover  # type: ignore[attr-defined]  # reported by the runner
@@ -82,6 +85,6 @@ def finish(test: ProofTest, case: Reversible) -> ProofTest:
             test.description += " The scan undid its changes."
 
     test.cleanup = cleanup
-    test.method = "POST"  # type: ignore[attr-defined]
-    test.cell = (f"POST {test.target}", "other_user")
+    test.method = method  # type: ignore[attr-defined]
+    test.cell = (f"{method} {test.target}", "other_user")
     return test

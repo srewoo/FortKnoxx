@@ -41,8 +41,15 @@ class Form:
 
     @property
     def is_delete(self) -> bool:
-        override = next((f.value for f in self.fields if f.name == "_method"), "")
-        return bool(override.lower() == "delete" or _DELETE.search(self.path) or _DELETE.search(self.label))
+        return bool(
+            self.effective_method == "DELETE" or _DELETE.search(self.path) or _DELETE.search(self.label)
+        )
+
+    @property
+    def effective_method(self) -> str:
+        """The HTTP method the server acts on: a hidden ``_method`` field overrides a POST (Rails, Laravel)."""
+        override = self.value("_method")
+        return override.strip().upper() if override else self.method
 
     @property
     def shape(self) -> tuple[str, str, tuple[str, ...]]:
@@ -61,7 +68,9 @@ class Form:
         segments = [s for s in url.path.split("/") if _ID_SEGMENT.match(s)]
         query = [v for _, v in parse_qsl(url.query)]
         hidden = [
-            f.value for f in self.fields if f.kind == "hidden" and f.value and not CSRF_NAME.search(f.name)
+            f.value
+            for f in self.fields
+            if f.kind == "hidden" and f.value and f.name != "_method" and not CSRF_NAME.search(f.name)
         ]
         return (*segments, *query, *hidden)
 

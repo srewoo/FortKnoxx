@@ -138,5 +138,6 @@ def edit_tests(
                     "owner's id; the owner's page then showed the change.",
                 ),
                 case,
+                form.effective_method,
             )
     return list(tests.values())[:MAX_EDITS]

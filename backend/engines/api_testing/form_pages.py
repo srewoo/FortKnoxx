@@ -73,7 +73,8 @@ async def collect_pages(
 
 def route_of(form: Form, routes: list[tuple[str, str]]) -> str:
     """The known route a form posts to, or its address with the ids blanked."""
-    known = [t for m, t in routes if m in ("POST", "ANY") and (t == form.path or param_values(t, form.path))]
+    method = form.effective_method
+    known = [t for m, t in routes if m in (method, "ANY") and (t == form.path or param_values(t, form.path))]
     return (
         min(known, key=lambda t: (t.count("{"), t))
         if known

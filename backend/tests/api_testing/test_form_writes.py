@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from urllib.parse import parse_qsl
 
 import httpx
 import pytest
@@ -98,6 +99,49 @@ async def test_should_hide_csrf_tokens_in_the_reproduction():
     for finding in found:
         command = finding["evidence_bundle"]["reproduce"]
         assert "_csrf=$CSRF_TOKEN" in command and "csrf-3" not in command
+
+
+@pytest.mark.asyncio
+async def test_should_report_a_rails_style_patch_form_by_its_overridden_method():
+    users = {"token-a": "2", "token-b": "3"}
+    bios = {"2": "likes tea", "3": "likes coffee"}
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        who = users.get(request.headers.get("Authorization", "").removeprefix("Bearer "))
+        if who is None:
+            return httpx.Response(302, headers={"Location": "/login"})
+        asked = request.url.path.rsplit("/", 1)[1]
+        if request.method == "GET":
+            if asked != who:
+                return httpx.Response(404)
+            # POST form with a Rails method override; the server acts on it as PATCH.
+            return httpx.Response(
+                200,
+                html=f'<form method="post" action="/profile/{who}"><input type="hidden" name="_method" value="patch">'
+                f'<input type="hidden" name="_csrf" value="csrf-{who}"><textarea name="bio">{bios[who]}</textarea>'
+                "<button>Save</button></form>",
+            )
+        data = dict(parse_qsl(request.content.decode()))
+        if data.get("_csrf") != f"csrf-{who}" or data.get("_method") != "patch":
+            return httpx.Response(403)
+        bios[asked] = data["bio"]  # never checks that asked == who
+        return httpx.Response(302, headers={"Location": "/"})
+
+    config = AccessRunConfig(
+        base_url="http://app.test",
+        routes=[("GET", "/profile/{userId}"), ("PATCH", "/profile/{userId}")],
+        seed_canaries=False,
+        primary_auth={"bearer_token": "token-a", "user_id": "2"},
+        secondary_auth={"bearer_token": "token-b", "user_id": "3"},
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        found = [f for f in (await run_access_tests(config, client))["findings"] if f["test_id"] in IDS]
+    assert len(found) == 1
+    assert (found[0]["method"], found[0]["file_path"], found[0]["proof_outcome"]) == (
+        "PATCH",
+        "/profile/{userId}",
+        "confirmed",
+    )
 
 
 def test_should_join_form_findings_with_the_intended_policy():

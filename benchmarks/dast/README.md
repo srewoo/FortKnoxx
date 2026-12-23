@@ -88,14 +88,22 @@ What was wrong:
   the code was final. So far they are proven only on the fake app in
   `backend/tests/api_testing/fake_form_app.py`; a server-rendered development
   app is needed to tune them. By design they skip forms without a filled-in text
-  field, records addressed by a name, and forms that pay, send or register.
+  field, records addressed by a name, and forms that pay, send or register. Two
+  gaps found while reading RailsGoat are fixed: a form is no longer skipped only
+  because it has a blank password box (the box stays blank), and a POST form with
+  a Rails/Laravel `_method` override is tested and reported under its real method
+  (PATCH, DELETE), so the finding matches the route in the code. OWASP RailsGoat
+  is being added as a development target to tune them against: its source
+  (`fetch.sh live`) and a native build (`dast/railsgoat.Dockerfile`) are in, but
+  the ground truth, test users and `targets.sh` entry are not wired up yet, so it
+  cannot be scored yet.
 * Possible missing checks (FKX-POL-001, for review) no longer repeat a route for
   every sample file that shows it: 96 became 24 on Juice Shop.
 
 **The targets (Juice Shop Tier B at least 8/16, NodeGoat at least 3/6, main-list
 precision at least 60%) are not met.** The held-out app did not improve, so the
 gains above may not carry over to other applications. Known gaps: most
-server-rendered pages (NodeGoat), changing another user's object through a sub-route
+server-rendered pages (NodeGoat), records addressed by a name rather than an id
 (`PUT /users/{name}/password`), value tampering
 (FK-BL013), response-only field injection (FK-MA002), signature-strip and
 `crit` token checks, and the post-logout check.

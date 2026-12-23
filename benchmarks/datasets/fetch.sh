@@ -59,6 +59,8 @@ if [ "${1:-}" = "live" ]; then
         9d79f9dc3cdab2ed27028d52586bf2368cff3aa6
     clone_pinned crapi https://github.com/OWASP/crAPI.git \
         4f7d4cb8cb65c94a471f1c55af6a134a15e81564
+    clone_pinned railsgoat https://github.com/OWASP/railsgoat.git \
+        f5951f13089d85c979de09e7da3c8c0fb982f94a
 fi
 
 echo "Done."
