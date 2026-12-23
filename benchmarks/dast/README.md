@@ -124,7 +124,9 @@ What was wrong:
   attack `/openapi.json/users/...` instead of the real routes; and ZAP was not
   given the repository's API description when the app serves none. ZAP is also
   kept away from addresses that wipe the app by name (`/createdb`, `/reset`).
-  Not measured: Juice Shop and NodeGoat with ZAP. Values inside the path
+  Juice Shop with ZAP attacking: Tier A 0/10 -> 2/10 (error disclosure and
+  cross-origin setting; no injection flaw), Tier B unchanged at 7/16, precision
+  0.51 (0.77 with hardening), 338 s, app still answering. Not measured: NodeGoat. Values inside the path
   (`/users/{username}`), where VAmPI's SQL injection is, are still not attacked.
 
 **The targets (Juice Shop Tier B at least 8/16, NodeGoat at least 3/6, main-list
