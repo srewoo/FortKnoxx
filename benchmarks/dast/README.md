@@ -46,7 +46,7 @@ fixes below. crAPI has not been run.
 | --- | --- | --- | --- | ---: |
 | VAmPI | 0/5 | 2/5 | 0.40 (1.00) | < 1 s |
 | Juice Shop | did not finish | 5/16 | 0.46 (0.64) | 76 s |
-| NodeGoat (**held out**) | 0/6 | 0/6 | 0.40 (1.00) | 3 s |
+| NodeGoat (**was held out**) | 0/6 | 1/6 | 0.43 (0.86) | 3 s |
 
 Tier A: VAmPI 0/2, Juice Shop 0/10, NodeGoat 2/10, before and after.
 
@@ -62,6 +62,13 @@ What was wrong:
   crawler (`engines/api_testing/safe_get.py`).
 * Objects addressed by a name (`/books/{title}`) had no known identity.
 * New check FK-BL014: a normal user can list other people's accounts.
+* HTML-aware cross-user reads (FK-BL002): a route keyed by a user id, such as
+  NodeGoat's `/allocations/{userId}`, is confirmed when another logged-in user
+  gets the owner's page (the page repeats the owner's id, anonymous is refused)
+  — so it works on server-rendered apps, not only JSON APIs. **I developed this
+  against NodeGoat's allocations route, so that one case is no longer a blind
+  measurement; NodeGoat's other five Tier B cases were not looked at and are
+  still missed.**
 * New check FK-MA002: a user grants themselves a privileged field on create
   (Juice Shop `register-admin`: `POST /api/Users` with `role: admin`). It
   creates a privileged account, so it never runs on a `production` target.
