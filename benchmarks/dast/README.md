@@ -79,14 +79,23 @@ What was wrong:
   (Juice Shop `register-admin`: `POST /api/Users` with `role: admin`). It
   creates a privileged account, so it never runs on a `production` target.
 * The richer GraphQL tests (`checks/graphql_tests.py`: cross-user authorisation,
-  alias/batch amplification, depth, schema-suggestion leak) now run in a scan
-  when two identities are set. None of these four apps has GraphQL, so the
-  numbers above are unchanged by it.
+  alias/batch amplification, depth, schema-suggestion leak) run only with
+  `FORTKNOXX_EXPERIMENTAL=graphql_checks` (ADR-014). None of these four apps has
+  GraphQL, so the numbers above are unchanged by it.
+* New checks FK-BL015 and FK-BL016: changing or deleting another user's record
+  through an HTML form. **They found nothing on any of these apps.** Juice Shop
+  and VAmPI have no such forms, and NodeGoat stayed at 1/6 in a run made after
+  the code was final. So far they are proven only on the fake app in
+  `backend/tests/api_testing/fake_form_app.py`; a server-rendered development
+  app is needed to tune them. By design they skip forms without a filled-in text
+  field, records addressed by a name, and forms that pay, send or register.
+* Possible missing checks (FKX-POL-001, for review) no longer repeat a route for
+  every sample file that shows it: 96 became 24 on Juice Shop.
 
 **The targets (Juice Shop Tier B at least 8/16, NodeGoat at least 3/6, main-list
 precision at least 60%) are not met.** The held-out app did not improve, so the
-gains above may not carry over to other applications. Known gaps: server-rendered
-pages (NodeGoat), changing another user's object through a sub-route
+gains above may not carry over to other applications. Known gaps: most
+server-rendered pages (NodeGoat), changing another user's object through a sub-route
 (`PUT /users/{name}/password`), value tampering
 (FK-BL013), response-only field injection (FK-MA002), signature-strip and
 `crit` token checks, and the post-logout check.

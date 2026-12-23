@@ -14,10 +14,12 @@ import json
 import shlex
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import parse_qsl, urlencode
 
 import httpx
 
 from engines.api_testing.credential_store import mask
+from engines.api_testing.html_forms import CSRF_NAME
 from engines.api_testing.identities import AUTH_HEADERS, Exchange
 
 _BODY_LIMIT = 2000
@@ -52,6 +54,12 @@ def _masked(exchange: Exchange) -> Exchange:
     return Exchange(exchange.method, exchange.url, headers, cookies, exchange.json, exchange.content)
 
 
+def _without_tokens(content: bytes) -> str:
+    """A form body with its CSRF tokens replaced: they belong to a session and expire with it."""
+    pairs = parse_qsl(content.decode(errors="replace"), keep_blank_values=True)
+    return urlencode([(k, "$CSRF_TOKEN" if CSRF_NAME.search(k) else v) for k, v in pairs], safe="$")
+
+
 def curl_for(step: Step) -> str:
     """Reproduction command; credentials appear as ``$TOKEN_<identity>`` placeholders."""
     ex, placeholder = step.exchange, f"$TOKEN_{step.identity.upper().replace('-', '_')}"
@@ -63,6 +71,8 @@ def curl_for(step: Step) -> str:
         parts += ["-H", shlex.quote(f"Cookie: {placeholder}_COOKIES")]
     if ex.json is not None:
         parts += ["-H", "'Content-Type: application/json'", "--data", shlex.quote(json.dumps(ex.json))]
+    elif ex.content is not None:
+        parts += ["--data", shlex.quote(_without_tokens(ex.content))]
     return " ".join(parts)
 
 

@@ -14,6 +14,15 @@ _CONCRETE_ID = re.compile(r"^(?:\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{4,}|[0-9a-
 _BL = re.compile(r"FK-BL0*(\d+)", re.I)
 
 
+_SAMPLE_DIRS = frozenset({"static", "assets", "public", "docs", "doc", "example", "examples", "sample", "samples",
+                          "snippets", "fixtures", "templates", "codefixes"})
+
+
+def is_sample_file(path: str) -> bool:
+    """In a folder that usually holds code to show or copy, not code that runs."""
+    return any(part.lower() in _SAMPLE_DIRS for part in path.split("/")[:-1])
+
+
 def clean_path(raw: str) -> str:
     """Strip scheme/host/query so ``https://h/rest/basket/1?x=1`` becomes ``/rest/basket/1``."""
     path = urlsplit(raw).path if "://" in raw else raw.split("?", 1)[0]
@@ -39,7 +48,7 @@ def method_ok(policy_method: str, other: str | None) -> bool:
 
 def policies_for(policies: Iterable[IntendedPolicy], method: str | None, path: str) -> list[IntendedPolicy]:
     hits = [p for p in policies if method_ok(p.route.method, method) and _segments_match(p.route.template, path)]
-    return sorted(hits, key=lambda p: (not p.handler_found, "codefixes" in p.route.file, p.route.file, p.route.line))[:1]
+    return sorted(hits, key=lambda p: (not p.handler_found, is_sample_file(p.route.file), p.route.file, p.route.line))[:1]
 
 
 def bl_number(test_id: str) -> int | None:
@@ -48,11 +57,11 @@ def bl_number(test_id: str) -> int | None:
 
 
 def finding_kind(test_id: str) -> str | None:
-    """``object`` (BL001-009), ``function`` (BL010), ``anonymous`` (BL011) or None."""
+    """``object`` (BL001-009 and the form writes BL015/016), ``function`` (BL010), ``anonymous`` (BL011) or None."""
     n = bl_number(test_id)
     if n is None:
         return None
-    return "object" if 1 <= n <= 9 else "function" if n == 10 else "anonymous" if n == 11 else None
+    return "object" if 1 <= n <= 9 or n in (15, 16) else "function" if n == 10 else "anonymous" if n == 11 else None
 
 
 def is_confirmed(finding: Mapping[str, object]) -> bool:

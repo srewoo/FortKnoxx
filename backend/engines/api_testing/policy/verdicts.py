@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from .match import ANONYMOUS, finding_kind, is_confirmed, method_ok, norm_role, policies_for
+from .match import ANONYMOUS, finding_kind, is_confirmed, is_sample_file, method_ok, norm_role, policies_for
 from .model import Evidence, IntendedPolicy, evidence_dicts
 
 Matrix = Mapping[tuple[str, str, str], str]
@@ -150,6 +150,20 @@ def policy_verdicts(policies: Iterable[IntendedPolicy], live_findings: Iterable[
     return out
 
 
+def _without_sample_copies(policies: Iterable[IntendedPolicy]) -> list[IntendedPolicy]:
+    """Leave out a sample file's copy of a route that running code also registers; keep one if only samples have it.
+
+    The same route in two running files stays twice: in a monorepo those are two services.
+    """
+    grouped: dict[tuple[str, str], list[IntendedPolicy]] = {}
+    for p in policies:
+        grouped.setdefault((p.route.method, p.route.template), []).append(p)
+    out: list[IntendedPolicy] = []
+    for copies in grouped.values():
+        out += [p for p in copies if not is_sample_file(p.route.file)] or copies[:1]
+    return out
+
+
 def static_leads(policies: Iterable[IntendedPolicy], refuted: Iterable[tuple[str, str]] = ()) -> list[dict[str, Any]]:
     """``needs_review`` leads: ID-bearing routes with no visible ownership check or role restriction.
 
@@ -158,7 +172,7 @@ def static_leads(policies: Iterable[IntendedPolicy], refuted: Iterable[tuple[str
     """
     dead = {(m.upper(), t) for m, t in refuted}
     out = []
-    for p in policies:
+    for p in _without_sample_copies(policies):
         if not p.id_params or p.ownership_check or p.roles:
             continue
         note = "; ".join(p.notes)

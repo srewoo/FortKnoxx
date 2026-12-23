@@ -13,6 +13,8 @@ rule_ids:
   - FK-BL009
   - FK-BL010
   - FK-BL011
+  - FK-BL015
+  - FK-BL016
   - FK-MA001
   - FK-MA002
   - CWE-639

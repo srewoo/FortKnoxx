@@ -26,6 +26,7 @@ import httpx
 
 from engines.api_testing import canary as canary_mod
 from engines.api_testing.checks import account_list, bfla, bl_read, bl_write
+from engines.api_testing.checks.form_write import form_write_tests
 from engines.api_testing.checks.mass_assignment import privilege_mass_assignment_proof
 from engines.api_testing.checks.value_tampering import value_tampering_proof
 from engines.api_testing.context import ContextEngine, natural_keys
@@ -168,6 +169,8 @@ async def run_access_tests(cfg: AccessRunConfig, client: httpx.AsyncClient) -> d
     await explore(engine, sessions, cfg.base_url, cfg.routes)
 
     tests = _build_grid(cfg, engine, sessions, registry) + await _bfla_tests(cfg, sessions)
+    if not cfg.is_production:  # these change data through HTML forms and put it back
+        tests += await form_write_tests(engine, cfg.routes, cfg.base_url, sessions)
     results: list[ProofResult] = [await run_proof(t) for t in tests]
     findings = [f for r in results if (f := r.to_finding())]
     guessable = bfla.guessable_id_findings(engine)
@@ -200,5 +203,6 @@ async def run_access_tests(cfg: AccessRunConfig, client: httpx.AsyncClient) -> d
             "needs_review": len(findings) - len(confirmed),
             "canary_cleanup_failed": cleanup_failed,
             "canary_survivors": survivors,
+            "form_data_left_at": sorted(t.target for t in tests if getattr(t, "left_data", False)),
         },
     }

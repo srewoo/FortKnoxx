@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from engines.api_testing.policy import extract_policies, policy_findings, policy_verdicts, static_leads
@@ -142,3 +144,28 @@ def test_should_not_repeat_a_lead_for_routes_that_already_have_a_verdict(tmp_pat
     assert ("FKX-POL-001", "/notes/{note_id}", "confirmed") in by_rule
     assert ("FKX-POL-001", "/notes/{note_id}", "needs_review") not in by_rule
     assert ("FKX-POL-001", "/invoices/{invoice_id}", "needs_review") in by_rule
+
+
+def _copy_in(policy, file):
+    return replace(policy, route=replace(policy.route, file=file))
+
+
+def _lead_files(policies):
+    return [f["file_path"] for f in static_leads(policies) if f["url"] == "/notes/{note_id}" and f["method"] == "GET"]
+
+
+def test_should_list_a_route_once_when_sample_files_repeat_it(flask_policies):
+    copies = [_copy_in(p, f"data/static/snippets/fix_{n}.py") for n in (1, 2) for p in flask_policies]
+    assert _lead_files([*copies, *flask_policies]) == ["app.py"]
+    assert _lead_files(copies) == ["data/static/snippets/fix_1.py"]
+
+
+def test_should_keep_the_same_route_of_two_services(flask_policies):
+    other = [_copy_in(p, "billing/app.py") for p in flask_policies]
+    assert _lead_files([*flask_policies, *other]) == ["app.py", "billing/app.py"]
+
+
+def test_should_not_report_a_sample_when_the_running_copy_has_the_check(flask_policies):
+    samples = [_copy_in(p, "docs/app.py") for p in flask_policies]
+    checked = [replace(p, ownership_check=True) for p in flask_policies]
+    assert _lead_files([*samples, *checked]) == []
