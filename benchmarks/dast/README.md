@@ -69,6 +69,12 @@ What was wrong:
   against NodeGoat's allocations route, so that one case is no longer a blind
   measurement; NodeGoat's other five Tier B cases were not looked at and are
   still missed.**
+* New check FK-BL013: a value that should be refused is stored — a negative
+  quantity, price or amount, or a zero rating — on a collection the scan can
+  create in. Reported for review, never confirmed automatically, since whether
+  such a value is valid depends on the application. On Juice Shop it flags
+  `POST /api/Products` (which accepts a negative price); the benchmark's own
+  value cases need a captcha or a valid id, so they are still missed.
 * New check FK-MA002: a user grants themselves a privileged field on create
   (Juice Shop `register-admin`: `POST /api/Users` with `role: admin`). It
   creates a privileged account, so it never runs on a `production` target.

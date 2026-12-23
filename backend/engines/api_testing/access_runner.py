@@ -27,6 +27,7 @@ import httpx
 from engines.api_testing import canary as canary_mod
 from engines.api_testing.checks import account_list, bfla, bl_read, bl_write
 from engines.api_testing.checks.mass_assignment import privilege_mass_assignment_proof
+from engines.api_testing.checks.value_tampering import value_tampering_proof
 from engines.api_testing.context import ContextEngine, natural_keys
 from engines.api_testing.discovery_pass import explore
 from engines.api_testing.http import add_observer
@@ -110,15 +111,13 @@ def _build_grid(
         tests += bl_write.profile_update_tests(
             engine, cfg.routes, cfg.base_url, sessions, "primary", "secondary"
         )
-    # Mass assignment of a privileged field, as a normal user. It creates objects, so not on production.
+    # Create-side checks on a normal user: they make objects, so never on production.
     if not cfg.is_production and "primary" in sessions:
         base = cfg.base_url.rstrip("/") + "/"
         for coll in bl_write.writable_collections(cfg.routes):
-            tests.append(
-                privilege_mass_assignment_proof(
-                    urljoin(base, coll.lstrip("/")), creator=sessions["primary"], template=coll
-                )
-            )
+            url = urljoin(base, coll.lstrip("/"))
+            tests.append(privilege_mass_assignment_proof(url, creator=sessions["primary"], template=coll))
+            tests.append(value_tampering_proof(url, creator=sessions["primary"], template=coll))
     tests += account_list.account_list_tests(engine, engine.bodies, cfg.base_url, sessions)
     return tests[:MAX_TESTS]
 
