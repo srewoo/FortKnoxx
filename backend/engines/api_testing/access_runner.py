@@ -171,7 +171,7 @@ async def run_access_tests(cfg: AccessRunConfig, client: httpx.AsyncClient) -> d
     tests = _build_grid(cfg, engine, sessions, registry) + await _bfla_tests(cfg, sessions)
     if not cfg.is_production:  # these change data through HTML forms and put it back
         tests += await form_write_tests(engine, cfg.routes, cfg.base_url, sessions)
-    results: list[ProofResult] = [await run_proof(t) for t in tests]
+    results = [await _run_one(t) for t in tests]
     findings = [f for r in results if (f := r.to_finding())]
     guessable = bfla.guessable_id_findings(engine)
     bola_collections = {
@@ -202,11 +202,22 @@ async def run_access_tests(cfg: AccessRunConfig, client: httpx.AsyncClient) -> d
     }
 
 
+async def _run_one(test: ProofTest) -> ProofResult:
+    """One broken test must not cost the scan every other result: it is logged and counted, not raised."""
+    try:
+        return await run_proof(test)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("access test %s on %s failed", test.test_id, test.target)
+        test.errored = True  # type: ignore[attr-defined]
+        return ProofResult(test, "skipped", f"the test itself failed: {type(exc).__name__}", [])
+
+
 def _summary(tests: list[ProofTest], findings: list[dict[str, Any]]) -> dict[str, Any]:
     confirmed = sum(1 for f in findings if f.get("proof_outcome") == "confirmed")
     return {
         "tests_run": len(tests),
         "confirmed": confirmed,
         "needs_review": len(findings) - confirmed,
+        "tests_errored": sorted({f"{t.test_id} {t.target}" for t in tests if getattr(t, "errored", False)}),
         "test_data_left_at": sorted(t.target for t in tests if getattr(t, "left_data", False)),
     }

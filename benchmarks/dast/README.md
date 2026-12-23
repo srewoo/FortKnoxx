@@ -148,6 +148,22 @@ What was wrong:
   injections are still found, scores unchanged). The broker sits on its own
   network, away from the apps under test.
 
+* First run of both held-out apps with the current build and ZAP attacking
+  (scores only; their misses were not read):
+
+  | App | Tier A | Tier B | Precision (with hardening) | Time |
+  | --- | --- | --- | --- | ---: |
+  | NodeGoat | 6/10 (was 2/10 without ZAP) | 1/6 (unchanged) | 0.25 (0.92) | 550 s |
+  | crAPI (first run ever) | 0/3 | 1/10 | 0.20 (0.77) | 641 s |
+
+  Both apps still answered afterwards and no test data was left. ZAP's gain
+  carries over to NodeGoat; the access checks' gains do not show on either
+  app. The crAPI run exposed two faults, both fixed: FK-BL002 crashed when a
+  user could not open their own page, and one crashing test failed the whole
+  scan with no findings (a broken test is now logged, counted in the summary as
+  `tests_errored`, and skipped). The benchmark's crAPI setup also could not
+  read the sign-up mail from this MailHog build.
+
 **The targets (Juice Shop Tier B at least 8/16, NodeGoat at least 3/6, main-list
 precision at least 60%) are not met.** The held-out app did not improve, so the
 gains above may not carry over to other applications. Known gaps: most

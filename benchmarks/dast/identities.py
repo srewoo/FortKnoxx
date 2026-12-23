@@ -112,7 +112,9 @@ def _crapi_vehicle(base: str, mail: str, email: str, headers: dict[str, str]) ->
             "items"
         ]
         for m in items:
-            body = re.sub(r"=\r?\n", "", m["Content"]["Body"]).replace("=3D", "=")
+            # Some MailHog builds leave Content.Body empty and keep the message only in its raw form.
+            raw = m["Content"]["Body"] or m["Raw"]["Data"].split("\r\n\r\n", 1)[-1]
+            body = re.sub(r"=\r?\n", "", raw).replace("=3D", "=")
             text = re.sub(r"<[^>]+>", " ", body)
             vin, pin = re.search(r"VIN\W+([0-9A-Z]{17})", text), re.search(r"Pincode\W+(\d{4})", text, re.I)
             if vin and pin:

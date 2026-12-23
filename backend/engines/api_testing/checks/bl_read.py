@@ -231,7 +231,7 @@ def _build_cross_user_read(
     view: dict[str, Any] = {}
 
     def oracle(resp):
-        return cross_user_page(resp, view["owner"], view["own"], owner_path, own_path)
+        return cross_user_page(resp, view["owner"] or "", view["own"] or "", owner_path, own_path)
 
     async def baseline() -> Run:
         owner, o_step = await act("baseline", owner_s, "GET", case.url)
