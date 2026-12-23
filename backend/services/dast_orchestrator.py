@@ -23,6 +23,7 @@ from engines.api_testing.scan_support import (  # noqa: F401 — schemathesis_id
     scan_http_client,
     schemathesis_identities,
 )
+from engines.feature_tiers import experimental_enabled
 from engines.payloads.contextual_selector import detect_tech_stack
 from engines.specialized.graphql_ws_scanner import GraphQLScanner
 from engines.specialized.multi_role_probe import MultiRoleProber
@@ -570,10 +571,8 @@ async def run_dast_scan(
             gql = GraphQLScanner(allow_private=allow_private)
             gql_total: list[dict[str, Any]] = []
             for gql_url in discovery["graphql_urls"]:
-                gql_total.extend(
-                    await tagged("graphql", gql.scan(gql_url, headers=auth_headers or None, http_client=http_client))
-                )
-            if auth_config:
+                gql_total.extend(await tagged("graphql", gql.scan(gql_url, headers=auth_headers or None, http_client=http_client)))
+            if auth_config and experimental_enabled("graphql_checks"):  # ADR-014: opt-in
                 gql_total.extend(await run_graphql_suite(db, repo_id, discovery["graphql_urls"], http_client, auth_config, secondary_auth_config))
             raw_findings.extend(gql_total)
             scanner_runs.append(

@@ -114,7 +114,7 @@ FEATURES: dict[str, Feature] = {
     "feature:recording_proxy": Feature(X, note="listen-mode capture proxy (ADR-011)"),
     "feature:oob_server": Feature(X, note="apps/oob-server"),
     "feature:oauth_checks": Feature(X, note="engines/api_testing/checks/oauth_*; not wired into scans"),
-    "feature:graphql_checks": Feature(X, note="engines/api_testing/checks/gql_*; not wired into scans"),
+    "feature:graphql_checks": Feature(X, note="gql_* checks; a scan runs them only with FORTKNOXX_EXPERIMENTAL=graphql_checks"),
     "feature:llm_api_checks": Feature(X, note="engines/api_testing/checks/llm_*; not wired into scans"),
 }
 

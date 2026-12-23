@@ -227,3 +227,33 @@ def test_get_form_endpoints_builds_param_urls_and_skips_post_forms():
             '<form action="/profile" method="post"><input name="firstName"></form>')
     urls = _get_form_endpoints("http://app/dashboard", html)
     assert urls == ["http://app/allocations/2?threshold=1"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("flag", "runs"), [("graphql_checks", True), ("", False)])
+async def test_graphql_proof_suite_is_experimental(monkeypatch, flag, runs):
+    """ADR-014: the richer GraphQL checks run in a scan only with FORTKNOXX_EXPERIMENTAL=graphql_checks."""
+    import services.dast_orchestrator as orch
+
+    monkeypatch.setenv("FORTKNOXX_EXPERIMENTAL", flag)
+    monkeypatch.setattr("services.target_guard.socket.getaddrinfo",
+                        lambda *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", a[1]))])
+    called = []
+
+    async def suite(*args, **kwargs):
+        called.append(True)
+        return []
+
+    monkeypatch.setattr(orch, "run_graphql_suite", suite)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/graphql":
+            return httpx.Response(200, json={"data": {"__typename": "Query"}})
+        return httpx.Response(200, text="<html>app</html>")
+
+    db = SimpleNamespace(scans=_MemCol(), vulnerabilities=_MemCol(), webhooks=_MemCol())
+    db.scans.docs.append({"id": "g1", "repo_id": "r", "status": "queued"})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        await run_dast_scan(db, scan_id="g1", repo_id="r", target_url="https://staging.example.com",
+                            auth_config={"bearer_token": "t"}, http_client=client)
+    assert bool(called) is runs
