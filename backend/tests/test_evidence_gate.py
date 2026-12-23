@@ -81,3 +81,9 @@ def test_should_keep_dast_findings_located_by_url_and_hold_back_info_alerts():
     assert review_reason({**dast, "severity": "info"}) == "informational alert (no vulnerability claimed)"
     prober = {"detected_by": "MultiRoleProber", "file_path": "http://app/rest/basket/1", "line_start": 1, "severity": "high"}
     assert review_reason(prober) is None
+
+
+def test_alert_calls_go_to_review():
+    horusec = {"detected_by": "horusec", "category": "JavaScript Security", "severity": "high"}
+    assert "alert()" in review_reason(_f(**horusec, rule_id="HS-JAVASCRIPT-16"))
+    assert review_reason(_f(**horusec, rule_id="HS-JAVASCRIPT-2")) is None  # eval()

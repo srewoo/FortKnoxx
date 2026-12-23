@@ -36,6 +36,7 @@ async def business_logic(ctx: ScanContext) -> list:
 
 async def llm_security(ctx: ScanContext) -> list:
     from engines.llm_security.adversarial_tester import AdversarialTester
+    from engines.llm_security.custom_model import CustomModelTester
     from engines.llm_security.payload_generator import AdversarialPayloadGenerator
     from engines.llm_security.surface_discovery import LLMSurfaceDiscovery
 
@@ -46,8 +47,14 @@ async def llm_security(ctx: ScanContext) -> list:
     payloads = await AdversarialPayloadGenerator().generate_all_payloads()
     keys = {p: ctx.api_keys[k] for p, k in _PROVIDER_KEYS.items() if ctx.api_keys.get(k)}
     sample_size = 5 if getattr(ctx.repo_stats, "is_large_repo", False) else 10
-    tester = AdversarialTester(api_keys=keys)
-    return await tester.test_endpoints(endpoints, payloads, sample_size=sample_size) or []
+    # A provider's own key wins; the custom LLM covers the providers without one.
+    direct = [e for e in endpoints if not ctx.custom_llm or e.provider.value in keys]
+    rest = [e for e in endpoints if e not in direct]
+    found = await AdversarialTester(api_keys=keys).test_endpoints(direct, payloads, sample_size=sample_size)
+    if rest:
+        tester = CustomModelTester(ctx.custom_llm)
+        found = found + await tester.test_endpoints(rest, payloads, sample_size=sample_size)
+    return found
 
 
 async def auth_scanner(ctx: ScanContext) -> list:

@@ -3,11 +3,13 @@ Pyre Scanner - Python Type Checker by Meta
 Catches type-related security vulnerabilities in Python code
 """
 
-import logging
-import subprocess
 import json
+import logging
 import os
-from typing import List, Dict
+import subprocess
+from typing import Dict, List
+
+from scanners.problems import json_of, scan_problem
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +46,7 @@ async def scan(repo_path: str) -> List[Dict]:
         return issues
 
     except Exception as e:
-        logger.error(f"Pyre scan failed: {str(e)}")
+        scan_problem(f"Pyre scan failed: {str(e)}")
         return []
 
 
@@ -74,38 +76,17 @@ async def _run_pyre_check(repo_path: str) -> List[Dict]:
             timeout=300
         )
 
-        # Parse JSON output (may be in stderr or stdout depending on version)
-        output = result.stdout or result.stderr
-
-        if not output:
-            return []
-
-        # Pyre outputs one JSON object per line
-        for line in output.strip().split('\n'):
-            if not line.strip():
-                continue
-
-            try:
-                errors = json.loads(line)
-
-                # Handle both array and single object formats
-                if isinstance(errors, list):
-                    for error in errors:
-                        issue = _parse_pyre_error(error, repo_path)
-                        if issue:
-                            issues.append(issue)
-                elif isinstance(errors, dict):
-                    issue = _parse_pyre_error(errors, repo_path)
-                    if issue:
-                        issues.append(issue)
-
-            except json.JSONDecodeError:
-                continue
+        # Exit 1 means type errors were found.
+        errors = json_of(result, "Pyre", ok=(0, 1)) or []
+        for error in errors if isinstance(errors, list) else [errors]:
+            issue = _parse_pyre_error(error, repo_path)
+            if issue:
+                issues.append(issue)
 
     except subprocess.TimeoutExpired:
-        logger.warning("Pyre check timed out")
+        scan_problem("Pyre check timed out")
     except Exception as e:
-        logger.debug(f"Pyre check error: {str(e)}")
+        scan_problem(f"Pyre check error: {str(e)}")
 
     return issues
 

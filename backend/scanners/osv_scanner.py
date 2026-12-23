@@ -13,10 +13,14 @@ Install:
 import asyncio
 import json
 import logging
+import os
 import shutil
-from typing import List, Dict
+from typing import Dict, List
 
 logger = logging.getLogger(__name__)
+
+
+_LEVELS = frozenset({"critical", "high", "moderate", "medium", "low"})
 
 
 class OSVScanner:
@@ -40,24 +44,26 @@ class OSVScanner:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
-            stdout, _ = await proc.communicate()
-            if not stdout:
-                return []
+            stdout, stderr = await proc.communicate()
+        except OSError as exc:
+            raise RuntimeError(f"osv-scanner failed: {exc}") from exc
+        if not stdout.strip():
+            # Exit 128 means "no package files found"; anything else writes a report.
+            if proc.returncode != 128:
+                raise RuntimeError(f"osv-scanner failed: {stderr.decode(errors='replace')[:300]}")
+            return []
+        try:
             payload = json.loads(stdout.decode())
-        except json.JSONDecodeError:
-            logger.warning("osv-scanner returned non-JSON output")
-            return []
-        except Exception as exc:
-            logger.error("osv-scanner failed: %s", exc)
-            return []
+        except json.JSONDecodeError as exc:
+            raise RuntimeError("osv-scanner output was not JSON") from exc
 
         findings: List[Dict] = []
         for result in payload.get("results", []):
-            source_path = result.get("source", {}).get("path", "")
+            source_path = _relative(result.get("source", {}).get("path", ""), repo_path)
             for pkg in result.get("packages", []):
                 pkg_info = pkg.get("package", {})
                 for vuln in pkg.get("vulnerabilities", []):
-                    severity = _max_severity(vuln.get("severity", []))
+                    severity = _database_severity(vuln) or _max_severity(vuln.get("severity", []))
                     findings.append({
                         "id": vuln.get("id", "OSV-UNKNOWN"),
                         "title": vuln.get("summary", vuln.get("id", "OSV vulnerability")),
@@ -71,8 +77,34 @@ class OSVScanner:
                         "file_path": source_path,
                         "aliases": vuln.get("aliases", []),
                         "scanner": "osv-scanner",
+                        "detected_by": "OSV-Scanner",
+                        "category": "vulnerable-dependency",
+                        "owasp_category": "A06",
+                        "cve_id": _cve_id(vuln),
+                        "advisory_ids": [vuln.get("id"), *vuln.get("aliases", [])],
+                        "code_snippet": f"{pkg_info.get('name')}@{pkg_info.get('version')}",
+                        "line_start": 0,
+                        "line_end": 0,
                     })
         return findings
+
+
+def _relative(path: str, repo_path: str) -> str:
+    """Path inside the repository; the checkout folder is deleted after the scan."""
+    root, full = os.path.realpath(repo_path), os.path.realpath(path)
+    return os.path.relpath(full, root) if path and full.startswith(root + os.sep) else path
+
+
+def _cve_id(vuln: dict) -> str | None:
+    """The CVE among the ids (needed for EPSS and CISA KEV), else the OSV id."""
+    ids = [vuln.get("id"), *vuln.get("aliases", [])]
+    return next((i for i in ids if i and i.startswith("CVE-")), vuln.get("id"))
+
+
+def _database_severity(vuln: dict) -> str | None:
+    """GitHub advisories state a severity; Go ones don't."""
+    level = str((vuln.get("database_specific") or {}).get("severity") or "").lower()
+    return {"moderate": "medium"}.get(level, level) if level in _LEVELS else None
 
 
 def _max_severity(severity_list: List[Dict]) -> str:

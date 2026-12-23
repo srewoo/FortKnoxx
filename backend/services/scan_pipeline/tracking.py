@@ -12,6 +12,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from scanners.problems import start_collecting
+
 logger = logging.getLogger(__name__)
 
 
@@ -25,6 +27,7 @@ class ScanContext:
     repo_stats: Any
     report: Any
     api_keys: dict[str, Any] = field(default_factory=dict)
+    custom_llm: Any = None  # EndpointConfig when a custom LLM API is saved
     categories: tuple[str, ...] = ()
 
 
@@ -61,6 +64,7 @@ async def run_scanner_with_tracking(
     def elapsed_ms() -> int:
         return int((loop.time() - started) * 1000)
 
+    problems = start_collecting()
     try:
         results = await asyncio.wait_for(scanner_func(), timeout=timeout_seconds)
     except TimeoutError:
@@ -77,6 +81,17 @@ async def run_scanner_with_tracking(
         logger.error("%s failed: %s", scanner_name, exc)
         return []
     results = _as_list(scanner_name, results)
+    if problems:
+        # Something was not checked. Keep what was found, but never call it a clean run.
+        execution_report.record_scanner_result(
+            scanner_name,
+            success=False,
+            error_message="; ".join(dict.fromkeys(problems))[:1000],
+            findings_count=len(results),
+            duration_ms=elapsed_ms(),
+        )
+        logger.error("%s: incomplete, %d findings kept", scanner_name, len(results))
+        return results
     execution_report.record_scanner_result(
         scanner_name, success=True, findings_count=len(results), duration_ms=elapsed_ms()
     )

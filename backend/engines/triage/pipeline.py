@@ -36,6 +36,7 @@ async def run_triage(
     llm_provider: str = "anthropic",
     llm_model: str | None = None,
     enable_llm: bool = True,
+    dedupe: bool = True,
 ) -> tuple[list[dict], dict[str, Any]]:
     """Apply the full triage pipeline.
 
@@ -47,7 +48,7 @@ async def run_triage(
     evidence_downgrades = 0
 
     # 1. fingerprint + cwe_family + dedup
-    deduped = deduplicate(findings, repo_path=repo_path)
+    deduped = deduplicate(findings, repo_path=repo_path) if dedupe else findings
     _annotate_cwe_family(deduped)
 
     # 2. .fortknoxx/ignore.yml

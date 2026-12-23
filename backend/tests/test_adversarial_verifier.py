@@ -43,11 +43,11 @@ class TestAdversarialVerifier:
     async def test_separation_rule_excludes_prior_triage_reasoning(self):
         captured_prompts: list[str] = []
 
-        async def _fake_generate(*, prompt: str, system_prompt: str = "", **kwargs):
-            captured_prompts.append(prompt)
+        async def _fake_generate(*, messages: list, system_message: str = "", **kwargs):
+            captured_prompts.append(messages[0]["content"])
             return '{"verdict": "verified", "confidence": 0.95, "reason": "No sanitizer on request param"}'
 
-        orchestrator = SimpleNamespace(generate=_fake_generate)
+        orchestrator = SimpleNamespace(generate_completion=_fake_generate)
         findings = [_candidate()]
         out = await adversarial_verify_findings(findings, db=None, orchestrator=orchestrator)
 
@@ -60,7 +60,7 @@ class TestAdversarialVerifier:
         async def _fake_generate(**kwargs):
             return '{"verdict": "disproved", "confidence": 0.88, "reason": "Parameterized query used"}'
 
-        orchestrator = SimpleNamespace(generate=_fake_generate)
+        orchestrator = SimpleNamespace(generate_completion=_fake_generate)
         findings = [_candidate()]
         out = await adversarial_verify_findings(findings, db=None, orchestrator=orchestrator)
 
@@ -83,12 +83,12 @@ class TestAdversarialVerifier:
             update_one=AsyncMock(),
         )
         db = SimpleNamespace(triage_cache=cache_col)
-        orchestrator = SimpleNamespace(generate=AsyncMock())
+        orchestrator = SimpleNamespace(generate_completion=AsyncMock())
 
         out = await adversarial_verify_findings([_candidate()], db=db, orchestrator=orchestrator)
         assert out[0]["adversarial_triage"]["verdict"] == "verified"
         assert out[0]["adversarial_triage"]["cached"] is True
-        orchestrator.generate.assert_not_called()
+        orchestrator.generate_completion.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -96,9 +96,9 @@ async def test_re_asks_when_cached_verified_has_no_evidence():
     """Verdicts cached before evidence citations (task 1.4) are refreshed once."""
     cached_doc = {"fingerprint": "fp-1", "adversarial_verdict": "verified", "adversarial_confidence": 0.9}
     cache_col = SimpleNamespace(find_one=AsyncMock(return_value=cached_doc), update_one=AsyncMock())
-    orchestrator = SimpleNamespace(generate=AsyncMock(return_value='{"verdict": "disproved", "confidence": 0.8}'))
+    orchestrator = SimpleNamespace(generate_completion=AsyncMock(return_value='{"verdict": "disproved", "confidence": 0.8}'))
     out = await adversarial_verify_findings(
         [_candidate()], db=SimpleNamespace(triage_cache=cache_col), orchestrator=orchestrator
     )
-    orchestrator.generate.assert_called_once()
+    orchestrator.generate_completion.assert_called_once()
     assert out[0]["adversarial_triage"]["verdict"] == "disproved"

@@ -113,7 +113,10 @@ class Flake8Scanner:
             # rc 1 = violations found; anything else with no output is a crash.
             if result.returncode not in (0, 1):
                 raise RuntimeError(f"flake8 exited {result.returncode}: {result.stderr[:300]}")
-            return self._parse_default_results(result.stdout, repo_path) if result.stdout else []
+            results = self._parse_default_results(result.stdout, repo_path) if result.stdout else []
+            if result.stdout.strip() and not results:
+                raise RuntimeError(f"flake8 output could not be read: {result.stdout[:200]!r}")
+            return results
 
         except subprocess.TimeoutExpired as exc:
             # Raise so the execution report records a failed scanner, not a clean result.

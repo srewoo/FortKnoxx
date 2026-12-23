@@ -7,6 +7,10 @@ import logging
 from typing import List, Dict
 from collections import defaultdict
 
+from engines.triage.advisories import advisory_ids, is_dependency, package_of, worst_severity
+from engines.triage.merge import combine_evidence
+from engines.triage.placeholder_secrets import is_secret_finding
+
 logger = logging.getLogger(__name__)
 
 
@@ -178,7 +182,7 @@ def _deduplicate_and_score(issues: List[Dict]) -> List[Dict]:
 
         group = issue_groups[fingerprint]
         group['issues'].append(issue)
-        group['scanners'].add(issue.get('detected_by', 'unknown'))
+        group['scanners'].update(issue.get('detected_by_scanners') or [issue.get('detected_by') or 'unknown'])
         # Normalize severity before using as dictionary key
         normalized_severity = _normalize_severity(issue.get('severity', 'medium'))
         group['severities'][normalized_severity] += 1
@@ -192,7 +196,7 @@ def _deduplicate_and_score(issues: List[Dict]) -> List[Dict]:
 
         # Calculate confidence score
         scanner_count = len(group['scanners'])
-        scanner_names = list(group['scanners'])
+        scanner_names = sorted(group['scanners'], key=str.lower)
 
         # Base confidence from scanner reliability
         reliability_scores = [
@@ -206,8 +210,13 @@ def _deduplicate_and_score(issues: List[Dict]) -> List[Dict]:
 
         confidence_score = min(avg_reliability + multi_scanner_boost, 1.0)
 
-        # Determine consensus severity (most common)
-        consensus_severity = max(group['severities'].items(), key=lambda x: x[1])[0]
+        # Most common severity; with a tie the worst one
+        most = max(group['severities'].values())
+        tied = [{'severity': name} for name, count in group['severities'].items() if count == most]
+        consensus_severity = worst_severity(tied)
+        for issue in group['issues']:
+            if issue is not base_issue:
+                combine_evidence(base_issue, issue)
 
         # Enhance the base issue
         base_issue['confidence_score'] = confidence_score
@@ -245,8 +254,16 @@ def _create_fingerprint(issue: Dict) -> str:
     Create a fingerprint for issue deduplication
     Groups issues that are essentially the same finding
     """
+    if is_dependency(issue):
+        # All of them sit at line 0 of one manifest; the package and advisory tell them apart.
+        name, version = package_of(issue)
+        ids = ','.join(sorted(advisory_ids(issue))) or issue.get('title')
+        return f"dependency:{name}@{version}:{ids}"
+
     file_path = issue.get('file_path', 'unknown')
-    line_start = issue.get('line_start', 0)
+    if issue.get('dedup_key'):
+        return f"{file_path}:{issue['dedup_key']}"
+    line_start = issue.get('line_start') or 0
 
     # Normalize CWE and rule id (handle potential list values). WHY both: two
     # DIFFERENT rules can share a CWE on nearby lines (e.g. "session cookie
@@ -256,7 +273,8 @@ def _create_fingerprint(issue: Dict) -> str:
     rule = _normalize_string(issue.get('category', ''))
 
     # Use line range (±5 lines) to catch the same rule re-reported nearby
-    line_bucket = (line_start // 5) * 5  # Group lines in buckets of 5
+    # ...except for secrets, where the next line can hold a different, real key.
+    line_bucket = line_start if is_secret_finding(issue) else (line_start // 5) * 5
 
     fingerprint = f"{file_path}:{line_bucket}:{cwe}:{rule}"
     return fingerprint

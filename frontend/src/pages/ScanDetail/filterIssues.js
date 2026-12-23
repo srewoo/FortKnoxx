@@ -5,7 +5,16 @@ const normalizeScannerName = (name) => {
   return name.toLowerCase().replace(/[\s\-_]/g, '');
 };
 
-export const filterIssues = ({ vulnerabilities, qualityIssues, complianceIssues, filterSeverity, filterOwasp, filterScanner }) => {
+export const issueType = (issue) => issue.issue_type || "security";
+
+/** How many issues each value of `keyOf` has, e.g. { critical: 13, high: 10 }. */
+export const countBy = (issues, keyOf) =>
+  issues.reduce((counts, issue) => {
+    const key = keyOf(issue);
+    return { ...counts, [key]: (counts[key] || 0) + 1 };
+  }, {});
+
+export const filterIssues = ({ vulnerabilities, qualityIssues, complianceIssues, filterSeverity, filterType = "all", filterOwasp, filterScanner }) => {
   // Combine all issues from all collections
   let allIssues = [
     ...vulnerabilities,
@@ -15,6 +24,10 @@ export const filterIssues = ({ vulnerabilities, qualityIssues, complianceIssues,
 
   if (filterSeverity !== "all") {
     allIssues = allIssues.filter(v => v.severity === filterSeverity);
+  }
+
+  if (filterType !== "all") {
+    allIssues = allIssues.filter(v => issueType(v) === filterType);
   }
 
   if (filterOwasp !== "all") {

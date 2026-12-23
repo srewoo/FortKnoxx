@@ -111,6 +111,8 @@ class StmtMixin:
         targets = expressions(field(node, "left"))
         for target, val in zip(targets, self._unpack(targets, field(node, "right")), strict=True):
             name = text(target)
+            if self.starts_in_target(node):
+                self.flagged.append((name, val.level()))
             if self.env.declared_here(name):
                 self.assign_name(name, val)
             else:

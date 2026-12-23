@@ -27,12 +27,13 @@ export const exportToCSV = ({ filteredVulns, scanId }) => {
   toast.success("CSV file downloaded!");
 };
 
-export const exportToJSON = ({ filteredVulns, scanId, filterSeverity, filterOwasp, filterScanner }) => {
+export const exportToJSON = ({ filteredVulns, scanId, filterSeverity, filterType, filterOwasp, filterScanner }) => {
   const exportData = {
     scan_id: scanId,
     export_date: new Date().toISOString(),
     filters: {
       severity: filterSeverity,
+      type: filterType,
       owasp: filterOwasp,
       scanners: filterScanner
     },

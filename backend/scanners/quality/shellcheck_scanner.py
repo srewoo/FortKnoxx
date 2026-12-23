@@ -12,11 +12,12 @@ Features:
 """
 
 import asyncio
-import json
 import logging
 import shutil
 import subprocess
 from pathlib import Path
+
+from scanners.problems import cap, json_of, scan_problem
 
 logger = logging.getLogger(__name__)
 
@@ -115,14 +116,14 @@ class ShellCheckScanner:
             ]
 
             results = []
-            for shell_file in shell_files[:50]:  # Limit to 50 files
+            for shell_file in cap(sorted(set(shell_files)), 500, "ShellCheck"):
                 file_results = await self._scan_file(shell_file, repo_path)
                 results.extend(file_results)
 
             return results
 
         except Exception as e:
-            logger.error(f"ShellCheck scan error: {str(e)}")
+            scan_problem(f"ShellCheck scan error: {str(e)}")
             return []
 
     async def _scan_file(self, file_path: Path, repo_path: str) -> list[dict]:
@@ -144,21 +145,13 @@ class ShellCheckScanner:
                 timeout=60
             )
 
-            if result.stdout:
-                try:
-                    data = json.loads(result.stdout)
-                    return self._parse_results(data, repo_path)
-                except json.JSONDecodeError:
-                    logger.debug(f"Failed to parse ShellCheck output for {file_path}")
-                    return []
-
-            return []
+            return self._parse_results(json_of(result, "ShellCheck", ok=(0, 1)) or {}, repo_path)
 
         except subprocess.TimeoutExpired:
-            logger.warning(f"ShellCheck timed out for {file_path}")
+            scan_problem(f"ShellCheck timed out for {file_path}")
             return []
         except Exception as e:
-            logger.debug(f"ShellCheck error for {file_path}: {str(e)}")
+            scan_problem(f"ShellCheck error for {file_path}: {str(e)}")
             return []
 
     def _parse_results(self, data: dict, repo_path: str) -> list[dict]:

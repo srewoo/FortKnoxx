@@ -3,13 +3,14 @@ LLM Surface Discovery
 Detects LLM API usage, prompt templates, and AI integrations
 """
 
-import re
 import ast
-from typing import List, Dict, Set, Optional
-from pathlib import Path
-from pydantic import BaseModel, Field
-from enum import Enum
 import logging
+import re
+from enum import Enum
+from pathlib import Path
+from typing import List, Optional
+
+from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
 
@@ -336,8 +337,6 @@ class LLMSurfaceDiscovery:
             r'if\s+.+\s+in\s+\[',
             r'filter\(',
         ]
-
-        # Check content before the call
         return any(re.search(pattern, content) for pattern in validation_patterns)
 
     def _check_output_filtering(self, content: str, call_context: str) -> bool:

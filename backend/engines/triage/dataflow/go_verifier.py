@@ -13,6 +13,7 @@ from typing import Any
 
 from . import go_model as gm
 from .go_flow import GoFlow, outermost_function
+from .go_guards import guard_reason, writes
 from .go_nodes import walk
 from .values import Taint
 from .verifier import Verdict
@@ -78,6 +79,17 @@ def _missed_calls(flow: GoFlow) -> bool:
     return False
 
 
+def _builds_harmless_query(flow: GoFlow, fn: Any, family: str) -> bool:
+    """SQL rules mark the line that builds the query: ``q := fmt.Sprintf("... %d", id)`` and nothing else."""
+    if family != "injection.sql" or flow.target_row != flow.end_row or len(flow.flagged) != 1:
+        return False
+    on_line = [
+        n for n in walk(fn) if n.type.endswith(("_statement", "_declaration")) and flow.starts_in_target(n)
+    ]
+    name, taint = flow.flagged[0]
+    return len(on_line) == 1 and taint == Taint.CLEAN and writes(fn)[name] == 1
+
+
 def _changed_later(flow: GoFlow, family: str) -> bool:
     hazard = flow.hazard
     return bool(
@@ -92,6 +104,9 @@ def _verdict(flow: GoFlow, fn: Any, family: str) -> Verdict:
     worst = max(flow.sink_taints, default=None)
     guarded = family == "path_traversal" and flow.hazard.calls & _PATH_GUARDS
     if worst == Taint.TAINTED:
+        reason = guard_reason(flow, fn, family)
+        if reason and not flow.uncertain:
+            return Verdict("refuted", reason)
         if guarded:
             return Verdict("unknown", "containment check present but not proven; finding kept")
         return Verdict("confirmed", "request data reaches the sink unsanitized")
@@ -103,6 +118,8 @@ def _verdict(flow: GoFlow, fn: Any, family: str) -> Verdict:
         return Verdict("refuted", f"every sink input is constant or sanitized for {family}")
     if flow.dead_hit:
         return Verdict("refuted", "sink is only reachable through constant-false branches")
+    if _builds_harmless_query(flow, fn, family):
+        return Verdict("refuted", "the flagged query is built from constants and numbers only")
     return Verdict("unknown", "no recognised sink for this finding; kept")
 
 

@@ -139,6 +139,9 @@ class _Settings:
     async def get_scanner_settings(self):
         return ScannerSettings()
 
+    async def get_setting(self, category, key, default=None):
+        return default
+
     async def get_api_keys(self):
         return {}
 

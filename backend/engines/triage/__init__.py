@@ -14,11 +14,11 @@ Designed to run *after* the existing utils/false_positive_filter.py so it
 can be enabled incrementally without breaking current behaviour.
 """
 
-from .fingerprint import build_fingerprint
 from .cwe_map import canonical_cwe_family, normalise_cwe
 from .dedup import deduplicate
-from .llm_triage import triage_findings
+from .fingerprint import build_fingerprint
 from .ignore import apply_ignore_rules
+from .llm_triage import triage_findings
 from .pipeline import run_triage
 
 __all__ = [

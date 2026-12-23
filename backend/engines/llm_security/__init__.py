@@ -3,9 +3,9 @@ LLM Prompt Security Testing Engine
 Detects prompt injection, jailbreaks, and AI security vulnerabilities
 """
 
-from .surface_discovery import LLMSurfaceDiscovery, LLMEndpoint
-from .payload_generator import AdversarialPayloadGenerator, AttackPayload
 from .adversarial_tester import AdversarialTester, LLMVulnerability
+from .payload_generator import AdversarialPayloadGenerator, AttackPayload
+from .surface_discovery import LLMEndpoint, LLMSurfaceDiscovery
 
 __all__ = [
     "LLMSurfaceDiscovery",

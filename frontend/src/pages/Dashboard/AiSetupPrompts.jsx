@@ -36,9 +36,9 @@ export default function AiSetupPrompts({ aiStatus, navigate }) {
               <div className="flex items-center gap-4">
                 <Key className="h-8 w-8 text-amber-500" />
                 <div>
-                  <h3 className="font-semibold">Enhance with LLM API Keys (Optional)</h3>
+                  <h3 className="font-semibold">Connect an LLM (Optional)</h3>
                   <p className="text-sm text-muted-foreground">
-                    Add OpenAI, Claude, or Gemini API keys to enable AI fix recommendations and enhanced LLM Security testing
+                    Add an OpenAI, Claude or Gemini key, or any OpenAI-compatible API, to get AI fix recommendations and LLM Security testing
                   </p>
                 </div>
               </div>

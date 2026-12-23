@@ -15,8 +15,9 @@ import json
 import logging
 import shutil
 import subprocess
-from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List
+
+from scanners.problems import json_of, scan_problem
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +85,7 @@ class RadonScanner:
             return results
 
         except Exception as e:
-            logger.error(f"Radon scan error: {str(e)}")
+            scan_problem(f"Radon scan error: {str(e)}")
             return []
 
     async def _run_cc_analysis(self, repo_path: str) -> List[Dict]:
@@ -108,21 +109,13 @@ class RadonScanner:
                 timeout=300
             )
 
-            if result.stdout:
-                try:
-                    data = json.loads(result.stdout)
-                    return self._parse_cc_results(data, repo_path)
-                except json.JSONDecodeError:
-                    logger.error("Failed to parse Radon CC JSON output")
-                    return []
-
-            return []
+            return self._parse_cc_results(json_of(result, "Radon CC") or {}, repo_path)
 
         except subprocess.TimeoutExpired:
-            logger.error("Radon CC analysis timed out")
+            scan_problem("Radon CC analysis timed out")
             return []
         except Exception as e:
-            logger.error(f"Radon CC analysis error: {str(e)}")
+            scan_problem(f"Radon CC analysis error: {str(e)}")
             return []
 
     async def _run_mi_analysis(self, repo_path: str) -> List[Dict]:
@@ -146,21 +139,13 @@ class RadonScanner:
                 timeout=300
             )
 
-            if result.stdout:
-                try:
-                    data = json.loads(result.stdout)
-                    return self._parse_mi_results(data, repo_path)
-                except json.JSONDecodeError:
-                    logger.error("Failed to parse Radon MI JSON output")
-                    return []
-
-            return []
+            return self._parse_mi_results(json_of(result, "Radon MI") or {}, repo_path)
 
         except subprocess.TimeoutExpired:
-            logger.error("Radon MI analysis timed out")
+            scan_problem("Radon MI analysis timed out")
             return []
         except Exception as e:
-            logger.error(f"Radon MI analysis error: {str(e)}")
+            scan_problem(f"Radon MI analysis error: {str(e)}")
             return []
 
     async def get_raw_metrics(self, repo_path: str) -> Dict:
@@ -192,7 +177,7 @@ class RadonScanner:
             return {}
 
         except Exception as e:
-            logger.error(f"Radon raw metrics error: {str(e)}")
+            scan_problem(f"Radon raw metrics error: {str(e)}")
             return {}
 
     def _parse_cc_results(self, data: Dict, repo_path: str) -> List[Dict]:

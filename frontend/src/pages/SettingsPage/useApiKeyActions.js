@@ -1,6 +1,7 @@
 import { API } from "@/lib/api";
 import { getErrorMessage } from "@/lib/errors";
 import axios from "axios";
+import { useState } from "react";
 import { toast } from "sonner";
 
 export default function useApiKeyActions(s) {
@@ -14,6 +15,34 @@ export default function useApiKeyActions(s) {
     setSavingAiSettings,
   } = s;
 
+  // Field name -> error text, or null once that saved key was verified.
+  const [keyErrors, setKeyErrors] = useState({});
+  const [verifying, setVerifying] = useState(false);
+
+  const editApiKey = (name, value) => {
+    setApiKeys((prev) => ({ ...prev, [name]: value }));
+    setKeyErrors(({ [name]: _cleared, ...rest }) => rest);
+  };
+
+  const verifyApiKeys = async () => {
+    setVerifying(true);
+    try {
+      const response = await axios.post(`${API}/settings/api-keys/verify`);
+      // Only the keys this card shows; an old GitHub token may still be stored.
+      const results = Object.fromEntries(
+        Object.entries(response.data.results || {}).filter(([name]) => name in apiKeys)
+      );
+      setKeyErrors(results);
+      const failed = Object.values(results).filter(Boolean).length;
+      if (failed) toast.error(`${failed} saved ${failed === 1 ? "key" : "keys"} failed the check`);
+      else toast.success("All checked keys work");
+    } catch (error) {
+      toast.error(`Failed to check keys: ${getErrorMessage(error)}`);
+    } finally {
+      setVerifying(false);
+    }
+  };
+
   const saveApiKeys = async () => {
     setSaving(true);
     try {
@@ -21,14 +50,9 @@ export default function useApiKeyActions(s) {
       if (apiKeys.openai_api_key) keysToUpdate.openai_api_key = apiKeys.openai_api_key;
       if (apiKeys.anthropic_api_key) keysToUpdate.anthropic_api_key = apiKeys.anthropic_api_key;
       if (apiKeys.gemini_api_key) keysToUpdate.gemini_api_key = apiKeys.gemini_api_key;
-      if (apiKeys.github_token) keysToUpdate.github_token = apiKeys.github_token;
       if (apiKeys.snyk_token) keysToUpdate.snyk_token = apiKeys.snyk_token;
 
-      if (Object.keys(keysToUpdate).length === 0) {
-        toast.error("Please enter at least one API key or token");
-        return;
-      }
-
+      setKeyErrors({});
       await axios.post(`${API}/settings/api-keys`, keysToUpdate);
 
       toast.success("API keys saved successfully!");
@@ -36,12 +60,12 @@ export default function useApiKeyActions(s) {
         openai_api_key: "",
         anthropic_api_key: "",
         gemini_api_key: "",
-        github_token: "",
         snyk_token: ""
       });
       fetchSettings();
     } catch (error) {
-      console.error("Failed to save API keys:", error);
+      console.error("Failed to save API keys:", error.message);
+      setKeyErrors(error.response?.data?.detail?.errors || {});
       toast.error(`Failed to save API keys: ${getErrorMessage(error)}`);
     } finally {
       setSaving(false);
@@ -59,6 +83,7 @@ export default function useApiKeyActions(s) {
       await axios.post(`${API}/settings/api-keys`, deletePayload);
 
       toast.success(`${keyName.replace('_', ' ')} deleted!`);
+      setKeyErrors(({ [keyName]: _cleared, ...rest }) => rest);
       fetchSettings();
     } catch (error) {
       console.error("Failed to delete API key:", error);
@@ -88,8 +113,12 @@ export default function useApiKeyActions(s) {
   };
   return {
     deleteApiKey,
+    editApiKey,
+    keyErrors,
     saveAiScannerSettings,
     saveApiKeys,
     toggleAiScanner,
+    verifyApiKeys,
+    verifying,
   };
 }

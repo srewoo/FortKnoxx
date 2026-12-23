@@ -7,6 +7,7 @@ import Layout from "@/components/Layout";
 import { Toaster } from "@/components/ui/sonner";
 import Dashboard from "@/pages/Dashboard";
 import AddRepository from "@/pages/AddRepository";
+import Help from "@/pages/Help";
 import RepositoryDetail from "@/pages/RepositoryDetail";
 import ScanDetail from "@/pages/ScanDetail";
 import SettingsPage from "@/pages/SettingsPage";
@@ -25,6 +26,7 @@ function App() {
             <Route path="/repository/:repoId/triage" element={<TriageDashboard />} />
             <Route path="/repository/:repoId/file" element={<CodeReviewView />} />
             <Route path="/scan/:scanId" element={<ScanDetail />} />
+            <Route path="/help" element={<Help />} />
             <Route path="/settings" element={<SettingsPage />} />
           </Routes>
         </Layout>

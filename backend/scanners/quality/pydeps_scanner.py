@@ -4,11 +4,11 @@ Detects circular dependencies, architectural issues, and design problems
 """
 
 import logging
-import subprocess
-import json
 import os
-from typing import List, Dict
-from pathlib import Path
+import subprocess
+from typing import Dict, List
+
+from scanners.problems import output_of, scan_problem
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +58,7 @@ async def scan(repo_path: str) -> List[Dict]:
                     package_name,
                     "--show-cycles",
                     "--max-bacon", "2",  # Limit depth for performance
-                    "--noshow",  # Don't show graph
+                    "--no-output",  # Only the text: drawing needs Graphviz
                     "--cluster",  # Group by package
                 ]
 
@@ -70,6 +70,7 @@ async def scan(repo_path: str) -> List[Dict]:
                     timeout=120
                 )
 
+                output_of(result, f"pydeps ({package_name})")
                 # Check output for circular dependency warnings
                 if "Cyclic dependencies" in result.stdout or "Circular" in result.stdout:
                     issue = {
@@ -88,15 +89,15 @@ async def scan(repo_path: str) -> List[Dict]:
                     issues.append(issue)
 
             except subprocess.TimeoutExpired:
-                logger.warning(f"pydeps analysis timed out for {package_name}")
+                scan_problem(f"pydeps analysis timed out for {package_name}")
                 continue
             except Exception as e:
-                logger.warning(f"Failed to analyze {package_name}: {str(e)}")
+                scan_problem(f"Failed to analyze {package_name}: {str(e)}")
                 continue
 
         logger.info(f"pydeps found {len(issues)} architecture issues")
         return issues
 
     except Exception as e:
-        logger.error(f"pydeps scan failed: {str(e)}")
+        scan_problem(f"pydeps scan failed: {str(e)}")
         return []

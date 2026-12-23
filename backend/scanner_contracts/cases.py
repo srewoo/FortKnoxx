@@ -133,10 +133,8 @@ CASES: tuple[Case, ...] = (
 # keeps this and engines/feature_tiers.PENDING_CONTRACT in sync.
 NO_CONTRACT_YET: dict[str, str] = {
     "brakeman": "needs a Ruby toolchain in the contract image",
-    "nuclei": "static mode only checks config files against templates; no stable positive fixture yet",
     "spotbugs": "needs compiled .class files; fixture must build Java first",
     "pydeps": "reports only import cycles; architecture lint, not security",
-    "zap": "static mode needs the ZAP CLI installed; DAST is covered by the broker tests",
     "business_logic": "heuristic engine; no known-positive fixture yet",
 }
 

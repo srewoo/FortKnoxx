@@ -2,6 +2,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Clock, Sparkles } from "lucide-react";
+import useExtraProviders from "./useExtraProviders";
 
 export default function AiFixSection({
   aiRecommendation,
@@ -14,6 +15,9 @@ export default function AiFixSection({
   setSelectedProvider,
   vuln,
 }) {
+  const extraProviders = useExtraProviders(selectedProvider, setSelectedProvider);
+  const custom = extraProviders.find((p) => p.provider === selectedProvider);
+
   return (
     <div className="space-y-3">
       <div className="flex gap-3">
@@ -25,9 +29,15 @@ export default function AiFixSection({
             <SelectItem value="openai">OpenAI</SelectItem>
             <SelectItem value="anthropic">Claude</SelectItem>
             <SelectItem value="gemini">Gemini</SelectItem>
+            {extraProviders.map((p) => (
+              <SelectItem key={p.provider} value={p.provider}>{p.label}</SelectItem>
+            ))}
           </SelectContent>
         </Select>
 
+        {custom ? (
+          <span className="w-56 self-center truncate font-mono text-sm" title={custom.model}>{custom.model}</span>
+        ) : (
         <Select value={selectedModel} onValueChange={setSelectedModel}>
           <SelectTrigger className="w-56" data-testid="ai-model-select">
             <SelectValue />
@@ -55,6 +65,7 @@ export default function AiFixSection({
             )}
           </SelectContent>
         </Select>
+        )}
 
         <Button
           onClick={() => getAIRecommendation(vuln)}

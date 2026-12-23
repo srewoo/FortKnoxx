@@ -1,6 +1,7 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { configuredLlmProviders } from "@/lib/llmProviders";
 import { Sparkles } from "lucide-react";
 
 export default function AiScannersCard({
@@ -10,6 +11,7 @@ export default function AiScannersCard({
   savingAiSettings,
   toggleAiScanner,
 }) {
+  const hasLlm = configuredLlmProviders(apiKeyStatus).length > 0;
   return (
     <>
       {/* AI Scanner Settings Section */}
@@ -52,27 +54,27 @@ export default function AiScannersCard({
                 <div className="text-sm text-muted-foreground">
                   Tests for prompt injection, jailbreaks, and AI security vulnerabilities
                 </div>
-                {(!apiKeyStatus.openai_api_key && !apiKeyStatus.anthropic_api_key && !apiKeyStatus.gemini_api_key) && (
+                {!hasLlm && (
                   <div className="text-xs text-yellow-600 mt-1">
-                    ⚠️ Requires at least one LLM API key configured above
+                    Add an LLM API key or another LLM API above to use this scanner
                   </div>
                 )}
               </div>
               <div className="flex items-center gap-3">
                 <Badge variant={
                   aiScannerSettings.enable_llm_security_scanner
-                    ? (apiKeyStatus.openai_api_key || apiKeyStatus.anthropic_api_key || apiKeyStatus.gemini_api_key)
+                    ? hasLlm
                       ? "default"
                       : "outline"
                     : "secondary"
                 } className={
                   aiScannerSettings.enable_llm_security_scanner &&
-                  !(apiKeyStatus.openai_api_key || apiKeyStatus.anthropic_api_key || apiKeyStatus.gemini_api_key)
+                  !hasLlm
                     ? "border-amber-500 text-amber-600"
                     : ""
                 }>
                   {aiScannerSettings.enable_llm_security_scanner
-                    ? (apiKeyStatus.openai_api_key || apiKeyStatus.anthropic_api_key || apiKeyStatus.gemini_api_key)
+                    ? hasLlm
                       ? "Enabled"
                       : "Needs API Key"
                     : "Disabled"}

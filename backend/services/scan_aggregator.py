@@ -12,9 +12,8 @@ knowledge into a class. Each `add_*` method is independently testable
 and resilient: any one bad finding is logged and skipped without
 disrupting the rest.
 
-Behaviour parity is the goal — this is a refactor, not a redesign.
-The same severity_counts, the same OWASP buckets, the same dict
-shapes that go into Mongo today.
+Dict findings are completed by ``services.finding_shape`` so every
+stored vulnerability has the fields the API requires.
 """
 
 from __future__ import annotations
@@ -28,6 +27,7 @@ from typing import Any
 
 from api.schemas import Vulnerability
 from engines.triage.cwe_map import normalise_cwe
+from services.finding_shape import complete_finding
 from services.normalisation import map_to_owasp, normalize_severity
 from services.result_safety import safe_findings
 
@@ -130,6 +130,7 @@ class ScanAggregator:
     def add_gitleaks(self, findings: Iterable[Any]) -> None:
         for secret in safe_findings(findings, "Gitleaks"):
             try:
+                shown = f"{str(secret.get('Secret') or '')[:3]}***"  # never store the secret itself
                 vuln = Vulnerability(
                     repo_id=self.repo_id,
                     scan_id=self.scan_id,
@@ -140,8 +141,9 @@ class ScanAggregator:
                     category="secret-exposure",
                     owasp_category="A02",
                     title=f"Secret Detected: {secret.get('Description', 'Unknown')}",
-                    description=f"Secret found: {secret.get('Secret', '')[:20]}...",
-                    code_snippet=secret.get("Secret", "")[:50],
+                    description=f"Secret found: {shown}",
+                    code_snippet=shown,
+                    rule_id=secret.get("RuleID"),
                     detected_by="Gitleaks",
                 )
                 self.vulnerabilities.append(vuln.model_dump())
@@ -154,17 +156,14 @@ class ScanAggregator:
             try:
                 severity = normalize_severity(dep.get("Severity", "MEDIUM"))
                 cvss_field = dep.get("CVSS")
-                cvss_score = None
-                if isinstance(cvss_field, dict):
-                    nvd = cvss_field.get("nvd")
-                    if isinstance(nvd, dict):
-                        cvss_score = nvd.get("V3Score")
+                nvd = cvss_field.get("nvd") if isinstance(cvss_field, dict) else None
+                cvss_score = nvd.get("V3Score") if isinstance(nvd, dict) else None
                 cwe_ids = dep.get("CweIDs") or []
                 cwe = cwe_ids[0] if isinstance(cwe_ids, list) and cwe_ids else None
                 vuln = Vulnerability(
                     repo_id=self.repo_id,
                     scan_id=self.scan_id,
-                    file_path=dep.get("PkgName", "dependency"),
+                    file_path=dep.get("Target") or dep.get("PkgName", "dependency"),
                     line_start=0,
                     line_end=0,
                     severity=severity,
@@ -176,6 +175,7 @@ class ScanAggregator:
                     cwe=cwe,
                     cvss_score=cvss_score,
                     cve_id=dep.get("VulnerabilityID"),
+                    fixed_version=dep.get("FixedVersion"),
                     detected_by="Trivy",
                 )
                 self.vulnerabilities.append(vuln.model_dump())
@@ -233,7 +233,7 @@ class ScanAggregator:
     ) -> None:
         for finding in safe_findings(findings, scanner_name):
             try:
-                stamped = self._stamp(finding)
+                stamped = self._stamp(complete_finding(finding, scanner_name) if bump_severity else finding)
                 if extra_fields:
                     stamped.update(extra_fields)
                 target.append(stamped)

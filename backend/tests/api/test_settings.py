@@ -1,4 +1,4 @@
-"""Tests for api.routes.settings — keys, scanner toggles, AI toggles."""
+"""Tests for api.routes.settings — scanner toggles, AI toggles."""
 
 from __future__ import annotations
 
@@ -8,33 +8,6 @@ def test_get_settings_returns_response_shape(client):
     assert resp.status_code == 200
     body = resp.json()
     assert "llm_api_keys" in body
-
-
-def test_post_api_keys_persists_and_returns_summary(client):
-    resp = client.post(
-        "/api/settings/api-keys",
-        json={
-            "openai_api_key": "sk-test-openai",
-            "anthropic_api_key": "sk-test-anthropic",
-        },
-    )
-    assert resp.status_code == 200
-    assert "updated" in resp.json()
-
-
-def test_get_api_keys_returns_masked(client):
-    client.post("/api/settings/api-keys", json={"openai_api_key": "sk-secret-1234567890"})
-    resp = client.get("/api/settings/api-keys")
-    assert resp.status_code == 200
-    keys = resp.json()["keys"]
-    # Mask is the first 8 chars + ellipsis (one-char "…").
-    assert keys["openai_api_key"].startswith("sk-secre")
-    assert "secret-1234567890" not in keys["openai_api_key"]
-
-
-def test_get_api_keys_returns_none_for_unset(client):
-    resp = client.get("/api/settings/api-keys")
-    assert resp.json()["keys"] == {}
 
 
 def test_get_installed_scanners_lists_known_scanners(client):

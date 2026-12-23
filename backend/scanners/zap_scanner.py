@@ -3,11 +3,13 @@ OWASP ZAP Baseline Scanner - Dynamic Application Security Testing
 Runs ZAP in baseline mode for quick security scans
 """
 
-import logging
-import subprocess
 import json
+import logging
 import os
-from typing import List, Dict
+import subprocess
+from typing import Dict, List
+
+from scanners.problems import scan_problem
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +47,7 @@ async def scan(repo_path: str) -> List[Dict]:
         return issues
 
     except Exception as e:
-        logger.error(f"ZAP scan failed: {str(e)}")
+        scan_problem(f"ZAP scan failed: {str(e)}")
         return []
 
 

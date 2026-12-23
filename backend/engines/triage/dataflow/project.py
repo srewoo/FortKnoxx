@@ -56,6 +56,7 @@ class ProjectIndex:
         self._contexts: dict[str, tuple] = {}
         self._classes: dict[str, _ClassInfo] = {}
         self._ambiguous: set[str] = set()
+        self._method_names: set[str] = set()
         # callee name -> [(caller method, caller path, qualifier kind, qualifier)]
         # kind: "self" (unqualified/this: same file), "class" (new X()/X.m: class X),
         # "var" (receiver of unknown type).
@@ -88,6 +89,7 @@ class ProjectIndex:
                 name_node = node.child_by_field_name("name")
                 mname = parsed.src[name_node.start_byte:name_node.end_byte].decode("utf-8", "replace")
                 owner.methods.setdefault(mname, []).append(node)
+                self._method_names.add(mname)
                 self._index_calls(node, parsed)
             stack.extend((c, owner) for c in node.named_children)
 
@@ -99,6 +101,26 @@ class ProjectIndex:
             return []
         info = self._classes[cls]
         return [(m, info.file.src, info.file.path) for m in info.methods.get(name, [])]
+
+    def defines_method(self, name: str) -> bool:
+        return name in self._method_names
+
+    def constant_field(self, cls: str, name: str) -> Any | None:
+        """Compile-time constant ``cls.name``, or None."""
+        if not self.has_class(cls):
+            return None
+        from .java_flow import JavaFlow
+
+        context = self.context_for(self._classes[cls].file.path)
+        return context[JavaFlow._CTX_FIELDS.index("field_consts")].get(name)
+
+    def mutable_fields(self, cls: str) -> set[str]:
+        """Fields without ``final`` in the file of ``cls``."""
+        if not self.has_class(cls):
+            return set()
+        from .java_flow import JavaFlow
+
+        return self.context_for(self._classes[cls].file.path)[JavaFlow._CTX_FIELDS.index("mutable_fields")]
 
     def context_for(self, path: str) -> tuple:
         """Per-file analysis context (methods, classes, constant fields), cached."""

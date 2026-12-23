@@ -8,16 +8,23 @@ graceful ``[]`` when the binary is missing, the repo has no JS/TS sources,
 or anything goes wrong.
 """
 
-import json
+import asyncio
 import logging
 import os
+import shutil
 import subprocess
+
+from scanners import njsscan_engine
 
 logger = logging.getLogger(__name__)
 
 # njsscan groups findings under these top-level keys; each maps a rule id
 # to {"files": [...], "metadata": {...}}.
 _RESULT_SECTIONS = ("nodejs", "templates", "secrets")
+
+# Together below the pipeline's own limit per scanner, so that the real reason is reported.
+TIMEOUT_S = 1200
+TEMPLATE_TIMEOUT_S = 300
 
 _JS_EXTENSIONS = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue")
 
@@ -36,27 +43,14 @@ async def scan(repo_path: str) -> list[dict]:
     """
     try:
         if not _is_njsscan_installed():
-            logger.warning(
-                "njsscan not found, skipping scan. Install: pip install njsscan"
-            )
+            logger.warning("njsscan not found, skipping scan. Install: pip install njsscan")
             return []
 
         if not _has_js_files(repo_path):
             logger.info("No JavaScript/TypeScript files found in repository")
             return []
 
-        cmd = ["njsscan", "--json", repo_path]
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=300, env=_env_with_working_semgrep())
-        if not result.stdout:
-            if result.returncode not in (0, 1):
-                raise RuntimeError(f"njsscan exited {result.returncode}: {result.stderr[:300]}")
-            return []
-        data = json.loads(result.stdout)
-        # njsscan runs Semgrep internally and reports its crashes under "errors"
-        # while returning no findings; that used to read as a clean result.
-        issues = _parse_results(data)
-        if not issues and data.get("errors"):
-            raise RuntimeError(f"njsscan engine error: {str(data['errors'][0])[:300]}")
+        issues = _parse_results(await asyncio.to_thread(_run, repo_path))
         logger.info(f"njsscan found {len(issues)} JS/Node security issues")
         return issues
 
@@ -64,17 +58,18 @@ async def scan(repo_path: str) -> list[dict]:
         raise RuntimeError("njsscan timed out") from exc
 
 
-def _env_with_working_semgrep() -> dict[str, str]:
-    """Put the Semgrep that actually runs first on PATH (njsscan shells out to it)."""
-    import os
-
+def _run(repo_path: str) -> dict:
+    """Both halves of an njsscan report: ``nodejs`` (code) and ``templates``."""
     from services.scan_pipeline.core_runners import resolve_semgrep
 
-    env = dict(os.environ)
-    semgrep = resolve_semgrep()
-    if semgrep:
-        env["PATH"] = os.path.dirname(semgrep) + os.pathsep + env.get("PATH", "")
-    return env
+    njsscan, semgrep = shutil.which("njsscan"), resolve_semgrep()
+    if not njsscan or not semgrep:
+        raise RuntimeError("njsscan needs a working Semgrep")
+    info = njsscan_engine.about(njsscan)
+    return {
+        "nodejs": njsscan_engine.scan_code(semgrep, repo_path, info, TIMEOUT_S),
+        "templates": njsscan_engine.scan_templates(njsscan, repo_path, info, TEMPLATE_TIMEOUT_S),
+    }
 
 
 def _parse_results(data: dict) -> list[dict]:

@@ -9,10 +9,11 @@ no Ruby sources, or anything goes wrong.
 """
 
 import logging
-import subprocess
-import json
 import os
-from typing import List, Dict
+import subprocess
+from typing import Dict, List
+
+from scanners.problems import json_of, scan_problem
 
 logger = logging.getLogger(__name__)
 
@@ -57,15 +58,7 @@ async def scan(repo_path: str) -> List[Dict]:
             timeout=300,
         )
 
-        if not result.stdout:
-            return []
-
-        try:
-            data = json.loads(result.stdout)
-        except json.JSONDecodeError:
-            logger.warning("Failed to parse Brakeman output")
-            return []
-
+        data = json_of(result, "Brakeman") or {}
         issues = []
         for finding in data.get("warnings", []):
             issues.append(_to_vuln(finding))
@@ -74,10 +67,10 @@ async def scan(repo_path: str) -> List[Dict]:
         return issues
 
     except subprocess.TimeoutExpired:
-        logger.warning("Brakeman scan timed out")
+        scan_problem("Brakeman scan timed out")
         return []
     except Exception as e:
-        logger.error(f"Brakeman scan failed: {str(e)}")
+        scan_problem(f"Brakeman scan failed: {str(e)}")
         return []
 
 

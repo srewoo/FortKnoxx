@@ -15,6 +15,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from api import deps
+from api.routes import api_keys as api_key_routes
+from api.routes import custom_llm as custom_llm_routes
 from api.routes import findings as findings_routes
 from api.routes import health as health_routes
 from api.routes import integrations as integration_routes
@@ -190,6 +192,7 @@ class FakeSettingsManager:
             enable_auth_scanner=False,
         )
         self._api_keys: dict[str, str] = {}
+        self._settings: dict[str, str] = {}
         self.update_calls: list[Any] = []
 
     async def get_scanner_settings(self):
@@ -221,6 +224,16 @@ class FakeSettingsManager:
     async def get_api_keys(self) -> dict[str, str]:
         return dict(self._api_keys)
 
+    async def get_setting(self, category, key, default=None):
+        return self._settings.get(key, default)
+
+    async def set_setting(self, category, key, value, encrypt=True, updated_by=None) -> None:
+        assert encrypt, "credentials must be stored encrypted"
+        self._settings[key] = value
+
+    async def delete_setting(self, category, key) -> None:
+        self._settings.pop(key, None)
+
     def clear_cache(self) -> None:
         self.update_calls.append(("clear_cache", None))
 
@@ -249,6 +262,8 @@ def fake_client_factory():
         api_router.include_router(scan_routes.router)
         api_router.include_router(findings_routes.router)
         api_router.include_router(settings_routes.router)
+        api_router.include_router(api_key_routes.router)
+        api_router.include_router(custom_llm_routes.router)
         api_router.include_router(integration_routes.router)
         api_router.include_router(report_routes.router)
         app.include_router(api_router)

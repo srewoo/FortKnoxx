@@ -15,29 +15,53 @@ raw findings ─▶ fingerprint ─▶ dedup (by fingerprint)
 Implemented in `backend/engines/triage/`. Single entry point:
 `engines.triage.run_triage()`.
 
-## Enabling
+## Stages and switches
 
-Off by default during rollout. Set on the backend:
+Everything is on by default. Order matters; see `services/scan_pipeline/refine.py`.
 
-```bash
-FORTKNOXX_TRIAGE=1
-FORTKNOXX_TRIAGE_LLM=1   # optional; defaults on when triage is on
-```
+| Stage | Code | Result | Switch (`0` = off) |
+| --- | --- | --- | --- |
+| Paths, package merge | `finding_paths.py`, `advisories.py` | one finding per problem | - |
+| Dummy secrets | `placeholder_secrets.py` | suppressed | `FORTKNOXX_PLACEHOLDER_SECRETS` |
+| Secret grading | `secret_tier.py` | critical / high / needs review | - |
+| Old secrets | `scanners/git_history.py` | only in Git history -> its own finding | - |
+| Test code | `test_code.py` | needs review, except real keys | - |
+| Dataflow | `dataflow_gate.py` | refuted -> suppressed | `FORTKNOXX_DATAFLOW_VERIFY` |
+| ignore.yml | `ignore.py` | suppressed | remove the rule |
+| Build and test packages | `dev_dependencies.py` | not shipped -> needs review | - |
+| Go reachability | `reachability.py` | not called -> needs review | `FORTKNOXX_REACHABILITY` |
+| Human decisions | `services/triage_memory.py` | carried over | `FORTKNOXX_TRIAGE_MEMORY` |
+| LLM review | `scan_pipeline/llm_review.py` | likely wrong -> needs review | `FORTKNOXX_TRIAGE` |
+| Evidence gate | `evidence_gate.py` | no evidence -> needs review | `FORTKNOXX_EVIDENCE_GATE` |
 
-When triage is on without an LLM provider configured, dedup + ignore
-still run and findings are marked `triage.verdict = "uncertain"`.
+Suppressed findings stay on the scan record with `suppressed_reason`; review
+findings carry `review_reason`. A person's *confirmed* outranks every stage.
 
-## Fingerprint design
+## Limits
 
-`build_fingerprint()` collapses:
+- Reachability exists for Go only. Without a complete analysis (build error,
+  files for another OS or build tag) nothing is demoted.
+- The Go version in go.mod is a minimum, so standard-library advisories are one
+  "check your Go version" item, not one finding each. It counts as a problem if a
+  Dockerfile, CI file or toolchain line shows that this version builds the code
+  (`go_version.py`), and goes to review otherwise.
+- Test code is recognised by path only. A real problem in a file named like a
+  test goes to review, also with a proven data flow.
+- pip-audit checks only requirements with an exact version. Resolving the others
+  means installing them, which runs code from the scanned repository.
+- Go code: 22 of 22 real cases found with 1 false alarm on `go_suite`. The rules
+  in `rules/fortknoxx/go-web-taint.yaml` and the guards in `dataflow/go_guards.py`
+  were written with these cases at hand, so expect less on code nobody has looked
+  at. The count is per labelled weakness: `files/path_base_good.go` also keeps a
+  finding about another weakness, which isn't in it.
+- Java: command-line, environment, file and database input is not treated as
+  attacker input. Most of what is "missed" on Juliet is of this kind.
 
-- File path normalization (`./app.py` ≡ `app.py`).
-- Line drift up to ±5 lines (handles inserts above the finding).
-- Whitespace, hex literals, and integer literals in the matched code.
-- CWE family aliases (Bandit's `CWE-89` ≡ Semgrep's `CWE-564` for SQLi).
+## Finding identity
 
-The result is a 16-char SHA-1 prefix that survives reformatting and
-re-scans.
+`identity.py` hashes file, weakness and the five source lines around a finding
+(for packages: name, version, advisory). Code added above doesn't change it;
+editing the code itself does, and the finding is then shown again.
 
 ## CWE family map
 
@@ -47,9 +71,12 @@ mappings there as scanners surface unmapped CWEs.
 
 ## LLM triage cache
 
-One LLM call per *unique* fingerprint, ever. Verdicts are stored in
-the `triage_cache` Mongo collection keyed by fingerprint. Re-scans of
-the same repo cost $0.
+One LLM call per *unique* fingerprint and code. Verdicts are stored in
+the `triage_cache` Mongo collection keyed by both, so a changed line within
+15 lines of the finding is reviewed again. Re-scans of unchanged code cost $0.
+
+A verdict alone never moves a critical finding, and a high one only at 90%
+confidence or more (70% for the rest).
 
 Verdict shape:
 

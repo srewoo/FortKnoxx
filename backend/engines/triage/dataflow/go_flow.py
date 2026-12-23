@@ -36,6 +36,7 @@ class GoFlow(CtrlMixin, DeclMixin, StmtMixin, CallMixin, ResultMixin, SinkMixin,
         self.env = Env()
         self.hazard = Hazards()
         self.sink_taints: list[Taint] = []
+        self.flagged: list[tuple[str, Taint]] = []  # variables defined on the flagged line
         self.uncertain = self.dead_hit = False
         self.visited: set[int] = set()
         self.resolved: set[int] = set()  # calls analysed through a helper

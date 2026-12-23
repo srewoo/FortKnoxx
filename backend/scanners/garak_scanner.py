@@ -18,6 +18,8 @@ import shutil
 import tempfile
 from pathlib import Path
 
+from scanners.problems import scan_problem
+
 logger = logging.getLogger(__name__)
 
 
@@ -62,11 +64,13 @@ class GarakScanner:
                     stderr=asyncio.subprocess.PIPE,
                     env={**os.environ, **(env or {})},
                 )
-                await proc.communicate()
+                _, stderr = await proc.communicate()
             except Exception as exc:
-                logger.error("garak failed: %s", exc)
+                scan_problem("garak failed: %s", exc)
                 return []
 
+            if proc.returncode or not report_path.exists():
+                scan_problem("garak exited %s without a report: %s", proc.returncode, stderr.decode(errors="replace")[-300:])
             return _parse_report(report_path)
 
 

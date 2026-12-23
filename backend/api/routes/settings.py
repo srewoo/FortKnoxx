@@ -1,4 +1,4 @@
-"""Settings routes — API keys, scanner toggles, AI scanner toggles.
+"""Settings routes — scanner toggles, AI scanner toggles (API keys: ``api_keys.py``).
 
 ``GET /settings/scanners`` reports installed binaries (what the UI shows);
 ``GET /settings/scanners/config`` the persisted toggles.
@@ -14,13 +14,11 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 
 from api import deps
-from auth.principal import current_tenant
 from settings.models import (
     AIScannerSettings,
     ScannerSettings,
     SettingsResponse,
     UpdateAIScannerSettingsRequest,
-    UpdateAPIKeysRequest,
     UpdateScannerSettingsRequest,
 )
 
@@ -39,68 +37,6 @@ async def get_settings(settings_manager=Depends(deps.get_settings_manager)) -> S
         return await settings_manager.get_all_settings()
     except Exception as exc:
         logger.exception("Error getting settings")
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
-
-
-# ---------------------------------------------------------------- #
-# API keys
-# ---------------------------------------------------------------- #
-
-
-@router.post("/settings/api-keys")
-async def update_api_keys(
-    request: UpdateAPIKeysRequest,
-    settings_manager=Depends(deps.get_settings_manager),
-) -> dict[str, Any]:
-    """Encrypted store of LLM provider keys + scanner tokens.
-
-    Pass an empty string to delete a single key.
-    """
-    try:
-        from settings.models import APIKeySetting
-
-        api_keys = APIKeySetting(
-            openai_api_key=request.openai_api_key,
-            anthropic_api_key=request.anthropic_api_key,
-            gemini_api_key=request.gemini_api_key,
-            github_token=request.github_token,
-            snyk_token=request.snyk_token,
-        )
-        await settings_manager.update_api_keys(api_keys)
-        orchestrator = deps.get_llm_orchestrator()
-        if hasattr(orchestrator, "forget"):  # next LLM call picks up the new keys
-            orchestrator.forget(current_tenant())
-        settings_response = await settings_manager.get_all_settings()
-        return {
-            "message": "API keys updated successfully",
-            "updated": settings_response.model_dump(),
-        }
-
-    except Exception as exc:
-        logger.exception("Error updating API keys")
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
-
-
-@router.get("/settings/api-keys")
-async def get_api_keys_values(
-    settings_manager=Depends(deps.get_settings_manager),
-) -> dict[str, Any]:
-    """Return masked key values for the admin UI.
-
-    WARNING: only the first 8 characters of each key are returned;
-    full plaintext is never sent to the frontend.
-    """
-    try:
-        keys = await settings_manager.get_api_keys()
-        masked: dict[str, str | None] = {}
-        for name, value in keys.items():
-            if value:
-                masked[name] = f"{value[:8]}…" if len(value) > 8 else value
-            else:
-                masked[name] = None
-        return {"keys": masked}
-    except Exception as exc:
-        logger.exception("Error getting API key values")
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 

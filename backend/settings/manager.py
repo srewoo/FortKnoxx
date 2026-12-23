@@ -192,7 +192,7 @@ class SettingsManager:
                 "anthropic_api_key",
                 "gemini_api_key",
                 "github_token",
-                "snyk_token"
+                "snyk_token", "custom_llm_endpoint",
             ]
 
             for key in api_keys:

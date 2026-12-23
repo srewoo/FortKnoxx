@@ -3,12 +3,15 @@ CodeQL Scanner Integration
 Advanced semantic code analysis using GitHub's CodeQL
 """
 
-import subprocess
 import json
-import os
-from typing import List, Dict, Optional
-from pathlib import Path
 import logging
+import os
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Dict, List, Optional
+
+from scanners.problems import scan_problem
 
 logger = logging.getLogger(__name__)
 
@@ -28,8 +31,6 @@ class CodeQLScanner:
         self.codeql_path = self._find_codeql()
 
     def _find_codeql(self) -> Optional[str]:
-        """Find CodeQL CLI in system PATH"""
-        import shutil
         return shutil.which("codeql")
 
     async def is_available(self) -> bool:
@@ -74,7 +75,7 @@ class CodeQLScanner:
             return vulnerabilities
 
         except Exception as e:
-            logger.error(f"CodeQL scan error: {str(e)}")
+            scan_problem(f"CodeQL scan error: {str(e)}")
             return []
 
     async def _detect_languages(self, repo_path: str) -> List[str]:
@@ -142,14 +143,14 @@ class CodeQLScanner:
                 logger.info(f"CodeQL database created at {db_path}")
                 return db_path
             else:
-                logger.error(f"Failed to create CodeQL database: {result.stderr}")
+                scan_problem(f"Failed to create CodeQL database: {result.stderr}")
                 return None
 
         except subprocess.TimeoutExpired:
-            logger.error("CodeQL database creation timed out")
+            scan_problem("CodeQL database creation timed out")
             return None
         except Exception as e:
-            logger.error(f"Error creating CodeQL database: {str(e)}")
+            scan_problem(f"Error creating CodeQL database: {str(e)}")
             return None
 
     async def _run_queries(self, db_path: str, languages: List[str]) -> Optional[str]:
@@ -181,16 +182,19 @@ class CodeQLScanner:
                 logger.info(f"CodeQL analysis completed. Results: {results_path}")
                 return results_path
             else:
-                logger.error(f"CodeQL analysis failed: {result.stderr}")
+                scan_problem(f"CodeQL analysis failed: {result.stderr}")
                 return None
 
         except Exception as e:
-            logger.error(f"Error running CodeQL analysis: {str(e)}")
+            scan_problem(f"Error running CodeQL analysis: {str(e)}")
             return None
 
     async def _parse_results(self, results_path: Optional[str], repo_path: str) -> List[Dict]:
         """Parse SARIF results into vulnerability format"""
-        if not results_path or not os.path.exists(results_path):
+        if not results_path:
+            return []  # reported by _run_queries
+        if not os.path.exists(results_path):
+            scan_problem("CodeQL wrote no results")
             return []
 
         vulnerabilities = []
@@ -208,7 +212,7 @@ class CodeQLScanner:
             logger.info(f"Parsed {len(vulnerabilities)} vulnerabilities from CodeQL results")
 
         except Exception as e:
-            logger.error(f"Error parsing CodeQL results: {str(e)}")
+            scan_problem(f"Error parsing CodeQL results: {str(e)}")
 
         return vulnerabilities
 
@@ -266,7 +270,7 @@ class CodeQLScanner:
             }
 
         except Exception as e:
-            logger.error(f"Error converting SARIF result: {str(e)}")
+            scan_problem(f"Error converting SARIF result: {str(e)}")
             return None
 
     def _find_rule(self, rule_id: str, run: Dict) -> Dict:
@@ -357,7 +361,6 @@ class CodeQLScanner:
     async def _cleanup_database(self, db_path: str):
         """Clean up CodeQL database"""
         try:
-            import shutil
             if os.path.exists(db_path):
                 shutil.rmtree(db_path)
                 logger.info(f"Cleaned up CodeQL database: {db_path}")
@@ -378,10 +381,7 @@ To install CodeQL:
    Or via Homebrew:
    brew install codeql
 
-3. Verify installation:
-   codeql --version
-
-4. Download standard queries (optional but recommended):
+3. Download standard queries (optional but recommended):
    codeql pack download codeql/python-queries
    codeql pack download codeql/javascript-queries
    codeql pack download codeql/java-queries

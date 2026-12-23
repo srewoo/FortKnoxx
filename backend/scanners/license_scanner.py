@@ -17,6 +17,8 @@ import logging
 import shutil
 from pathlib import Path
 
+from scanners.problems import scan_problem
+
 logger = logging.getLogger(__name__)
 
 # Licenses we treat as policy-blocking by default. Project policy may
@@ -65,7 +67,7 @@ class LicenseScanner:
             stdout, _ = await proc.communicate()
             packages = json.loads(stdout.decode() or "[]")
         except Exception as exc:
-            logger.error("pip-licenses failed: %s", exc)
+            scan_problem("pip-licenses failed: %s", exc)
             return []
 
         return [
@@ -86,7 +88,7 @@ class LicenseScanner:
             stdout, _ = await proc.communicate()
             packages = json.loads(stdout.decode() or "{}")
         except Exception as exc:
-            logger.error("license-checker failed: %s", exc)
+            scan_problem("license-checker failed: %s", exc)
             return []
 
         findings = []

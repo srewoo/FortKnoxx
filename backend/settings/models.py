@@ -217,7 +217,7 @@ class ScannerSettings(BaseModel):
     enable_syft: bool = Field(default=True, description="Syft - SBOM generation")
 
     # Advanced Scanners
-    enable_nuclei: bool = Field(default=True, description="Nuclei - CVE template scanner")
+    enable_nuclei: bool = Field(default=False, description="Nuclei on files (made for running apps; finds little here)")
     enable_codeql: bool = Field(default=False, description="CodeQL - Semantic analysis (requires setup)")
 
     # High-Value Scanners
@@ -228,9 +228,9 @@ class ScannerSettings(BaseModel):
     enable_horusec: bool = Field(default=True, description="Horusec - Multi-language SAST")
 
     # Web & API Security
-    enable_zap: bool = Field(default=True, description="OWASP ZAP - Web security patterns (static)")
+    enable_zap: bool = Field(default=False, description="Web security patterns in files (guesses; use ZAP DAST)")
     enable_zap_dast: bool = Field(default=False, description="OWASP ZAP DAST - Dynamic scanning (requires Docker)")
-    enable_api_fuzzer: bool = Field(default=True, description="API Fuzzer - Dedicated API security testing")
+    enable_api_fuzzer: bool = Field(default=False, description="API patterns in files (guesses; sends no requests)")
 
     # ZAP DAST tunables (UI-editable). All optional — defaults match the
     # SpiderConfig dataclass over in scanners/zap/config.py.

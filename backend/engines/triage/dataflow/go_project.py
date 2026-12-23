@@ -17,7 +17,7 @@ from typing import Any
 from .go_flow import GoFlow
 from .go_model import OPEN_HOST, RISKY_HTML
 from .go_nodes import field, named, text, walk
-from .go_package_vars import is_constant_name
+from .go_package_vars import constant_text, is_constant_name
 from .go_values import Val, doubtful, join
 from .go_verifier import parse_go
 from .values import Taint
@@ -121,6 +121,10 @@ class Resolver:
     def constant(self, name: str) -> bool:
         package = self.project.package(self.directory)
         return package is not None and is_constant_name(package.roots, name)
+
+    def constant_text(self, name: str) -> str | None:
+        package = self.project.package(self.directory)
+        return constant_text(package.roots, name) if package is not None else None
 
     def markup_flags(self, imports: dict[str, str]) -> tuple[bool, bool]:
         """(risky HTML context, open URL host) in this package or ones it imports."""

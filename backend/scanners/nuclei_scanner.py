@@ -10,11 +10,13 @@ Detects:
 - Technology-specific vulnerabilities
 """
 
-import logging
-import subprocess
 import json
+import logging
 import os
-from typing import List, Dict
+import subprocess
+from typing import Dict, List
+
+from scanners.problems import output_of, scan_problem
 
 logger = logging.getLogger(__name__)
 
@@ -34,17 +36,6 @@ async def scan(repo_path: str) -> List[Dict]:
             return []
 
         # Scan for configuration and infrastructure files
-        config_patterns = [
-            "docker-compose.yml",
-            "Dockerfile",
-            "kubernetes/*.yaml",
-            "k8s/*.yaml",
-            ".github/workflows/*.yml",
-            "*.conf",
-            "nginx.conf",
-            "apache2.conf",
-        ]
-
         cmd = [
             "nuclei",
             "-target", repo_path,
@@ -56,7 +47,7 @@ async def scan(repo_path: str) -> List[Dict]:
 
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
 
-        if not result.stdout:
+        if not output_of(result, "Nuclei"):
             logger.info("Nuclei scan completed with no findings")
             return []
 
@@ -87,20 +78,20 @@ async def scan(repo_path: str) -> List[Dict]:
                 issues.append(issue)
 
             except json.JSONDecodeError:
-                logger.warning(f"Failed to parse Nuclei output line: {line[:100]}")
+                scan_problem(f"Failed to parse Nuclei output line: {line[:100]}")
                 continue
 
         logger.info(f"Nuclei found {len(issues)} configuration issues")
         return issues
 
     except subprocess.TimeoutExpired:
-        logger.error("Nuclei scan timed out")
+        scan_problem("Nuclei scan timed out")
         return []
     except FileNotFoundError:
-        logger.warning("Nuclei binary not found")
+        scan_problem("Nuclei binary not found")
         return []
     except Exception as e:
-        logger.error(f"Nuclei scan failed: {str(e)}")
+        scan_problem(f"Nuclei scan failed: {str(e)}")
         return []
 
 
@@ -155,7 +146,7 @@ async def scan_url(target_url: str, templates: List[str], *, timeout_s: int = 60
 
     binary = _nuclei_binary()
     if not binary:
-        logger.error("Nuclei not installed — live recon skipped")
+        scan_problem("Nuclei not installed — live recon skipped")
         return []
     root = _templates_root()
     cmd = [binary, "-u", target_url, "-jsonl", "-silent", "-disable-update-check",
@@ -169,10 +160,10 @@ async def scan_url(target_url: str, templates: List[str], *, timeout_s: int = 60
         out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout_s)
     except asyncio.TimeoutError:
         proc.kill()
-        logger.error("Nuclei live scan timed out after %ss", timeout_s)
+        scan_problem("Nuclei live scan timed out after %ss", timeout_s)
         return []
     if proc.returncode != 0:
-        logger.error("Nuclei exited %s: %s", proc.returncode, err.decode(errors="replace")[-1000:])
+        scan_problem("Nuclei exited %s: %s", proc.returncode, err.decode(errors="replace")[-1000:])
     findings = []
     for line in out.decode(errors="replace").splitlines():
         try:

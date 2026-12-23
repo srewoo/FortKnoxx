@@ -13,14 +13,13 @@ Features:
 - BOLA/IDOR detection
 """
 
-import asyncio
-import logging
 import json
+import logging
 import os
 import re
-from typing import List, Dict, Optional, Any
-from pathlib import Path
-import aiohttp
+from typing import Dict, List
+
+from scanners.problems import scan_problem
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +72,7 @@ class APIFuzzerScanner:
             return vulnerabilities
 
         except Exception as e:
-            logger.error(f"API Fuzzer scan failed: {str(e)}")
+            scan_problem(f"API Fuzzer scan failed: {str(e)}")
             return []
 
     async def _find_api_specs(self, repo_path: str) -> List[str]:

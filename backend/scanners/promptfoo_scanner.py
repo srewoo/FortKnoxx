@@ -10,11 +10,13 @@ Install:
 """
 
 import asyncio
-import json
 import logging
 import shutil
+import subprocess
 from pathlib import Path
 from typing import Dict, List
+
+from scanners.problems import json_of, scan_problem
 
 logger = logging.getLogger(__name__)
 
@@ -46,12 +48,12 @@ class PromptfooScanner:
                 stderr=asyncio.subprocess.PIPE,
                 cwd=repo_path,
             )
-            stdout, _ = await proc.communicate()
-            if not stdout:
-                return []
-            payload = json.loads(stdout.decode())
+            stdout, stderr = await proc.communicate()
+            # Exit 100 means that some prompt tests failed.
+            result = subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
+            payload = json_of(result, "promptfoo", ok=(0, 100)) or {}
         except Exception as exc:
-            logger.error("promptfoo failed: %s", exc)
+            scan_problem("promptfoo failed: %s", exc)
             return []
 
         findings: List[Dict] = []

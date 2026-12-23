@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { API } from "@/lib/api";
 import { getErrorMessage } from "@/lib/errors";
+import { configuredLlmProviders } from "@/lib/llmProviders";
 import axios from "axios";
 import { toast } from "sonner";
 import AiSetupPrompts from "./AiSetupPrompts";
@@ -10,6 +11,7 @@ import GitIntegrationsStatus from "./GitIntegrationsStatus";
 import QuickSetupBanner from "./QuickSetupBanner";
 import RepositoriesHeader from "./RepositoriesHeader";
 import RepositoryList from "./RepositoryList";
+import useRepositoryUpdate from "./useRepositoryUpdate";
 
 const Dashboard = () => {
   const [repositories, setRepositories] = useState([]);
@@ -63,10 +65,7 @@ const Dashboard = () => {
       const keys = response.data.llm_api_keys || {};
       const scannerSettings = response.data.ai_scanner_settings || {};
 
-      const providers = [];
-      if (keys.openai_api_key) providers.push("OpenAI");
-      if (keys.anthropic_api_key) providers.push("Claude");
-      if (keys.gemini_api_key) providers.push("Gemini");
+      const providers = configuredLlmProviders(keys);
 
       // AI Analysis is configured if ANY AI scanner is enabled (they work without API keys)
       const aiScannersEnabled =
@@ -100,6 +99,8 @@ const Dashboard = () => {
       default: return "bg-gray-500";
     }
   };
+
+  const updateRepository = useRepositoryUpdate(repositories, setRepositories);
 
   const deleteRepository = async (e, repoId, repoName) => {
     e.stopPropagation();
@@ -155,6 +156,7 @@ const Dashboard = () => {
         loading={loading}
         navigate={navigate}
         repositories={repositories}
+        updateRepository={updateRepository}
         viewMode={viewMode}
       />
     </div>

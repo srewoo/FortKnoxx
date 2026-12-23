@@ -27,6 +27,7 @@ set -euo pipefail
 
 SEMGREP_VERSION="1.160.0"
 NJSSCAN_VERSION="1.0.2"
+GOVULNCHECK_VERSION="1.11.0"
 GOSEC_VERSION="2.31.0"  # macOS builds it with the local Go; Linux uses the pinned release
 ESLINT_MAJOR="9"
 ESLINT_SECURITY_MAJOR="3"
@@ -171,6 +172,12 @@ if [ "$MODE" != "minimal" ]; then
             && ok "gosec v${GOSEC_VERSION}" || warn gosec "go install failed"
     else
         warn gosec "Go not found (https://go.dev/dl/); gosec will be unavailable"
+    fi
+    if have go; then
+        GOBIN="$TOOLS_BIN" go install "golang.org/x/vuln/cmd/govulncheck@v${GOVULNCHECK_VERSION}" \
+            && ok "govulncheck v${GOVULNCHECK_VERSION}" || warn govulncheck "go install failed"
+    else
+        warn govulncheck "Go not found; unused vulnerable Go packages will not be filtered out"
     fi
     if have npm; then
         NPM_PKGS=("eslint@${ESLINT_MAJOR}" "eslint-plugin-security@${ESLINT_SECURITY_MAJOR}" snyk)

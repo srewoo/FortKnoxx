@@ -14,6 +14,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -68,7 +69,12 @@ async def run_semgrep_scan(repo_path: str) -> list[dict]:
 
 
 def _gitleaks(repo_path: str) -> list[dict]:
-    output_file = os.path.join(repo_path, "gitleaks-report.json")
+    # Not into the checkout: a report committed there would be read back as ours.
+    with tempfile.TemporaryDirectory(prefix="fkx-gitleaks-") as work:
+        return _gitleaks_into(repo_path, os.path.join(work, "report.json"))
+
+
+def _gitleaks_into(repo_path: str, output_file: str) -> list[dict]:
     cmd = [
         "gitleaks",
         "detect",
@@ -81,11 +87,9 @@ def _gitleaks(repo_path: str) -> list[dict]:
         "--no-git",
     ]
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)  # noqa: S603,S607
-    # Exit 1 means "leaks found"; anything else without a report is a crash.
-    if not os.path.exists(output_file):
-        if result.returncode not in (0, 1):
-            raise RuntimeError(f"Gitleaks exited {result.returncode}: {result.stderr[:300]}")
-        return []
+    # Exit 1 means "leaks found". It always writes a report, also when it is empty.
+    if result.returncode not in (0, 1) or not os.path.exists(output_file):
+        raise RuntimeError(f"Gitleaks exited {result.returncode} without a report: {result.stderr[-300:]}")
     with open(output_file) as fh:
         data = json.load(fh)
     return data if isinstance(data, list) else []
@@ -102,10 +106,12 @@ def _trivy(repo_path: str) -> list[dict]:
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)  # noqa: S603,S607
     if result.returncode != 0:
         raise RuntimeError(f"Trivy exited {result.returncode}: {result.stderr[:300]}")
-    data = json.loads(result.stdout or "{}")
+    if not result.stdout.strip():
+        raise RuntimeError(f"Trivy wrote no report: {result.stderr[-300:]}")
+    data = json.loads(result.stdout)
     vulns: list[dict] = []
     for item in data.get("Results", []) or []:
-        vulns.extend(item.get("Vulnerabilities", []) or [])
+        vulns.extend({**v, "Target": item.get("Target")} for v in item.get("Vulnerabilities", []) or [])
     return vulns
 
 
@@ -118,7 +124,7 @@ async def run_trivy_scan(repo_path: str) -> list[dict]:
 def parse_checkov(stdout: str) -> list[dict]:
     """One framework yields a dict; several (terraform + dockerfile) a list."""
     if not stdout.strip():
-        return []
+        raise RuntimeError("Checkov wrote no report")
     data = json.loads(stdout)
     reports = data if isinstance(data, list) else [data]
     failed: list[dict] = []

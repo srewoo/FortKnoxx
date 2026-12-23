@@ -4,11 +4,14 @@ Provides superior vulnerability database coverage
 Free tier available with 200 tests/month
 """
 
-import logging
-import subprocess
 import json
+import logging
 import os
-from typing import List, Dict
+import subprocess
+from typing import Dict, List
+
+from scanners.problems import json_of, scan_problem
+from scanners.snyk_deps import parse_output
 
 logger = logging.getLogger(__name__)
 
@@ -65,8 +68,8 @@ async def scan(repo_path: str, snyk_token: str = None) -> List[Dict]:
         return issues
 
     except Exception as e:
-        logger.error(f"Snyk scan failed: {str(e)}")
-        return []
+        scan_problem(f"Snyk scan failed: {str(e)}")
+        raise  # recorded as a failed scanner, not as a clean result
 
 
 def _is_snyk_installed() -> bool:
@@ -111,11 +114,11 @@ def _authenticate_snyk(token: str) -> bool:
             logger.info("Snyk authentication successful")
             return True
         else:
-            logger.error(f"Snyk authentication failed: {result.stderr}")
+            scan_problem(f"Snyk authentication failed: {result.stderr}")
             return False
 
     except Exception as e:
-        logger.error(f"Snyk authentication error: {str(e)}")
+        scan_problem(f"Snyk authentication error: {str(e)}")
         return False
 
 
@@ -146,25 +149,17 @@ async def _scan_dependencies(repo_path: str) -> List[Dict]:
         )
 
         if not result.stdout:
-            return []
+            raise RuntimeError(f"Snyk exited {result.returncode} without a report: {result.stderr[-300:]}")
 
         try:
             data = json.loads(result.stdout)
         except json.JSONDecodeError:
-            # Snyk may return non-JSON on errors
-            return []
+            raise RuntimeError(f"Snyk output was not JSON: {result.stdout[:200]!r}") from None
 
-        # Handle both single project and multi-project results
-        if isinstance(data, list):
-            for project_data in data:
-                issues.extend(_parse_snyk_result(project_data, repo_path))
-        else:
-            issues.extend(_parse_snyk_result(data, repo_path))
+        issues.extend(parse_output(data))
 
     except subprocess.TimeoutExpired:
-        logger.warning("Snyk dependency scan timed out")
-    except Exception as e:
-        logger.error(f"Snyk dependency scan error: {str(e)}")
+        raise RuntimeError("Snyk dependency scan timed out") from None
 
     return issues
 
@@ -193,13 +188,14 @@ async def _scan_code(repo_path: str) -> List[Dict]:
             env=env
         )
 
-        if not result.stdout:
+        reply = result.stdout + result.stderr
+        if "not enabled" in reply or "not supported" in reply:
+            logger.info("Snyk Code is not enabled for this Snyk organisation; only packages were checked")
             return []
-
-        try:
-            data = json.loads(result.stdout)
-        except json.JSONDecodeError:
+        # Exit 1 means issues were found, 3 that there is no supported code.
+        if result.returncode == 3:
             return []
+        data = json_of(result, "Snyk Code", ok=(0, 1)) or {}
 
         # Parse Snyk Code results
         runs = data.get("runs", [])
@@ -238,62 +234,9 @@ async def _scan_code(repo_path: str) -> List[Dict]:
                     issues.append(issue)
 
     except subprocess.TimeoutExpired:
-        logger.warning("Snyk code scan timed out")
+        scan_problem("Snyk code scan timed out")
     except Exception as e:
-        logger.debug(f"Snyk code scan not available: {str(e)}")
-
-    return issues
-
-
-def _parse_snyk_result(data: Dict, repo_path: str) -> List[Dict]:
-    """Parse Snyk test result into standardized format"""
-    issues = []
-
-    vulnerabilities = data.get("vulnerabilities", [])
-
-    for vuln in vulnerabilities:
-        severity = vuln.get("severity", "medium").lower()
-
-        # Build description with fix info
-        description = vuln.get("description", vuln.get("title", ""))
-
-        # Add fix information if available
-        if vuln.get("fixedIn"):
-            description += f"\n\nFixed in: {', '.join(vuln['fixedIn'])}"
-        if vuln.get("upgradePath"):
-            upgrade = vuln['upgradePath']
-            if isinstance(upgrade, list) and len(upgrade) > 1:
-                description += f"\nUpgrade path: {' -> '.join(str(u) for u in upgrade if u)}"
-
-        # Safely extract CVE and CWE identifiers
-        identifiers = vuln.get("identifiers", {})
-        cve_list = identifiers.get("CVE", [])
-        cwe_list = identifiers.get("CWE", [])
-        cve = cve_list[0] if isinstance(cve_list, list) and len(cve_list) > 0 else ""
-        cwe = cwe_list[0] if isinstance(cwe_list, list) and len(cwe_list) > 0 else ""
-
-        # Safely extract file path from 'from' field
-        from_list = vuln.get("from", [])
-        file_path = os.path.join(repo_path, from_list[0]) if isinstance(from_list, list) and len(from_list) > 0 else ""
-
-        issue = {
-            "title": f"Vulnerable dependency: {vuln.get('packageName', 'Unknown')}@{vuln.get('version', '')}",
-            "description": description,
-            "severity": severity,
-            "file_path": file_path,
-            "line_start": 0,
-            "line_end": 0,
-            "detected_by": "snyk",
-            "category": "Dependency",
-            "cve": cve,
-            "cwe": cwe,
-            "owasp_category": "A06",  # Vulnerable and Outdated Components
-            "package_name": vuln.get("packageName", ""),
-            "package_version": vuln.get("version", ""),
-            "cvss_score": vuln.get("cvssScore", 0),
-            "exploit_maturity": vuln.get("exploit", ""),
-        }
-        issues.append(issue)
+        scan_problem(f"Snyk code scan failed: {str(e)}")
 
     return issues
 

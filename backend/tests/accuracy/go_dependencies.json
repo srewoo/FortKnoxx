@@ -1,0 +1,611 @@
+{
+ "trivy": [
+  {
+   "VulnerabilityID": "CVE-2026-116591",
+   "PkgName": "github.com/klauspost/compress",
+   "InstalledVersion": "v1.18.0",
+   "FixedVersion": "1.20.2",
+   "Title": "github.com/klauspost/compress/zstd: klauspost/compress: Denial of Service via cr",
+   "Severity": "HIGH",
+   "Target": "go.mod"
+  },
+  {
+   "VulnerabilityID": "CVE-2026-63209",
+   "PkgName": "github.com/klauspost/compress",
+   "InstalledVersion": "v1.18.0",
+   "FixedVersion": "1.18.7",
+   "Title": "github.com/klauspost/compress: klauspost/compress: Denial of Service via integer",
+   "Severity": "HIGH",
+   "Target": "go.mod"
+  },
+  {
+   "VulnerabilityID": "CVE-2021-38561",
+   "PkgName": "golang.org/x/text",
+   "InstalledVersion": "v0.3.5",
+   "FixedVersion": "0.3.7",
+   "Title": "golang: out-of-bounds read in golang.org/x/text/language leads to DoS",
+   "Severity": "HIGH",
+   "Target": "go.mod"
+  },
+  {
+   "VulnerabilityID": "CVE-2022-32149",
+   "PkgName": "golang.org/x/text",
+   "InstalledVersion": "v0.3.5",
+   "FixedVersion": "0.3.8",
+   "Title": "golang: golang.org/x/text/language: ParseAcceptLanguage takes a long time to par",
+   "Severity": "HIGH",
+   "Target": "go.mod"
+  },
+  {
+   "VulnerabilityID": "CVE-2026-56851",
+   "PkgName": "golang.org/x/text",
+   "InstalledVersion": "v0.3.5",
+   "FixedVersion": "0.41.0",
+   "Title": "golang.org/x/text: golang.org/x/text: Denial of Service via out-of-bounds slice ",
+   "Severity": "HIGH",
+   "Target": "go.mod"
+  },
+  {
+   "VulnerabilityID": "CVE-2026-56852",
+   "PkgName": "golang.org/x/text",
+   "InstalledVersion": "v0.3.5",
+   "FixedVersion": "0.39.0",
+   "Title": "golang.org/x/text: golang.org/x/text: Denial of Service via invalid UTF-8 input",
+   "Severity": "HIGH",
+   "Target": "go.mod"
+  }
+ ],
+ "grype": [
+  {
+   "file_path": "go.mod",
+   "line_start": 0,
+   "line_end": 0,
+   "severity": "high",
+   "category": "vulnerable-dependency",
+   "owasp_category": "A06",
+   "title": "Vulnerable Package: golang.org/x/text",
+   "description": "**Vulnerability**: GHSA-69ch-w2m2-3vjp\n\n**Package**: golang.org/x/text vv0.3.5\n*",
+   "code_snippet": "golang.org/x/text@v0.3.5",
+   "cwe": null,
+   "cvss_score": 7.5,
+   "detected_by": "Grype",
+   "cve_id": "GHSA-69ch-w2m2-3vjp",
+   "fixed_in": "0.3.8",
+   "package_info": {
+    "name": "golang.org/x/text",
+    "version": "v0.3.5",
+    "type": "go-module",
+    "language": "go",
+    "purl": "pkg:golang/golang.org/x/text@v0.3.5"
+   }
+  },
+  {
+   "file_path": "go.mod",
+   "line_start": 0,
+   "line_end": 0,
+   "severity": "high",
+   "category": "vulnerable-dependency",
+   "owasp_category": "A06",
+   "title": "Vulnerable Package: golang.org/x/text",
+   "description": "**Vulnerability**: GHSA-ppp9-7jff-5vj2\n\n**Package**: golang.org/x/text vv0.3.5\n*",
+   "code_snippet": "golang.org/x/text@v0.3.5",
+   "cwe": null,
+   "cvss_score": 7.5,
+   "detected_by": "Grype",
+   "cve_id": "GHSA-ppp9-7jff-5vj2",
+   "fixed_in": "0.3.7",
+   "package_info": {
+    "name": "golang.org/x/text",
+    "version": "v0.3.5",
+    "type": "go-module",
+    "language": "go",
+    "purl": "pkg:golang/golang.org/x/text@v0.3.5"
+   }
+  },
+  {
+   "file_path": "go.mod",
+   "line_start": 0,
+   "line_end": 0,
+   "severity": "high",
+   "category": "vulnerable-dependency",
+   "owasp_category": "A06",
+   "title": "Vulnerable Package: github.com/klauspost/compress",
+   "description": "**Vulnerability**: GHSA-fpmh-frq8-7rj8\n\n**Package**: github.com/klauspost/compre",
+   "code_snippet": "github.com/klauspost/compress@v1.18.0",
+   "cwe": null,
+   "cvss_score": 0.0,
+   "detected_by": "Grype",
+   "cve_id": "GHSA-fpmh-frq8-7rj8",
+   "fixed_in": "1.20.2",
+   "package_info": {
+    "name": "github.com/klauspost/compress",
+    "version": "v1.18.0",
+    "type": "go-module",
+    "language": "go",
+    "purl": "pkg:golang/github.com/klauspost/compress@v1.18.0"
+   }
+  },
+  {
+   "file_path": "go.mod",
+   "line_start": 0,
+   "line_end": 0,
+   "severity": "high",
+   "category": "vulnerable-dependency",
+   "owasp_category": "A06",
+   "title": "Vulnerable Package: github.com/klauspost/compress",
+   "description": "**Vulnerability**: GHSA-259r-337f-4rfw\n\n**Package**: github.com/klauspost/compre",
+   "code_snippet": "github.com/klauspost/compress@v1.18.0",
+   "cwe": null,
+   "cvss_score": 7.5,
+   "detected_by": "Grype",
+   "cve_id": "GHSA-259r-337f-4rfw",
+   "fixed_in": "1.18.7",
+   "package_info": {
+    "name": "github.com/klauspost/compress",
+    "version": "v1.18.0",
+    "type": "go-module",
+    "language": "go",
+    "purl": "pkg:golang/github.com/klauspost/compress@v1.18.0"
+   }
+  },
+  {
+   "file_path": "go.mod",
+   "line_start": 0,
+   "line_end": 0,
+   "severity": "high",
+   "category": "vulnerable-dependency",
+   "owasp_category": "A06",
+   "title": "Vulnerable Package: golang.org/x/text",
+   "description": "**Vulnerability**: GO-2026-5970\n\n**Package**: golang.org/x/text vv0.3.5\n**Type**",
+   "code_snippet": "golang.org/x/text@v0.3.5",
+   "cwe": null,
+   "cvss_score": 7.5,
+   "detected_by": "Grype",
+   "cve_id": "GO-2026-5970",
+   "fixed_in": "0.39.0",
+   "package_info": {
+    "name": "golang.org/x/text",
+    "version": "v0.3.5",
+    "type": "go-module",
+    "language": "go",
+    "purl": "pkg:golang/golang.org/x/text@v0.3.5"
+   }
+  },
+  {
+   "file_path": "go.mod",
+   "line_start": 0,
+   "line_end": 0,
+   "severity": "high",
+   "category": "vulnerable-dependency",
+   "owasp_category": "A06",
+   "title": "Vulnerable Package: golang.org/x/text",
+   "description": "**Vulnerability**: GO-2026-6629\n\n**Package**: golang.org/x/text vv0.3.5\n**Type**",
+   "code_snippet": "golang.org/x/text@v0.3.5",
+   "cwe": null,
+   "cvss_score": 7.5,
+   "detected_by": "Grype",
+   "cve_id": "GO-2026-6629",
+   "fixed_in": "0.41.0",
+   "package_info": {
+    "name": "golang.org/x/text",
+    "version": "v0.3.5",
+    "type": "go-module",
+    "language": "go",
+    "purl": "pkg:golang/golang.org/x/text@v0.3.5"
+   }
+  }
+ ],
+ "osv_scanner": [
+  {
+   "id": "GO-2026-5841",
+   "title": "OOB read in github.com/klauspost/compress/s2",
+   "description": "Providing a specially crafted dictionary to s2.NewDict and using it to encode da",
+   "severity": "medium",
+   "package": "github.com/klauspost/compress",
+   "ecosystem": "Go",
+   "installed_version": "1.18.0",
+   "file_path": "go.mod",
+   "aliases": [
+    "CVE-2026-63209",
+    "GHSA-259r-337f-4rfw"
+   ],
+   "scanner": "osv-scanner",
+   "detected_by": "OSV-Scanner",
+   "category": "vulnerable-dependency",
+   "owasp_category": "A06",
+   "cve_id": "CVE-2026-63209",
+   "advisory_ids": [
+    "GO-2026-5841",
+    "CVE-2026-63209",
+    "GHSA-259r-337f-4rfw"
+   ],
+   "code_snippet": "github.com/klauspost/compress@1.18.0",
+   "line_start": 0,
+   "line_end": 0
+  },
+  {
+   "id": "GO-2026-6865",
+   "title": "Panic on two-block frames in github.com/klauspost/compress",
+   "description": "Panic on two-block frames in github.com/klauspost/compress",
+   "severity": "medium",
+   "package": "github.com/klauspost/compress",
+   "ecosystem": "Go",
+   "installed_version": "1.18.0",
+   "file_path": "go.mod",
+   "aliases": [
+    "CVE-2026-116591",
+    "GHSA-fpmh-frq8-7rj8"
+   ],
+   "scanner": "osv-scanner",
+   "detected_by": "OSV-Scanner",
+   "category": "vulnerable-dependency",
+   "owasp_category": "A06",
+   "cve_id": "CVE-2026-116591",
+   "advisory_ids": [
+    "GO-2026-6865",
+    "CVE-2026-116591",
+    "GHSA-fpmh-frq8-7rj8"
+   ],
+   "code_snippet": "github.com/klauspost/compress@1.18.0",
+   "line_start": 0,
+   "line_end": 0
+  },
+  {
+   "id": "GHSA-259r-337f-4rfw",
+   "title": "Compress/s2: Integer Overflow or Wraparound and Out-of-bounds Write in compress",
+   "description": "# Signed Integer Overflow in s2.NewDict\n\n## Summary\n\nA signed integer overflow v",
+   "severity": "high",
+   "package": "github.com/klauspost/compress",
+   "ecosystem": "Go",
+   "installed_version": "1.18.0",
+   "file_path": "go.mod",
+   "aliases": [
+    "CVE-2026-63209",
+    "GO-2026-5841"
+   ],
+   "scanner": "osv-scanner",
+   "detected_by": "OSV-Scanner",
+   "category": "vulnerable-dependency",
+   "owasp_category": "A06",
+   "cve_id": "CVE-2026-63209",
+   "advisory_ids": [
+    "GHSA-259r-337f-4rfw",
+    "CVE-2026-63209",
+    "GO-2026-5841"
+   ],
+   "code_snippet": "github.com/klauspost/compress@1.18.0",
+   "line_start": 0,
+   "line_end": 0
+  },
+  {
+   "id": "GHSA-fpmh-frq8-7rj8",
+   "title": "compress zstd: Panic on two-block frames",
+   "description": "### Summary\n\nA crafted ~27 KB two-block zstd frame makes DecodeAll and the strea",
+   "severity": "high",
+   "package": "github.com/klauspost/compress",
+   "ecosystem": "Go",
+   "installed_version": "1.18.0",
+   "file_path": "go.mod",
+   "aliases": [
+    "CVE-2026-116591",
+    "GO-2026-6865"
+   ],
+   "scanner": "osv-scanner",
+   "detected_by": "OSV-Scanner",
+   "category": "vulnerable-dependency",
+   "owasp_category": "A06",
+   "cve_id": "CVE-2026-116591",
+   "advisory_ids": [
+    "GHSA-fpmh-frq8-7rj8",
+    "CVE-2026-116591",
+    "GO-2026-6865"
+   ],
+   "code_snippet": "github.com/klauspost/compress@1.18.0",
+   "line_start": 0,
+   "line_end": 0
+  },
+  {
+   "id": "GO-2021-0113",
+   "title": "Out-of-bounds read in golang.org/x/text/language",
+   "description": "Due to improper index calculation, an incorrectly formatted language tag can cau",
+   "severity": "medium",
+   "package": "golang.org/x/text",
+   "ecosystem": "Go",
+   "installed_version": "0.3.5",
+   "file_path": "go.mod",
+   "aliases": [
+    "CVE-2021-38561",
+    "GHSA-ppp9-7jff-5vj2"
+   ],
+   "scanner": "osv-scanner",
+   "detected_by": "OSV-Scanner",
+   "category": "vulnerable-dependency",
+   "owasp_category": "A06",
+   "cve_id": "CVE-2021-38561",
+   "advisory_ids": [
+    "GO-2021-0113",
+    "CVE-2021-38561",
+    "GHSA-ppp9-7jff-5vj2"
+   ],
+   "code_snippet": "golang.org/x/text@0.3.5",
+   "line_start": 0,
+   "line_end": 0
+  },
+  {
+   "id": "GO-2022-1059",
+   "title": "Denial of service via crafted Accept-Language header in golang.org/x/text/language",
+   "description": "An attacker may cause a denial of service by crafting an Accept-Language header ",
+   "severity": "medium",
+   "package": "golang.org/x/text",
+   "ecosystem": "Go",
+   "installed_version": "0.3.5",
+   "file_path": "go.mod",
+   "aliases": [
+    "CVE-2022-32149",
+    "GHSA-69ch-w2m2-3vjp"
+   ],
+   "scanner": "osv-scanner",
+   "detected_by": "OSV-Scanner",
+   "category": "vulnerable-dependency",
+   "owasp_category": "A06",
+   "cve_id": "CVE-2022-32149",
+   "advisory_ids": [
+    "GO-2022-1059",
+    "CVE-2022-32149",
+    "GHSA-69ch-w2m2-3vjp"
+   ],
+   "code_snippet": "golang.org/x/text@0.3.5",
+   "line_start": 0,
+   "line_end": 0
+  },
+  {
+   "id": "GO-2026-5970",
+   "title": "Infinite loop on invalid input in golang.org/x/text",
+   "description": "A norm.Iter can enter an infinite loop when handling input containing invalid UT",
+   "severity": "medium",
+   "package": "golang.org/x/text",
+   "ecosystem": "Go",
+   "installed_version": "0.3.5",
+   "file_path": "go.mod",
+   "aliases": [
+    "CVE-2026-56852"
+   ],
+   "scanner": "osv-scanner",
+   "detected_by": "OSV-Scanner",
+   "category": "vulnerable-dependency",
+   "owasp_category": "A06",
+   "cve_id": "CVE-2026-56852",
+   "advisory_ids": [
+    "GO-2026-5970",
+    "CVE-2026-56852"
+   ],
+   "code_snippet": "golang.org/x/text@0.3.5",
+   "line_start": 0,
+   "line_end": 0
+  },
+  {
+   "id": "GO-2026-6629",
+   "title": "Panic parsing crafted input in x/text/secure/precis in golang.org/x/text",
+   "description": "The Nickname profile can panic with an out-of-bounds slice error when transformi",
+   "severity": "medium",
+   "package": "golang.org/x/text",
+   "ecosystem": "Go",
+   "installed_version": "0.3.5",
+   "file_path": "go.mod",
+   "aliases": [
+    "CVE-2026-56851",
+    "GHSA-gx9w-9qq8-m485"
+   ],
+   "scanner": "osv-scanner",
+   "detected_by": "OSV-Scanner",
+   "category": "vulnerable-dependency",
+   "owasp_category": "A06",
+   "cve_id": "CVE-2026-56851",
+   "advisory_ids": [
+    "GO-2026-6629",
+    "CVE-2026-56851",
+    "GHSA-gx9w-9qq8-m485"
+   ],
+   "code_snippet": "golang.org/x/text@0.3.5",
+   "line_start": 0,
+   "line_end": 0
+  },
+  {
+   "id": "GHSA-69ch-w2m2-3vjp",
+   "title": "golang.org/x/text/language Denial of service via crafted Accept-Language header",
+   "description": "The BCP 47 tag parser has quadratic time complexity due to inherent aspects of i",
+   "severity": "high",
+   "package": "golang.org/x/text",
+   "ecosystem": "Go",
+   "installed_version": "0.3.5",
+   "file_path": "go.mod",
+   "aliases": [
+    "CVE-2022-32149",
+    "GO-2022-1059"
+   ],
+   "scanner": "osv-scanner",
+   "detected_by": "OSV-Scanner",
+   "category": "vulnerable-dependency",
+   "owasp_category": "A06",
+   "cve_id": "CVE-2022-32149",
+   "advisory_ids": [
+    "GHSA-69ch-w2m2-3vjp",
+    "CVE-2022-32149",
+    "GO-2022-1059"
+   ],
+   "code_snippet": "golang.org/x/text@0.3.5",
+   "line_start": 0,
+   "line_end": 0
+  },
+  {
+   "id": "GHSA-ppp9-7jff-5vj2",
+   "title": "golang.org/x/text/language Out-of-bounds Read vulnerability",
+   "description": "golang.org/x/text/language in golang.org/x/text before 0.3.7 can panic with an o",
+   "severity": "high",
+   "package": "golang.org/x/text",
+   "ecosystem": "Go",
+   "installed_version": "0.3.5",
+   "file_path": "go.mod",
+   "aliases": [
+    "CVE-2021-38561",
+    "GO-2021-0113"
+   ],
+   "scanner": "osv-scanner",
+   "detected_by": "OSV-Scanner",
+   "category": "vulnerable-dependency",
+   "owasp_category": "A06",
+   "cve_id": "CVE-2021-38561",
+   "advisory_ids": [
+    "GHSA-ppp9-7jff-5vj2",
+    "CVE-2021-38561",
+    "GO-2021-0113"
+   ],
+   "code_snippet": "golang.org/x/text@0.3.5",
+   "line_start": 0,
+   "line_end": 0
+  },
+  {
+   "id": "GO-2026-4601",
+   "title": "Incorrect parsing of IPv6 host literals in net/url",
+   "description": "url.Parse insufficiently validated the host/authority component and accepted som",
+   "severity": "medium",
+   "package": "stdlib",
+   "ecosystem": "Go",
+   "installed_version": "1.24.99",
+   "file_path": "go.mod",
+   "aliases": [
+    "BIT-golang-2026-25679",
+    "CVE-2026-25679"
+   ],
+   "scanner": "osv-scanner",
+   "detected_by": "OSV-Scanner",
+   "category": "vulnerable-dependency",
+   "owasp_category": "A06",
+   "cve_id": "CVE-2026-25679",
+   "advisory_ids": [
+    "GO-2026-4601",
+    "BIT-golang-2026-25679",
+    "CVE-2026-25679"
+   ],
+   "code_snippet": "stdlib@1.24.99",
+   "line_start": 0,
+   "line_end": 0
+  },
+  {
+   "id": "GO-2026-4602",
+   "title": "FileInfo can escape from a Root in os",
+   "description": "On Unix platforms, when listing the contents of a directory using File.ReadDir o",
+   "severity": "medium",
+   "package": "stdlib",
+   "ecosystem": "Go",
+   "installed_version": "1.24.99",
+   "file_path": "go.mod",
+   "aliases": [
+    "BIT-golang-2026-27139",
+    "CVE-2026-27139"
+   ],
+   "scanner": "osv-scanner",
+   "detected_by": "OSV-Scanner",
+   "category": "vulnerable-dependency",
+   "owasp_category": "A06",
+   "cve_id": "CVE-2026-27139",
+   "advisory_ids": [
+    "GO-2026-4602",
+    "BIT-golang-2026-27139",
+    "CVE-2026-27139"
+   ],
+   "code_snippet": "stdlib@1.24.99",
+   "line_start": 0,
+   "line_end": 0
+  },
+  {
+   "id": "GO-2026-4603",
+   "title": "URLs in meta content attribute actions are not escaped in html/template",
+   "description": "Actions which insert URLs into the content attribute of HTML meta tags are not e",
+   "severity": "medium",
+   "package": "stdlib",
+   "ecosystem": "Go",
+   "installed_version": "1.24.99",
+   "file_path": "go.mod",
+   "aliases": [
+    "BIT-golang-2026-27142",
+    "CVE-2026-27142"
+   ],
+   "scanner": "osv-scanner",
+   "detected_by": "OSV-Scanner",
+   "category": "vulnerable-dependency",
+   "owasp_category": "A06",
+   "cve_id": "CVE-2026-27142",
+   "advisory_ids": [
+    "GO-2026-4603",
+    "BIT-golang-2026-27142",
+    "CVE-2026-27142"
+   ],
+   "code_snippet": "stdlib@1.24.99",
+   "line_start": 0,
+   "line_end": 0
+  }
+ ],
+ "snyk_raw": {
+  "displayTargetFile": "go.mod",
+  "vulnerabilities": [
+   {
+    "id": "SNYK-GOLANG-GOLANGORGXTEXTINTERNALLANGUAGE-2400718",
+    "packageName": "golang.org/x/text/internal/language",
+    "version": "0.3.5",
+    "identifiers": {
+     "CVE": [
+      "CVE-2021-38561"
+     ],
+     "CWE": [
+      "CWE-125"
+     ]
+    },
+    "severity": "high",
+    "title": "Out-of-bounds Read",
+    "fixedIn": [
+     "0.3.7"
+    ],
+    "cvssScore": 7.5
+   },
+   {
+    "id": "SNYK-GOLANG-GOLANGORGXTEXTINTERNALLANGUAGE-2400718",
+    "packageName": "golang.org/x/text/internal/language",
+    "version": "0.3.5",
+    "identifiers": {
+     "CVE": [
+      "CVE-2021-38561"
+     ],
+     "CWE": [
+      "CWE-125"
+     ]
+    },
+    "severity": "high",
+    "title": "Out-of-bounds Read",
+    "fixedIn": [
+     "0.3.7"
+    ],
+    "cvssScore": 7.5
+   },
+   {
+    "id": "SNYK-GOLANG-GOLANGORGXTEXTLANGUAGE-3043869",
+    "packageName": "golang.org/x/text/language",
+    "version": "0.3.5",
+    "identifiers": {
+     "CVE": [
+      "CVE-2022-32149"
+     ],
+     "CWE": [
+      "CWE-20"
+     ]
+    },
+    "severity": "medium",
+    "title": "Improper Input Validation",
+    "fixedIn": [
+     "0.3.8"
+    ],
+    "cvssScore": 5.3
+   }
+  ]
+ }
+}

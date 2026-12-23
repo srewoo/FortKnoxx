@@ -66,6 +66,7 @@ jobs:
           docker/install-scanner-binaries.sh "$HOME/bin"
           echo "$HOME/bin" >> "$GITHUB_PATH"
           npm install -g eslint@9 eslint-plugin-security@3
+          GOBIN="$HOME/bin" go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
 
       - name: Contract tests
         env:

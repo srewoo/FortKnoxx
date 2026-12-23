@@ -4,13 +4,73 @@ Open-source tool that performs static code analysis to identify security flaws
 Supports: Python, JavaScript, Go, Java, C#, Ruby, PHP, Kotlin, Dart, and more
 """
 
+import asyncio
 import json
 import logging
 import os
+import shutil
 import subprocess
 import tempfile
 
 logger = logging.getLogger(__name__)
+
+
+_SKIP_DIRS = frozenset({".git", ".horusec", "node_modules", "vendor", "venv", ".venv", "__pycache__"})
+# Horusec opens all files at once. A few thousand exhaust the threads a process
+# may have, and it dies with "failed to create new OS thread".
+_BATCH_FILES = 800
+_MAX_FILE_BYTES = 1_000_000  # bundled fonts, generated code; Semgrep has the same limit
+
+
+def _source_files(repo_path: str) -> list[str]:
+    """Regular files relative to the repository, without dependencies and huge files."""
+    found = []
+    for root, dirs, files in os.walk(repo_path):
+        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS)
+        for name in sorted(files):
+            path = os.path.join(root, name)
+            if not os.path.islink(path) and os.path.getsize(path) <= _MAX_FILE_BYTES:
+                found.append(os.path.relpath(path, repo_path))
+    return found
+
+
+def _batches(files: list[str]) -> list[list[str]]:
+    return [files[n : n + _BATCH_FILES] for n in range(0, len(files), _BATCH_FILES)]
+
+
+def _error_text(result: subprocess.CompletedProcess) -> str:
+    """The reason for a crash, without the routine log lines ("Config file not found")."""
+    lines = (result.stderr or result.stdout).splitlines()
+    return "\n".join(line for line in lines if line.strip() and "level=" not in line)[-300:]
+
+
+def _run_batch(repo_path: str, files: list[str]) -> list[dict]:
+    """Analyse a copy of ``files``: Horusec writes a .horusec folder into the project it scans."""
+    with tempfile.TemporaryDirectory(prefix="fkx-horusec-") as work:
+        project = os.path.join(work, "project")
+        for name in files:
+            target = os.path.join(project, name)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            shutil.copyfile(os.path.join(repo_path, name), target)
+        # Horusec only accepts an output path ending in .json.
+        report = os.path.join(work, "report.json")
+        cmd = [
+            "horusec",
+            "start",
+            "-p",
+            project,
+            "-o",
+            "json",
+            "-O",
+            report,
+            "--disable-docker",
+            "--enable-git-history=false",
+        ]
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+        if not os.path.exists(report):
+            raise RuntimeError(f"Horusec wrote no report (rc {result.returncode}): {_error_text(result)}")
+        with open(report) as handle:
+            return json.load(handle).get("analysisVulnerabilities") or []
 
 
 async def scan(repo_path: str) -> list[dict]:
@@ -31,33 +91,15 @@ async def scan(repo_path: str) -> list[dict]:
     try:
         # Check if horusec is installed
         if not _is_horusec_installed():
-            logger.warning("Horusec not found, skipping scan. Install: curl -fsSL https://raw.githubusercontent.com/ZupIT/horusec/main/deployments/scripts/install.sh | bash")
+            logger.warning(
+                "Horusec not found, skipping scan. Install: curl -fsSL https://raw.githubusercontent.com/ZupIT/horusec/main/deployments/scripts/install.sh | bash"
+            )
             return []
 
-        # Horusec only accepts an output path ending in .json; the old
-        # "-O /dev/stdout" was a usage error on every run, so it never reported.
-        with tempfile.TemporaryDirectory(prefix="fkx-horusec-") as out_dir:
-            out_file = os.path.join(out_dir, "report.json")
-            cmd = [
-                "horusec", "start",
-                "-p", repo_path,
-                "-o", "json",
-                "-O", out_file,
-                "--disable-docker",  # Run without Docker for speed
-                "-i", ".git,node_modules,vendor,venv,.venv,__pycache__",
-                "--enable-git-history=false",
-            ]
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
-            if not os.path.exists(out_file):
-                raise RuntimeError(f"Horusec wrote no report (rc {result.returncode}): "
-                                   f"{(result.stderr or result.stdout)[-300:]}")
-            with open(out_file) as fh:
-                data = json.load(fh)
-
         issues = []
-
-        # Parse analysis results
-        analysis_vulns = data.get("analysisVulnerabilities", [])
+        analysis_vulns = []
+        for files in _batches(_source_files(repo_path)):
+            analysis_vulns += await asyncio.to_thread(_run_batch, repo_path, files)
 
         for vuln_wrapper in analysis_vulns:
             vuln = vuln_wrapper.get("vulnerabilities", {})
@@ -102,12 +144,7 @@ async def scan(repo_path: str) -> list[dict]:
 def _is_horusec_installed() -> bool:
     """Check if Horusec is installed"""
     try:
-        result = subprocess.run(
-            ["horusec", "version"],
-            capture_output=True,
-            text=True,
-            timeout=10
-        )
+        result = subprocess.run(["horusec", "version"], capture_output=True, text=True, timeout=10)
         return result.returncode == 0
     except Exception:
         return False
@@ -121,7 +158,7 @@ def _map_severity(severity: str) -> str:
         "MEDIUM": "medium",
         "LOW": "low",
         "INFO": "low",
-        "UNKNOWN": "medium"
+        "UNKNOWN": "medium",
     }
     return mapping.get(severity.upper(), "medium")
 
@@ -168,7 +205,8 @@ def _extract_cwe(vuln: dict) -> str:
 
     # Look for CWE pattern in details
     import re
-    cwe_match = re.search(r'CWE-(\d+)', details, re.IGNORECASE)
+
+    cwe_match = re.search(r"CWE-(\d+)", details, re.IGNORECASE)
     if cwe_match:
         return f"CWE-{cwe_match.group(1)}"
 

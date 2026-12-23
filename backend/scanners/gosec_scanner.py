@@ -8,6 +8,8 @@ import logging
 import os
 import subprocess
 
+from scanners.problems import scan_problem
+
 logger = logging.getLogger(__name__)
 
 
@@ -39,7 +41,6 @@ async def scan(repo_path: str) -> list[dict]:
         cmd = [
             "gosec",
             "-fmt=json",
-            "-quiet",
             "-exclude-generated",
             "./..."
         ]
@@ -55,19 +56,22 @@ async def scan(repo_path: str) -> list[dict]:
         # Exit 1 means issues found. No JSON plus stderr is a crash (e.g. gosec built
         # against a different Go toolchain: "package ... without types"); raise so
         # the scan records a failed scanner instead of a clean Go result.
+        # It always writes a report (with -quiet it would hide packages it can't compile).
         if not result.stdout.strip():
-            if result.stderr.strip():
-                raise RuntimeError(f"gosec failed (rc {result.returncode}): {result.stderr.strip()[:300]}")
-            return []
+            raise RuntimeError(f"gosec failed (rc {result.returncode}): {result.stderr.strip()[-300:]}")
 
         try:
             data = json.loads(result.stdout)
         except json.JSONDecodeError:
-            logger.warning("Failed to parse Gosec output")
-            return []
+            raise RuntimeError(f"gosec output was not JSON: {result.stdout[:200]!r}") from None
+
+        # "" and "-" hold notes about the build as a whole
+        broken = [path for path in data.get("Golang errors") or {} if path not in ("", "-")]
+        if broken:
+            scan_problem(f"gosec could not compile {len(broken)} files, e.g. {os.path.relpath(broken[0], repo_path)}")
 
         issues = []
-        for finding in data.get("Issues", []):
+        for finding in data.get("Issues") or []:
             severity = _map_gosec_severity(finding.get("severity", "MEDIUM"))
 
             # Extract code snippet

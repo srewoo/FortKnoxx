@@ -136,6 +136,7 @@ def plan_transition(
 
     event = {
         "finding_id": finding.get("id"),
+        "repo_id": finding.get("repo_id"),
         "from": current.value,
         "to": target.value,
         "actor": actor,

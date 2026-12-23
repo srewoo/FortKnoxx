@@ -3,34 +3,56 @@ pip-audit Scanner - Python Package Vulnerability Auditing
 License: Apache-2.0 (Free, Open Source)
 Installation: pip install pip-audit
 
-Features:
-- Audits Python packages for known vulnerabilities
-- Uses PyPI Advisory Database
-- OSV database integration
-- Provides fix suggestions
-- Multiple output formats
+To resolve versions, pip-audit installs packages, and that runs code the scanned
+repository chooses (setup.py, build back ends, its own package index). So only
+requirements with an exact version are checked, copied into a file of our own.
 """
 
 import asyncio
-import json
 import logging
-import os
+import re
 import shutil
 import subprocess
+import tempfile
+import tomllib
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List
+
+from scanners.problems import cap, json_of, scan_problem
 
 logger = logging.getLogger(__name__)
+
+_PINNED = re.compile(r"^([A-Za-z0-9][\w.-]*)(?:\[[^\]]*\])?\s*===?\s*([\w.!+-]+)\s*(?:[;#\\].*|--hash.*)?$")
+_REQUIREMENT = re.compile(r"^[A-Za-z0-9][\w.-]*\s*(\[|[<>=!~;@#]|$)")
+
+
+def split_pinned(lines: List[str]) -> tuple[List[str], int]:
+    """``(name==version of the pinned ones, how many have no exact version)``."""
+    pinned: Dict[str, str] = {}
+    others = 0
+    for line in (raw.strip() for raw in lines):
+        if match := _PINNED.match(line):
+            # pip-audit refuses a package that is listed twice
+            pinned.setdefault(
+                re.sub(r"[-_.]+", "-", match.group(1)).lower(), f"{match.group(1)}=={match.group(2)}"
+            )
+        elif _REQUIREMENT.match(line):
+            others += 1
+    return list(pinned.values()), others
+
+
+def _requirements_of(path: Path) -> List[str]:
+    text = path.read_text(encoding="utf-8", errors="replace")
+    if path.name != "pyproject.toml":
+        return text.splitlines()
+    return list((tomllib.loads(text).get("project") or {}).get("dependencies") or [])
 
 
 class PipAuditScanner:
     """
     pip-audit scanner for Python package vulnerability detection.
 
-    Checks installed packages and requirements files against:
-    - PyPI Advisory Database
-    - OSV (Open Source Vulnerabilities) database
-    - GitHub Advisory Database
+    Checks pinned requirements against the PyPI Advisory Database and OSV.
     """
 
     def __init__(self):
@@ -41,121 +63,46 @@ class PipAuditScanner:
         return self.tool_path is not None
 
     async def scan(self, repo_path: str) -> List[Dict]:
-        """
-        Run pip-audit on Python projects in the repository.
-
-        Args:
-            repo_path: Path to the repository
-
-        Returns:
-            List of vulnerabilities found
-        """
+        """Run pip-audit on the requirement files of the repository."""
         if not await self.is_available():
             logger.warning("pip-audit not available, skipping scan")
             return []
 
-        results = []
+        repo = Path(repo_path)
+        patterns = ("requirements*.txt", "requirements/*.txt", "pyproject.toml")
+        files = sorted({path for pattern in patterns for path in repo.rglob(pattern)})
+        results: List[Dict] = []
+        unpinned = 0
+        for path in cap(files, 45, "pip-audit"):
+            try:
+                pinned, others = split_pinned(_requirements_of(path))
+                unpinned += others
+                if pinned:
+                    results += self._parse_results(
+                        await asyncio.to_thread(self._audit, pinned), path, repo_path
+                    )
+            except subprocess.TimeoutExpired:
+                scan_problem(f"pip-audit timed out for {path.relative_to(repo)}")
+            except (OSError, ValueError) as e:
+                scan_problem(f"pip-audit error for {path.relative_to(repo)}: {e}")
+        if unpinned:
+            scan_problem(f"pip-audit did not check {unpinned} requirements that have no exact version")
+        return results
 
-        try:
-            repo = Path(repo_path)
-
-            # Find requirements files
-            requirements_files = list(repo.rglob("requirements*.txt"))
-            requirements_files.extend(repo.rglob("requirements/*.txt"))
-
-            # Find pyproject.toml files
-            pyproject_files = list(repo.rglob("pyproject.toml"))
-
-            # Find Pipfile.lock files
-            pipfile_locks = list(repo.rglob("Pipfile.lock"))
-
-            # Scan requirements.txt files
-            for req_file in requirements_files[:10]:  # Limit to 10 files
-                file_results = await self._scan_requirements(req_file, repo_path)
-                results.extend(file_results)
-
-            # Scan pyproject.toml files
-            for pyproject in pyproject_files[:5]:
-                file_results = await self._scan_pyproject(pyproject, repo_path)
-                results.extend(file_results)
-
-            return results
-
-        except Exception as e:
-            logger.error(f"pip-audit scan error: {str(e)}")
-            return []
-
-    async def _scan_requirements(self, req_file: Path, repo_path: str) -> List[Dict]:
-        """Scan a requirements.txt file"""
-        try:
+    def _audit(self, pinned: List[str]) -> Dict:
+        with tempfile.TemporaryDirectory(prefix="fkx-pip-audit-") as work:
+            requirements = Path(work) / "requirements.txt"
+            requirements.write_text("\n".join(pinned) + "\n", encoding="utf-8")
             cmd = [
                 self.tool_path,
-                "--requirement", str(req_file),
+                "--requirement", str(requirements),
+                "--no-deps", "--disable-pip",
                 "--format", "json",
-                "--strict",  # Fail on any vulnerability
-                "--progress-spinner", "off"
-            ]
-
-            result = await asyncio.to_thread(
-                subprocess.run,
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=300
-            )
-
-            # pip-audit outputs to stdout even with vulnerabilities found
-            output = result.stdout or result.stderr
-            if output:
-                try:
-                    data = json.loads(output)
-                    return self._parse_results(data, req_file, repo_path)
-                except json.JSONDecodeError:
-                    # Try to parse line-by-line for error messages
-                    return self._parse_error_output(output, req_file, repo_path)
-
-            return []
-
-        except subprocess.TimeoutExpired:
-            logger.warning(f"pip-audit timed out for {req_file}")
-            return []
-        except Exception as e:
-            logger.debug(f"pip-audit error for {req_file}: {str(e)}")
-            return []
-
-    async def _scan_pyproject(self, pyproject_file: Path, repo_path: str) -> List[Dict]:
-        """Scan a pyproject.toml file"""
-        try:
-            # Check if it's a Poetry or standard pyproject.toml
-            cmd = [
-                self.tool_path,
-                "--format", "json",
-                "--progress-spinner", "off"
-            ]
-
-            # Run in the directory containing pyproject.toml
-            result = await asyncio.to_thread(
-                subprocess.run,
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=300,
-                cwd=str(pyproject_file.parent)
-            )
-
-            output = result.stdout or result.stderr
-            if output:
-                try:
-                    data = json.loads(output)
-                    return self._parse_results(data, pyproject_file, repo_path)
-                except json.JSONDecodeError:
-                    return []
-
-            return []
-
-        except Exception as e:
-            logger.debug(f"pip-audit error for {pyproject_file}: {str(e)}")
-            return []
+                "--progress-spinner", "off",
+            ]  # fmt: skip
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=300, cwd=work)
+        # Exit 1 means vulnerabilities were found.
+        return json_of(result, "pip-audit", ok=(0, 1)) or {}
 
     def _parse_results(self, data: Dict, source_file: Path, repo_path: str) -> List[Dict]:
         """Parse pip-audit JSON output"""
@@ -164,7 +111,7 @@ class PipAuditScanner:
         # Get relative path
         file_path = str(source_file)
         if file_path.startswith(repo_path):
-            file_path = file_path[len(repo_path):].lstrip("/")
+            file_path = file_path[len(repo_path) :].lstrip("/")
 
         dependencies = data.get("dependencies", [])
         for dep in dependencies:
@@ -197,32 +144,6 @@ class PipAuditScanner:
 
         return results
 
-    def _parse_error_output(self, output: str, source_file: Path, repo_path: str) -> List[Dict]:
-        """Parse non-JSON error output"""
-        results = []
-
-        file_path = str(source_file)
-        if file_path.startswith(repo_path):
-            file_path = file_path[len(repo_path):].lstrip("/")
-
-        # Look for vulnerability lines
-        for line in output.split("\n"):
-            if "GHSA-" in line or "CVE-" in line or "PYSEC-" in line:
-                results.append({
-                    "file_path": file_path,
-                    "line_start": 0,
-                    "line_end": 0,
-                    "severity": "high",
-                    "category": "vulnerable-dependency",
-                    "owasp_category": "A06",
-                    "title": "Vulnerable Package Detected",
-                    "description": line.strip(),
-                    "code_snippet": "",
-                    "detected_by": "pip-audit",
-                })
-
-        return results
-
     def _determine_severity(self, vuln: Dict) -> str:
         """Determine severity from vulnerability data"""
         vuln_id = vuln.get("id", "").upper()
@@ -250,15 +171,10 @@ class PipAuditScanner:
         """Generate a summary of the audit"""
         summary = {
             "total_vulnerabilities": len(findings),
-            "by_severity": {
-                "critical": 0,
-                "high": 0,
-                "medium": 0,
-                "low": 0
-            },
+            "by_severity": {"critical": 0, "high": 0, "medium": 0, "low": 0},
             "affected_packages": set(),
             "fixable_vulnerabilities": 0,
-            "audit_score": 100
+            "audit_score": 100,
         }
 
         for finding in findings:
@@ -276,10 +192,10 @@ class PipAuditScanner:
 
         # Calculate audit score
         deductions = (
-            summary["by_severity"]["critical"] * 25 +
-            summary["by_severity"]["high"] * 15 +
-            summary["by_severity"]["medium"] * 5 +
-            summary["by_severity"]["low"] * 1
+            summary["by_severity"]["critical"] * 25
+            + summary["by_severity"]["high"] * 15
+            + summary["by_severity"]["medium"] * 5
+            + summary["by_severity"]["low"] * 1
         )
 
         summary["audit_score"] = max(0, 100 - deductions)

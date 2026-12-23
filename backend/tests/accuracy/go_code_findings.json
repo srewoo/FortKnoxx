@@ -1,0 +1,578 @@
+[
+{
+"file": "web/ssrf_request_bad.go",
+"line": 8,
+"end_line": 8,
+"scanner": "gosec",
+"cwe": "CWE-918",
+"rule_id": "G704"
+},
+{
+"file": "web/ssrf_request_bad.go",
+"line": 12,
+"end_line": 12,
+"scanner": "gosec",
+"cwe": "CWE-918",
+"rule_id": "G704"
+},
+{
+"file": "store/sql_sprintf_int_good.go",
+"line": 16,
+"end_line": 16,
+"scanner": "gosec",
+"cwe": "CWE-89",
+"rule_id": "G701"
+},
+{
+"file": "store/sql_sprintf_bad.go",
+"line": 11,
+"end_line": 11,
+"scanner": "gosec",
+"cwe": "CWE-89",
+"rule_id": "G701"
+},
+{
+"file": "store/sql_order_switch_bad.go",
+"line": 13,
+"end_line": 13,
+"scanner": "gosec",
+"cwe": "CWE-89",
+"rule_id": "G701"
+},
+{
+"file": "store/sql_concat_bad.go",
+"line": 9,
+"end_line": 9,
+"scanner": "gosec",
+"cwe": "CWE-89",
+"rule_id": "G701"
+},
+{
+"file": "store/sql_helper_bad.go",
+"line": 12,
+"end_line": 12,
+"scanner": "gosec",
+"cwe": "CWE-89",
+"rule_id": "G701"
+},
+{
+"file": "files/path_join_bad.go",
+"line": 10,
+"end_line": 10,
+"scanner": "gosec",
+"cwe": "CWE-22",
+"rule_id": "G703"
+},
+{
+"file": "files/path_guard_good.go",
+"line": 15,
+"end_line": 15,
+"scanner": "gosec",
+"cwe": "CWE-22",
+"rule_id": "G703"
+},
+{
+"file": "files/path_create_bad.go",
+"line": 10,
+"end_line": 10,
+"scanner": "gosec",
+"cwe": "CWE-22",
+"rule_id": "G703"
+},
+{
+"file": "files/path_servefile_bad.go",
+"line": 8,
+"end_line": 8,
+"scanner": "gosec",
+"cwe": "CWE-22",
+"rule_id": "G703"
+},
+{
+"file": "tools/cmd_shell_bad.go",
+"line": 10,
+"end_line": 10,
+"scanner": "gosec",
+"cwe": "CWE-78",
+"rule_id": "G702"
+},
+{
+"file": "tools/cmd_regexp_good.go",
+"line": 16,
+"end_line": 16,
+"scanner": "gosec",
+"cwe": "CWE-78",
+"rule_id": "G702"
+},
+{
+"file": "tools/cmd_program_bad.go",
+"line": 10,
+"end_line": 10,
+"scanner": "gosec",
+"cwe": "CWE-78",
+"rule_id": "G702"
+},
+{
+"file": "tools/cmd_int_good.go",
+"line": 14,
+"end_line": 14,
+"scanner": "gosec",
+"cwe": "CWE-78",
+"rule_id": "G702"
+},
+{
+"file": "web/xss_fprintf_bad.go",
+"line": 9,
+"end_line": 9,
+"scanner": "gosec",
+"cwe": "CWE-79",
+"rule_id": "G705"
+},
+{
+"file": "tools/cmd_shell_bad.go",
+"line": 11,
+"end_line": 11,
+"scanner": "gosec",
+"cwe": "CWE-79",
+"rule_id": "G705"
+},
+{
+"file": "files/path_join_bad.go",
+"line": 12,
+"end_line": 12,
+"scanner": "gosec",
+"cwe": "CWE-79",
+"rule_id": "G705"
+},
+{
+"file": "files/path_base_good.go",
+"line": 13,
+"end_line": 13,
+"scanner": "gosec",
+"cwe": "CWE-79",
+"rule_id": "G705"
+},
+{
+"file": "web/xss_template_good.go",
+"line": 9,
+"end_line": 9,
+"scanner": "gosec",
+"cwe": "CWE-79",
+"rule_id": "G203"
+},
+{
+"file": "web/xss_template_bad.go",
+"line": 9,
+"end_line": 9,
+"scanner": "gosec",
+"cwe": "CWE-79",
+"rule_id": "G203"
+},
+{
+"file": "tools/cmd_program_bad.go",
+"line": 10,
+"end_line": 10,
+"scanner": "gosec",
+"cwe": "CWE-78",
+"rule_id": "G204"
+},
+{
+"file": "tools/cmd_shell_bad.go",
+"line": 10,
+"end_line": 10,
+"scanner": "gosec",
+"cwe": "CWE-78",
+"rule_id": "G204"
+},
+{
+"file": "tools/cmd_regexp_good.go",
+"line": 16,
+"end_line": 16,
+"scanner": "gosec",
+"cwe": "CWE-78",
+"rule_id": "G204"
+},
+{
+"file": "tools/cmd_int_good.go",
+"line": 14,
+"end_line": 14,
+"scanner": "gosec",
+"cwe": "CWE-78",
+"rule_id": "G204"
+},
+{
+"file": "api/gin_cmd_bad.go",
+"line": 9,
+"end_line": 9,
+"scanner": "gosec",
+"cwe": "CWE-78",
+"rule_id": "G204"
+},
+{
+"file": "files/path_guard_good.go",
+"line": 15,
+"end_line": 15,
+"scanner": "gosec",
+"cwe": "CWE-22",
+"rule_id": "G304"
+},
+{
+"file": "files/path_create_bad.go",
+"line": 10,
+"end_line": 10,
+"scanner": "gosec",
+"cwe": "CWE-22",
+"rule_id": "G304"
+},
+{
+"file": "files/path_base_good.go",
+"line": 11,
+"end_line": 11,
+"scanner": "gosec",
+"cwe": "CWE-22",
+"rule_id": "G304"
+},
+{
+"file": "api/gin_bind_bad.go",
+"line": 16,
+"end_line": 16,
+"scanner": "semgrep",
+"cwe": "CWE-89",
+"rule_id": "go.lang.security.audit.database.string-formatted-query.string-formatted-query"
+},
+{
+"file": "api/gin_sql_bad.go",
+"line": 9,
+"end_line": 9,
+"scanner": "semgrep",
+"cwe": "CWE-89",
+"rule_id": "go.lang.security.audit.database.string-formatted-query.string-formatted-query"
+},
+{
+"file": "store/sql_builder_bad.go",
+"line": 12,
+"end_line": 12,
+"scanner": "semgrep",
+"cwe": "CWE-89",
+"rule_id": "go.lang.security.injection.tainted-sql-string.tainted-sql-string"
+},
+{
+"file": "store/sql_concat_bad.go",
+"line": 9,
+"end_line": 9,
+"scanner": "semgrep",
+"cwe": "CWE-89",
+"rule_id": "go.lang.security.audit.database.string-formatted-query.string-formatted-query"
+},
+{
+"file": "store/sql_concat_bad.go",
+"line": 9,
+"end_line": 9,
+"scanner": "semgrep",
+"cwe": "CWE-89",
+"rule_id": "go.lang.security.injection.tainted-sql-string.tainted-sql-string"
+},
+{
+"file": "store/sql_helper_good.go",
+"line": 15,
+"end_line": 15,
+"scanner": "semgrep",
+"cwe": "CWE-89",
+"rule_id": "go.lang.security.audit.database.string-formatted-query.string-formatted-query"
+},
+{
+"file": "store/sql_helper_good.go",
+"line": 15,
+"end_line": 15,
+"scanner": "semgrep",
+"cwe": "CWE-89",
+"rule_id": "go.lang.security.injection.tainted-sql-string.tainted-sql-string"
+},
+{
+"file": "store/sql_loop_const_good.go",
+"line": 9,
+"end_line": 9,
+"scanner": "semgrep",
+"cwe": "CWE-89",
+"rule_id": "go.lang.security.audit.database.string-formatted-query.string-formatted-query"
+},
+{
+"file": "store/sql_order_switch_bad.go",
+"line": 13,
+"end_line": 13,
+"scanner": "semgrep",
+"cwe": "CWE-89",
+"rule_id": "go.lang.security.audit.database.string-formatted-query.string-formatted-query"
+},
+{
+"file": "store/sql_order_switch_bad.go",
+"line": 13,
+"end_line": 13,
+"scanner": "semgrep",
+"cwe": "CWE-89",
+"rule_id": "go.lang.security.injection.tainted-sql-string.tainted-sql-string"
+},
+{
+"file": "store/sql_placeholders_good.go",
+"line": 16,
+"end_line": 16,
+"scanner": "semgrep",
+"cwe": "CWE-89",
+"rule_id": "go.lang.security.injection.tainted-sql-string.tainted-sql-string"
+},
+{
+"file": "store/sql_sprintf_bad.go",
+"line": 9,
+"end_line": 9,
+"scanner": "semgrep",
+"cwe": "CWE-89",
+"rule_id": "go.lang.security.audit.database.string-formatted-query.string-formatted-query"
+},
+{
+"file": "store/sql_sprintf_bad.go",
+"line": 9,
+"end_line": 9,
+"scanner": "semgrep",
+"cwe": "CWE-89",
+"rule_id": "go.lang.security.injection.tainted-sql-string.tainted-sql-string"
+},
+{
+"file": "store/sql_sprintf_int_good.go",
+"line": 14,
+"end_line": 14,
+"scanner": "semgrep",
+"cwe": "CWE-89",
+"rule_id": "go.lang.security.audit.database.string-formatted-query.string-formatted-query"
+},
+{
+"file": "web/xss_fprintf_bad.go",
+"line": 9,
+"end_line": 9,
+"scanner": "semgrep",
+"cwe": "CWE-79",
+"rule_id": "go.lang.security.injection.raw-html-format.raw-html-format"
+},
+{
+"file": "web/xss_template_bad.go",
+"line": 9,
+"end_line": 9,
+"scanner": "semgrep",
+"cwe": "CWE-79",
+"rule_id": "go.lang.security.audit.net.formatted-template-string.formatted-template-string"
+},
+{
+"file": "web/xss_template_bad.go",
+"line": 9,
+"end_line": 9,
+"scanner": "semgrep",
+"cwe": "CWE-79",
+"rule_id": "go.lang.security.injection.raw-html-format.raw-html-format"
+},
+{
+"file": "web/xss_template_good.go",
+"line": 9,
+"end_line": 9,
+"scanner": "semgrep",
+"cwe": "CWE-79",
+"rule_id": "go.lang.security.audit.net.formatted-template-string.formatted-template-string"
+},
+{
+"file": "web/xss_template_good.go",
+"line": 9,
+"end_line": 9,
+"scanner": "semgrep",
+"cwe": "CWE-79",
+"rule_id": "go.lang.security.injection.raw-html-format.raw-html-format"
+},
+{
+"file": "api/gin_cmd_bad.go",
+"line": 9,
+"end_line": 9,
+"scanner": "semgrep",
+"cwe": "CWE-78",
+"rule_id": "rules.fortknoxx.fortknoxx-go-command-injection"
+},
+{
+"file": "api/gin_path_bad.go",
+"line": 9,
+"end_line": 9,
+"scanner": "semgrep",
+"cwe": "CWE-22",
+"rule_id": "rules.fortknoxx.fortknoxx-go-path-traversal"
+},
+{
+"file": "api/gin_redirect_bad.go",
+"line": 8,
+"end_line": 8,
+"scanner": "semgrep",
+"cwe": "CWE-601",
+"rule_id": "rules.fortknoxx.fortknoxx-go-open-redirect"
+},
+{
+"file": "api/gin_sql_bad.go",
+"line": 9,
+"end_line": 9,
+"scanner": "semgrep",
+"cwe": "CWE-89",
+"rule_id": "rules.fortknoxx.fortknoxx-go-sql-injection"
+},
+{
+"file": "api/gin_ssrf_bad.go",
+"line": 9,
+"end_line": 9,
+"scanner": "semgrep",
+"cwe": "CWE-918",
+"rule_id": "rules.fortknoxx.fortknoxx-go-ssrf"
+},
+{
+"file": "api/gin_ssrf_good.go",
+"line": 10,
+"end_line": 10,
+"scanner": "semgrep",
+"cwe": "CWE-918",
+"rule_id": "rules.fortknoxx.fortknoxx-go-ssrf"
+},
+{
+"file": "files/path_base_removeall_bad.go",
+"line": 11,
+"end_line": 11,
+"scanner": "semgrep",
+"cwe": "CWE-22",
+"rule_id": "rules.fortknoxx.fortknoxx-go-directory-traversal"
+},
+{
+"file": "files/path_create_bad.go",
+"line": 10,
+"end_line": 10,
+"scanner": "semgrep",
+"cwe": "CWE-22",
+"rule_id": "rules.fortknoxx.fortknoxx-go-path-traversal"
+},
+{
+"file": "files/path_guard_good.go",
+"line": 15,
+"end_line": 15,
+"scanner": "semgrep",
+"cwe": "CWE-22",
+"rule_id": "rules.fortknoxx.fortknoxx-go-path-traversal"
+},
+{
+"file": "files/path_join_bad.go",
+"line": 10,
+"end_line": 10,
+"scanner": "semgrep",
+"cwe": "CWE-22",
+"rule_id": "rules.fortknoxx.fortknoxx-go-path-traversal"
+},
+{
+"file": "files/path_servefile_bad.go",
+"line": 8,
+"end_line": 8,
+"scanner": "semgrep",
+"cwe": "CWE-22",
+"rule_id": "rules.fortknoxx.fortknoxx-go-path-traversal"
+},
+{
+"file": "store/sql_concat_bad.go",
+"line": 9,
+"end_line": 9,
+"scanner": "semgrep",
+"cwe": "CWE-89",
+"rule_id": "rules.fortknoxx.fortknoxx-go-sql-injection"
+},
+{
+"file": "store/sql_helper_bad.go",
+"line": 12,
+"end_line": 12,
+"scanner": "semgrep",
+"cwe": "CWE-89",
+"rule_id": "rules.fortknoxx.fortknoxx-go-sql-injection"
+},
+{
+"file": "store/sql_helper_good.go",
+"line": 15,
+"end_line": 15,
+"scanner": "semgrep",
+"cwe": "CWE-89",
+"rule_id": "rules.fortknoxx.fortknoxx-go-sql-injection"
+},
+{
+"file": "store/sql_order_switch_bad.go",
+"line": 13,
+"end_line": 13,
+"scanner": "semgrep",
+"cwe": "CWE-89",
+"rule_id": "rules.fortknoxx.fortknoxx-go-sql-injection"
+},
+{
+"file": "store/sql_placeholders_good.go",
+"line": 16,
+"end_line": 16,
+"scanner": "semgrep",
+"cwe": "CWE-89",
+"rule_id": "rules.fortknoxx.fortknoxx-go-sql-injection"
+},
+{
+"file": "store/sql_sprintf_bad.go",
+"line": 11,
+"end_line": 11,
+"scanner": "semgrep",
+"cwe": "CWE-89",
+"rule_id": "rules.fortknoxx.fortknoxx-go-sql-injection"
+},
+{
+"file": "tools/cmd_allowlist_good.go",
+"line": 15,
+"end_line": 15,
+"scanner": "semgrep",
+"cwe": "CWE-78",
+"rule_id": "rules.fortknoxx.fortknoxx-go-command-injection"
+},
+{
+"file": "tools/cmd_args_added_bad.go",
+"line": 10,
+"end_line": 10,
+"scanner": "semgrep",
+"cwe": "CWE-78",
+"rule_id": "rules.fortknoxx.fortknoxx-go-command-injection"
+},
+{
+"file": "tools/cmd_program_bad.go",
+"line": 10,
+"end_line": 10,
+"scanner": "semgrep",
+"cwe": "CWE-78",
+"rule_id": "rules.fortknoxx.fortknoxx-go-command-injection"
+},
+{
+"file": "tools/cmd_regexp_good.go",
+"line": 16,
+"end_line": 16,
+"scanner": "semgrep",
+"cwe": "CWE-78",
+"rule_id": "rules.fortknoxx.fortknoxx-go-command-injection"
+},
+{
+"file": "tools/cmd_shell_bad.go",
+"line": 10,
+"end_line": 10,
+"scanner": "semgrep",
+"cwe": "CWE-78",
+"rule_id": "rules.fortknoxx.fortknoxx-go-command-injection"
+},
+{
+"file": "web/ssrf_request_bad.go",
+"line": 8,
+"end_line": 8,
+"scanner": "semgrep",
+"cwe": "CWE-918",
+"rule_id": "rules.fortknoxx.fortknoxx-go-ssrf"
+},
+{
+"file": "web/xss_attr_bad.go",
+"line": 10,
+"end_line": 10,
+"scanner": "semgrep",
+"cwe": "CWE-79",
+"rule_id": "rules.fortknoxx.fortknoxx-go-xss-link"
+}
+]

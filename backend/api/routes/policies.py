@@ -50,7 +50,10 @@ async def get_release_gate(scan_id: str, db=Depends(deps.get_db)) -> dict[str, A
             policy["fail_on_severities"] = list(policy["fail_on_severities"])
         except UnknownProfileError:
             policy = {}  # profile removed since the scan ran: fall back to the default gate
-    findings = await db.vulnerabilities.find({"scan_id": scan_id, **CONFIRMED_QUERY}, {"_id": 0}).to_list(
+    # Also read what a person dismissed (reported as exempted) and what only an
+    # LLM demoted: a model's opinion must not open the gate.
+    considered = {"$or": [CONFIRMED_QUERY, {"triage_status": "false_positive"}, {"review_source": "llm"}]}
+    findings = await db.vulnerabilities.find({"scan_id": scan_id, **considered}, {"_id": 0}).to_list(
         _GATE_FINDINGS_CAP
     )
     return evaluate_gate(scan, findings, policy, access=await access_changes(db, scan))

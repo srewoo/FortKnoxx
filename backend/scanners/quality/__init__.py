@@ -1,13 +1,12 @@
 # Quality Scanners Package
 # These scanners focus on code quality, standards, and best practices
 
-from .pylint_scanner import PylintScanner
+from . import pydeps_scanner, sqlfluff_scanner
 from .flake8_scanner import Flake8Scanner
+from .hadolint_scanner import HadolintScanner
+from .pylint_scanner import PylintScanner
 from .radon_scanner import RadonScanner
 from .shellcheck_scanner import ShellCheckScanner
-from .hadolint_scanner import HadolintScanner
-from . import sqlfluff_scanner
-from . import pydeps_scanner
 
 __all__ = [
     'PylintScanner',

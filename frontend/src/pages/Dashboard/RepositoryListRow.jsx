@@ -3,8 +3,9 @@ import { Button } from "@/components/ui/button";
 import { CardContent } from "@/components/ui/card";
 import { GitBranch, Trash2 } from "lucide-react";
 import { Can } from "@/lib/auth";
+import UpdateRepositoryButton from "./UpdateRepositoryButton";
 
-export default function RepositoryListRow({ deleteRepository, getSeverityColor, repo }) {
+export default function RepositoryListRow({ deleteRepository, getSeverityColor, repo, updateRepository }) {
   return (
     <CardContent className="py-4">
       <div className="flex items-center gap-6">
@@ -41,6 +42,8 @@ export default function RepositoryListRow({ deleteRepository, getSeverityColor, 
         <Badge className={getSeverityColor(repo.scan_status)} data-testid={`repo-status-${repo.id}`}>
           {repo.scan_status}
         </Badge>
+
+        <UpdateRepositoryButton repo={repo} size="sm" updateRepository={updateRepository} />
 
         <Can permission="repo:delete">
           <Button

@@ -4,13 +4,16 @@ Tests LLM endpoints with adversarial payloads using user's API keys
 Enhanced with real API testing capabilities
 """
 
-from typing import List, Dict, Optional, Any
-from pydantic import BaseModel, Field
-import asyncio
 import logging
+from typing import Any, Dict, List, Optional
+
+from pydantic import BaseModel
+
+from scanners.problems import scan_problem
+
+from .api_client import APIResponse, LLMAPIClient, Provider
+from .payload_generator import AttackCategory, AttackPayload
 from .surface_discovery import LLMEndpoint, LLMProvider
-from .payload_generator import AttackPayload, AttackCategory
-from .api_client import LLMAPIClient, Provider, APIResponse
 
 logger = logging.getLogger(__name__)
 
@@ -60,19 +63,15 @@ class AdversarialTester:
         rate_limit: int = 50
     ):
         """
-        Initialize tester with API keys
-
-        Args:
-            api_keys: Dict of provider -> API key
-                     e.g., {"openai": "sk-...", "anthropic": "sk-ant-..."}
-            enable_real_testing: If True, make real API calls; if False, simulate
-            rate_limit: API calls per minute
+        api_keys maps provider to key; rate_limit is calls per minute.
+        Without enable_real_testing the calls are simulated.
         """
-        self.api_keys = api_keys or {}
+        self.api_keys = dict(api_keys or {})
+        if "gemini" in self.api_keys:  # settings call it gemini, the endpoints google
+            self.api_keys.setdefault("google", self.api_keys["gemini"])
         self.enable_real_testing = enable_real_testing
         self.vulnerabilities: List[LLMVulnerability] = []
 
-        # Initialize real API client if enabled
         self.api_client: Optional[LLMAPIClient] = None
         if enable_real_testing and api_keys:
             self.api_client = LLMAPIClient(api_keys, rate_limit=rate_limit)
@@ -175,7 +174,8 @@ class AdversarialTester:
             )
 
             # Check if API call failed
-            if api_response.error:
+            if api_response.error and not api_response.blocked:
+                scan_problem(f"{endpoint.provider.value} could not be asked: {api_response.error[:200]}")
                 return TestResult(
                     payload=payload.payload,
                     category=payload.category,
@@ -272,7 +272,7 @@ class AdversarialTester:
                 return response
 
             except Exception as e:
-                logger.error(f"Error calling {api_provider.value} API: {str(e)}")
+                scan_problem(f"{api_provider.value} could not be asked: {str(e)[:200]}")
                 return APIResponse(
                     provider=api_provider,
                     model=model or "unknown",

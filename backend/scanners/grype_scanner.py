@@ -63,10 +63,6 @@ class GrypeScanner:
             )
 
             if result.returncode == 0 or result.returncode == 1:  # 1 means vulnerabilities found
-                if not result.stdout or result.stdout.strip() == "":
-                    logger.info("Grype found 0 vulnerabilities (empty output)")
-                    return []
-
                 try:
                     data = _json_document(result.stdout)
                     vulnerabilities = self._parse_results(data)

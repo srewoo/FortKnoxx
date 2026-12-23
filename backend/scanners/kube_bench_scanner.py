@@ -10,10 +10,12 @@ Install:
 """
 
 import asyncio
-import json
 import logging
 import shutil
+import subprocess
 from typing import Dict, List
+
+from scanners.problems import json_of, scan_problem
 
 logger = logging.getLogger(__name__)
 
@@ -39,10 +41,11 @@ class KubeBenchScanner:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
-            stdout, _ = await proc.communicate()
-            payload = json.loads(stdout.decode() or "{}")
+            stdout, stderr = await proc.communicate()
+            result = subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
+            payload = json_of(result, "kube-bench") or {}
         except Exception as exc:
-            logger.error("kube-bench failed: %s", exc)
+            scan_problem("kube-bench failed: %s", exc)
             return []
 
         findings: List[Dict] = []

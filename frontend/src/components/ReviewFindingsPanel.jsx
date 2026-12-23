@@ -1,17 +1,17 @@
 import React, { useEffect, useState } from "react";
 import axios from "axios";
 import { ChevronDown, ChevronRight, HelpCircle } from "lucide-react";
+import FindingDecision from "@/components/FindingDecision";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
 /**
- * Leads held back by the evidence gate: heuristic-engine findings and
- * file-level claims without a source location. Collapsed by default so they
+ * Leads held back by the evidence gate, each with the reason. Collapsed by default so they
  * stay visible without diluting the evidence-backed list above.
  */
-export default function ReviewFindingsPanel({ scanId }) {
+export default function ReviewFindingsPanel({ scanId, version = 0, onDecided }) {
   const [items, setItems] = useState([]);
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
@@ -25,7 +25,7 @@ export default function ReviewFindingsPanel({ scanId }) {
     return () => {
       cancelled = true;
     };
-  }, [scanId]);
+  }, [scanId, version]);
 
   if (!items.length && !error) return null;
 
@@ -45,8 +45,8 @@ export default function ReviewFindingsPanel({ scanId }) {
           </CardTitle>
         </button>
         <CardDescription>
-          Unverified leads from heuristic engines or without a source location. Not counted in the
-          score or reports until someone confirms them.
+          Probably not real problems: unused packages, name matches, unverified leads, and findings
+          marked as not an issue. Not counted in the score or reports until someone confirms them.
         </CardDescription>
       </CardHeader>
       {error && <CardContent className="text-sm text-destructive" role="alert">{error}</CardContent>}
@@ -56,11 +56,15 @@ export default function ReviewFindingsPanel({ scanId }) {
             {items.map((v) => (
               <li key={v.id} className="rounded border p-3 text-sm">
                 <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="outline">{v.severity}</Badge>
                   <Badge variant="outline">{v.detected_by}</Badge>
                   <span className="font-medium">{v.title}</span>
                 </div>
                 <div className="mt-1 text-muted-foreground">
-                  {v.file_path}:{v.line_start} · {v.review_reason}
+                  {v.package ? `${v.package} ${v.installed_version || ""}` : `${v.file_path}:${v.line_start}`} · {v.review_reason}
+                </div>
+                <div className="mt-2">
+                  <FindingDecision finding={v} onDecided={onDecided} />
                 </div>
               </li>
             ))}

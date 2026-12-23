@@ -79,7 +79,18 @@ class Vulnerability(BaseModel):
     triage_reason: str | None = None
     triage_due_date: str | None = None
     risk_acceptance: dict[str, Any] | None = None
-    risk_score: int | None = None
+    risk_score: float | None = None
+    # Stable identity: carries a person's decision over to the next scan.
+    fingerprint: str | None = None
+    rule_id: str | None = None
+    detected_by_scanners: list[str] | None = None
+    confidence_score: float | None = None
+    # Dependency findings. ``reachable``: does the scanned code call the vulnerable function?
+    package: str | None = None
+    installed_version: str | None = None
+    fixed_version: str | None = None
+    advisory_ids: list[str] | None = None
+    reachable: bool | None = None
     risk_factors: dict[str, Any] | None = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
@@ -129,7 +140,7 @@ class Scan(BaseModel):
     low_count: int = 0
     security_score: int = 0
     quality_score: int = 100
-    compliance_score: int = 100
+    compliance_score: int | None = 100
     scan_results: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("status", mode="before")

@@ -8,6 +8,7 @@ from typing import Any
 
 from services.scan_categories import apply_categories
 from services.scan_state import ScanState
+from settings.custom_endpoint import load_endpoint
 from settings.manager import settings_manager
 from utils.scan_limits import RepoAnalyzer, get_scan_limits
 from utils.scanner_health import ScanExecutionReport
@@ -98,6 +99,7 @@ async def prepare(
         repo_stats=stats,
         report=report,
         api_keys=await settings_manager.get_api_keys() or {},
+        custom_llm=await load_endpoint(settings_manager),
         categories=tuple(categories),
     )
 

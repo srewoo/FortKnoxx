@@ -20,6 +20,8 @@ import tempfile
 from pathlib import Path
 from typing import Dict, List
 
+from scanners.problems import scan_problem
+
 logger = logging.getLogger(__name__)
 
 
@@ -61,17 +63,18 @@ class ProwlerScanner:
                 )
                 _, stderr = await proc.communicate()
             except Exception as exc:
-                logger.error("prowler failed: %s", exc)
+                scan_problem("prowler failed: %s", exc)
                 return []
 
             report = Path(tmp) / "prowler.ocsf.json"
             if not report.exists():
-                logger.warning("prowler produced no report: %s", stderr.decode()[:300])
+                scan_problem("prowler produced no report: %s", stderr.decode()[:300])
                 return []
 
             try:
                 events = json.loads(report.read_text())
             except json.JSONDecodeError:
+                scan_problem("prowler wrote an unreadable report")
                 return []
 
         findings = []

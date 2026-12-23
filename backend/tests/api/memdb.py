@@ -85,6 +85,10 @@ class MemCursor:
         self._limit = n
         return self
 
+    async def __aiter__(self):
+        for doc in await self.to_list():
+            yield doc
+
     async def to_list(self, length: int | None = None) -> list[dict[str, Any]]:
         out = list(self._docs)
         for key, direction in reversed(self._sort):

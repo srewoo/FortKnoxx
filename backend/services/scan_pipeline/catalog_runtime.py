@@ -35,6 +35,10 @@ def _needs_llm_key(ctx: ScanContext) -> str | None:
     return None if has_llm_key(ctx) else "no LLM API key configured"
 
 
+def _needs_llm(ctx: ScanContext) -> str | None:
+    return None if ctx.custom_llm else _needs_llm_key(ctx)
+
+
 def _schemathesis(ctx: ScanContext):
     return SchemathesisScanner().scan(ctx.repo_path, base_url=ctx.settings.schemathesis_base_url)
 
@@ -110,7 +114,7 @@ AI_SCANNERS: tuple[ScannerSpec, ...] = (
         "enable_llm_security_scanner",
         ai_runners.llm_security,
         timeout=None,
-        precondition=_needs_llm_key,
+        precondition=_needs_llm,
     ),
     ScannerSpec("auth_scanner", "enable_auth_scanner", ai_runners.auth_scanner, timeout=None),
 )

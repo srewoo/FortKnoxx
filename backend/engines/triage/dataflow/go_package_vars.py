@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .go_nodes import field, named, text, walk
+from .go_nodes import field, named, string_value, text, walk
 from .go_scope import written_names
 
 _LITERALS = frozenset(
@@ -48,6 +48,19 @@ def is_constant_name(roots: list[tuple[str, Any]], name: str) -> bool:
     if initial.type in _LITERALS:
         return not any(name in written_names(root) for _, root in roots)
     return _literal_table(initial) and all(_only_read(root, name, spec) for _, root in roots)
+
+
+def constant_text(roots: list[tuple[str, Any]], name: str) -> str | None:
+    """Value of a package-level string constant."""
+    if not is_constant_name(roots, name):
+        return None
+    for spec in (n for _, root in roots for top in named(root) for n in walk(top)):
+        if spec.type in {"const_spec", "var_spec"} and [
+            text(n) for n in spec.children_by_field_name("name")
+        ] == [name]:
+            value = named(field(spec, "value"))
+            return string_value(value[0]) if len(value) == 1 else None
+    return None
 
 
 def _literal_table(node: Any) -> bool:

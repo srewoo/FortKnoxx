@@ -93,9 +93,9 @@ class TestGitleaks:
             ]
         )
         assert len(agg.vulnerabilities) == 1
-        assert agg.vulnerabilities[0]["severity"] == "critical"
+        assert (agg.vulnerabilities[0]["severity"], agg.vulnerabilities[0]["owasp_category"]) == ("critical", "A02")
         assert agg.severity_counts["critical"] == 1
-        assert agg.vulnerabilities[0]["owasp_category"] == "A02"
+        assert "AKIAIOS" not in str(agg.vulnerabilities)
 
     def test_handles_missing_fields(self, agg):
         agg.add_gitleaks([{"File": "x"}])

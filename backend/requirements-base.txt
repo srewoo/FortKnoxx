@@ -87,7 +87,7 @@ protobuf>=5.0,<7.0
 uritemplate==4.2.0
 
 # ---- LLM SDKs ----
-openai==1.55.0
+openai==1.55.3
 anthropic>=0.18.0
 tiktoken==0.7.0
 huggingface_hub>=0.20.0

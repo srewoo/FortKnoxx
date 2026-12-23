@@ -20,6 +20,8 @@ from auth.permissions import allowed
 from services.approvals import ApprovalError, require_approval
 from services.audit_writer import record_audit
 from services.finding_triage import TriageError, TriageStatus, effective_status, plan_transition
+from services.triage_effects import recount_scan, tier_for
+from services.triage_memory import load_decisions, rule_accuracy
 
 router = APIRouter(tags=["triage"])
 logger = logging.getLogger(__name__)
@@ -140,7 +142,11 @@ async def update_finding_triage(
     except ApprovalError as exc:
         raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from exc
 
+    tier = tier_for({**finding, **update}, payload.status)
+    update.update(tier)
     await db.vulnerabilities.update_one({"id": finding_id}, {"$set": update})
+    if tier:
+        await recount_scan(db, finding.get("scan_id"))
     event["id"] = f"tev_{uuid.uuid4().hex}"
     await db.finding_triage_events.insert_one(dict(event))
     logger.info("triage %s %s->%s by %s", finding_id, event["from"], event["to"], principal.token_id)
@@ -152,6 +158,16 @@ async def update_finding_triage(
     )
     finding.update(update)
     return _with_effective_status(finding)
+
+
+@router.get("/repositories/{repo_id}/scanner-accuracy")
+async def get_scanner_accuracy(repo_id: str, db=Depends(deps.get_db)) -> dict[str, Any]:
+    """How often each scanner rule was wrong, according to people's decisions in this repository."""
+    if not await db.repositories.find_one({"id": repo_id}, {"_id": 0, "id": 1}):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Repository not found")
+    rows = rule_accuracy(await load_decisions(db, repo_id))
+    decided = sum(r["false_positives"] + r["real"] for r in rows)
+    return {"data": rows, "meta": {"decisions": decided}}
 
 
 @router.get("/findings/{finding_id}/history")

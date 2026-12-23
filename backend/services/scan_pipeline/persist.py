@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from services.scan_state import ScanState, derive_terminal_status, scanner_runs_from_details
-from services.scoring import calculate_compliance_score, calculate_quality_score, calculate_security_score
+from services.scoring import calculate_compliance_score, calculate_quality_score, security_score_for
 
 from .refine import Refined
 
@@ -41,11 +41,14 @@ async def store_findings(db: Any, refined: Refined, quality: list[dict], complia
             await collection.insert_many(_iso_dates(docs))
 
 
-def _scores(counts: dict, quality: list[dict], compliance: list[dict]) -> dict:
+def _licenses_checked(report: Any) -> bool:
+    """Without a finished Syft run there is no license data, which is not a perfect score."""
+    return (report.scanner_details.get("syft") or {}).get("status") == "success"
+
+
+def _scores(vulns: list[dict], quality: list[dict], compliance: list[dict]) -> dict:
     return {
-        "security_score": calculate_security_score(
-            counts.get("critical", 0), counts.get("high", 0), counts.get("medium", 0), counts.get("low", 0)
-        ),
+        "security_score": security_score_for(vulns),
         "quality_score": calculate_quality_score(quality),
         "compliance_score": calculate_compliance_score(compliance),
     }
@@ -76,10 +79,12 @@ def build_completion(
         "suppressed_count": len(refined.suppressed),
         "review_count": len(refined.review_findings),
         "dataflow_verification": refined.dataflow_counts,
+        "review_stats": refined.review_stats,
         "quality_issues_count": len(quality),
         "compliance_issues_count": len(compliance),
         **{f"{sev}_count": counts.get(sev, 0) for sev in ("critical", "high", "medium", "low")},
-        **_scores(counts, quality, compliance),
+        **_scores(refined.vulnerabilities, quality, compliance),
+        **({} if _licenses_checked(report) else {"compliance_score": None}),
         "scan_results": {name: len(found) for name, found in results.items()},
         "execution_report": report.to_dict(),
     }

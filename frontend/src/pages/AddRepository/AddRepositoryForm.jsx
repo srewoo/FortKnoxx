@@ -2,8 +2,9 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import AccessTokenField from "./AccessTokenField";
 
-export default function AddRepositoryForm({ formData, handleSubmit, loading, navigate, setFormData }) {
+export default function AddRepositoryForm({ connection, connections, formData, handleSubmit, loading, navigate, setFormData }) {
   return (
     <Card>
       <CardContent className="pt-6">
@@ -38,21 +39,12 @@ export default function AddRepositoryForm({ formData, handleSubmit, loading, nav
           </div>
 
           {!formData.is_public && (
-            <div className="space-y-2">
-              <Label htmlFor="token">Access Token</Label>
-              <Input
-                id="token"
-                data-testid="repo-token-input"
-                type="password"
-                placeholder="ghp_xxxxxxxxxxxx or glpat-xxxxxxxxxxxx"
-                value={formData.access_token}
-                onChange={(e) => setFormData({ ...formData, access_token: e.target.value })}
-                required={!formData.is_public}
-              />
-              <p className="text-xs text-muted-foreground">
-                Personal Access Token with repo access (required for private repositories)
-              </p>
-            </div>
+            <AccessTokenField
+              connection={connection}
+              connections={connections}
+              formData={formData}
+              setFormData={setFormData}
+            />
           )}
 
           <div className="space-y-2">
@@ -70,7 +62,7 @@ export default function AddRepositoryForm({ formData, handleSubmit, loading, nav
           </div>
 
           <div className="flex gap-4">
-            <Button type="submit" className="flex-1" disabled={loading} data-testid="submit-repo-btn">
+            <Button type="submit" className="flex-1" disabled={loading || connections === null} data-testid="submit-repo-btn">
               {loading ? "Adding..." : "Add Repository"}
             </Button>
             <Button type="button" variant="outline" onClick={() => navigate("/")} data-testid="cancel-btn">

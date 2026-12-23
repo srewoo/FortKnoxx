@@ -8,7 +8,9 @@ from fastapi.testclient import TestClient
 from api import deps
 from auth import api_auth
 from auth.models import UserRole
+from db_client.tenant_scope import TenantDatabase
 from services.tenancy import build_token
+from settings.git_integration import GitIntegrationService
 from tests.api.memdb import MemDB
 
 ADMIN_ENV = "unit-test-operator-token-0123456789"
@@ -47,6 +49,7 @@ def tenancy_db(monkeypatch):
              "expires_at": "2099-01-01T00:00:00+00:00", "revoked_at": None}
         )  # fmt: skip
     monkeypatch.setattr(deps.state, "db", mem)
+    monkeypatch.setattr(deps.state, "git_integration_service", GitIntegrationService(TenantDatabase(mem)))
     yield mem
     api_auth.configured_token_hashes.cache_clear()
 

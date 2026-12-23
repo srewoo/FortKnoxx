@@ -2,16 +2,15 @@
  * CodeReviewView — Sonar-style file viewer with inline finding
  * annotations + hotspot review workflow.
  *
- * Sonar's killer dev-loop UX is "open the file, see the findings
- * annotated next to the lines, mark each one as confirmed / safe /
- * fixed". This component delivers that on top of the v1.1 backend.
- *
  * Mounted at /repository/:repoId/file?path=<encoded path>
  */
 
 import React, { useEffect, useMemo, useState } from "react";
 import { useParams, useSearchParams, useNavigate } from "react-router-dom";
 import axios from "axios";
+import { toast } from "sonner";
+import { getErrorMessage } from "@/lib/errors";
+import { VERDICT_UPDATES } from "@/lib/verdicts";
 
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -273,7 +272,7 @@ export default function CodeReviewView() {
       setLoading(true); setError(null);
       try {
         const findingsRes = await axios.get(`${API}/findings`, {
-          params: { repo_id: repoId, file_path: filePath },
+          params: { repo_id: repoId, limit: 500 },
         });
         // Source fetch is best-effort — the backend may or may not
         // expose a file-content endpoint; we degrade gracefully.
@@ -286,7 +285,7 @@ export default function CodeReviewView() {
         } catch (_) { /* ignored — viewer shows graceful empty state */ }
 
         if (cancelled) return;
-        setFindings(findingsRes.data || []);
+        setFindings((findingsRes.data?.data || []).filter((f) => f.file_path === filePath));
         setSource(typeof src === "string" ? src : "");
       } catch (e) {
         if (!cancelled) setError(e.message || "Failed to load file findings");
@@ -301,8 +300,6 @@ export default function CodeReviewView() {
   const qualityScore = useMemo(() => computeQualityScore(findings), [findings]);
 
   async function setVerdict(finding, verdict) {
-    // Optimistic UI; backend persistence is via the triage_cache when
-    // available, otherwise marks locally only.
     setFindings((prev) =>
       prev.map((f) =>
         (f.id || f.fingerprint) === (finding.id || finding.fingerprint)
@@ -311,9 +308,10 @@ export default function CodeReviewView() {
       ),
     );
     try {
-      await axios.post(`${API}/findings/${finding.id || finding.fingerprint}/triage`, { verdict });
-    } catch (_) {
-      // Endpoint is optional during rollout — UI state still useful for triage walk-through.
+      await axios.patch(`${API}/findings/${finding.id}`, VERDICT_UPDATES[verdict]);
+    } catch (e) {
+      setFindings((prev) => prev.map((f) => (f.id === finding.id ? finding : f)));
+      toast.error(`Could not save the verdict: ${getErrorMessage(e)}`);
     }
   }
 

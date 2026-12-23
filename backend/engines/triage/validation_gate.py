@@ -20,6 +20,7 @@ annotates and adjusts ``confidence_score``.
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
@@ -33,11 +34,12 @@ _NON_FIRST_PARTY = (
     ".git/", "third_party/", "bower_components/",
 )
 
-# Paths that are tests / examples / fixtures — real but low report-value.
-_TEST_EXAMPLE = (
-    "test", "spec", "example", "sample", "fixture", "mock", "demo",
-    "/docs/", "__tests__", "/e2e/",
-)
+# Path words of tests / examples / fixtures — real but low report-value.
+# Whole words, so that "latest" or "inspector" don't count.
+_TEST_EXAMPLE = frozenset({
+    "test", "tests", "testing", "testdata", "spec", "specs", "example", "examples", "sample",
+    "samples", "fixture", "fixtures", "mock", "mocks", "demo", "docs", "e2e",
+})
 
 # File-name signals that the code is reachable from an external entry point.
 _ENTRYPOINT = (
@@ -126,7 +128,7 @@ def evaluate_gate(issue: dict) -> dict:
     q["first_party"] = first_party
 
     # Q2: not a test / example / fixture?
-    q["not_test_or_example"] = not any(marker in path for marker in _TEST_EXAMPLE)
+    q["not_test_or_example"] = not _TEST_EXAMPLE & set(re.split(r"[^a-z0-9]+", path))
 
     # Q3: attacker-controllable source involved?
     has_dataflow = bool(issue.get("dataflow") or issue.get("sources"))
@@ -157,6 +159,8 @@ def evaluate_gate(issue: dict) -> dict:
 
     score, passed, total = _score(q)
     verdict = _verdict(score)
+    if verdict == "likely_real" and not (first_party and q["not_test_or_example"]):
+        verdict = "needs_context"  # a high-signal class doesn't make test or vendored code exploitable
     return {
         "questions": q,
         "score": round(score, 3),

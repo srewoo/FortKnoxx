@@ -3,12 +3,13 @@ Bandit Scanner - Python Security Linter
 Free and open-source tool for finding common security issues in Python code
 """
 
-import subprocess
-import json
+import logging
 import os
 import shutil
-from typing import List, Dict, Optional
-import logging
+import subprocess
+from typing import Dict, List, Optional
+
+from scanners.problems import json_of, scan_problem
 
 logger = logging.getLogger(__name__)
 
@@ -59,13 +60,11 @@ class BanditScanner:
                 logger.info("No Python files found")
                 return []
 
-            output_file = os.path.join(repo_path, '.bandit_results.json')
-
             cmd = [
                 self.bandit_path,
                 "-r", repo_path,
                 "-f", "json",
-                "-o", output_file,
+                "--quiet",
                 "-ll",  # Report from LOW level up
                 "--exclude", "**/venv/**,**/node_modules/**,**/.git/**,**/__pycache__/**"
             ]
@@ -78,26 +77,16 @@ class BanditScanner:
                 timeout=300
             )
 
-            # Parse results
-            if os.path.exists(output_file):
-                with open(output_file, 'r') as f:
-                    data = json.load(f)
-
-                vulnerabilities = self._parse_results(data)
-
-                # Cleanup
-                os.remove(output_file)
-
-                logger.info(f"Bandit found {len(vulnerabilities)} issues")
-                return vulnerabilities
-
-            return []
+            # Exit 1 means issues were found.
+            vulnerabilities = self._parse_results(json_of(result, "Bandit", ok=(0, 1)) or {})
+            logger.info(f"Bandit found {len(vulnerabilities)} issues")
+            return vulnerabilities
 
         except subprocess.TimeoutExpired:
-            logger.error("Bandit scan timed out")
+            scan_problem("Bandit scan timed out")
             return []
         except Exception as e:
-            logger.error(f"Bandit scan error: {str(e)}")
+            scan_problem(f"Bandit scan error: {str(e)}")
             return []
 
     def _find_python_files(self, repo_path: str) -> List[str]:

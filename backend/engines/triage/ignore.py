@@ -96,7 +96,7 @@ def apply_ignore_rules(
     for f in findings:
         match = next((r for r in active if _matches(f, r)), None)
         if match:
-            suppressed.append({"fingerprint": f.get("fingerprint"), "rule": match})
+            suppressed.append({"fingerprint": f.get("fingerprint"), "rule": match, "finding": f})
         else:
             kept.append(f)
 

@@ -18,8 +18,10 @@ const SettingsPage = () => {
     connectingProvider,
     deleteApiKey,
     disconnectGitProvider,
+    editApiKey,
     fetchRemoteRepos,
     gitIntegrations,
+    keyErrors,
     loading,
     loadingRepos,
     newIntegration,
@@ -33,7 +35,7 @@ const SettingsPage = () => {
     savingAiSettings,
     scannerConfig,
     scanners,
-    setApiKeys,
+    setApiKeyStatus,
     setNewIntegration,
     setRemoteRepos,
     setRemoteReposProvider,
@@ -43,6 +45,8 @@ const SettingsPage = () => {
     toggleAiScanner,
     toggleAllScanners,
     toggleScanner,
+    verifyApiKeys,
+    verifying,
   } = useSettings();
 
   if (loading) {
@@ -61,9 +65,13 @@ const SettingsPage = () => {
           apiKeyStatus={apiKeyStatus}
           apiKeys={apiKeys}
           deleteApiKey={deleteApiKey}
+          editApiKey={editApiKey}
+          keyErrors={keyErrors}
           saveApiKeys={saveApiKeys}
           saving={saving}
-          setApiKeys={setApiKeys}
+          setApiKeyStatus={setApiKeyStatus}
+          verifyApiKeys={verifyApiKeys}
+          verifying={verifying}
         />
       </Can>
 

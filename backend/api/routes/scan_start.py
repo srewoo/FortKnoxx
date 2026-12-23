@@ -8,11 +8,13 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 
 from api import deps
 from api.schemas import Scan
+from services.git_tokens import clone_token
 from services.scan_categories import UnknownCategoryError, parse_categories, required_for
 from services.scan_pipeline import clone_repository, process_scan_with_timeout
 from services.scan_profiles import UnknownProfileError
 from services.scan_profiles import get_profile as get_scan_profile
 from services.scan_state import ScanState
+from services.stored_secrets import UnreadableSecretError
 
 router = APIRouter(tags=["scans"])
 logger = logging.getLogger(__name__)
@@ -47,6 +49,7 @@ async def start_scan(
     profile: str | None = None,
     categories: str | None = None,
     db=Depends(deps.get_db),
+    git=Depends(deps.get_git_integration),
 ):
     """Start a security scan for a repository.
 
@@ -60,13 +63,19 @@ async def start_scan(
     repo = await db.repositories.find_one({"id": repo_id}, {"_id": 0})
     if not repo:
         raise HTTPException(status_code=404, detail="Repository not found")
+    try:
+        token = await clone_token(git, repo)
+    except UnreadableSecretError as exc:
+        raise HTTPException(status_code=409, detail=f"{exc}. Remove the repository and add it again") from exc
     scan = Scan(repo_id=repo_id, profile=profile)
     scan_doc = scan.model_dump()
     scan_doc["started_at"] = scan_doc["started_at"].isoformat()
     await db.scans.insert_one(scan_doc)
     await db.repositories.update_one({"id": repo_id}, {"$set": {"scan_status": "scanning"}})
 
-    repo_path = await clone_repository(repo["url"], repo.get("access_token"), repo.get("branch"), repo_id)
+    # Always the latest code. A folder per scan, so overlapping scans of one
+    # repository can't delete each other's files.
+    repo_path = await clone_repository(repo["url"], token, repo.get("branch"), f"{repo_id}-{scan.id[:8]}")
     if not repo_path:
         await db.scans.update_one(
             {"id": scan.id},
@@ -78,7 +87,10 @@ async def start_scan(
             },
         )
         await db.repositories.update_one({"id": repo_id}, {"$set": {"scan_status": ScanState.FAILED.value}})
-        raise HTTPException(status_code=502, detail="Failed to clone repository")
+        raise HTTPException(
+            status_code=502,
+            detail="Failed to clone repository. Check that its Git token still works and the branch exists",
+        )
 
     background_tasks.add_task(
         process_scan_with_timeout,

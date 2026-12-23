@@ -3,12 +3,13 @@ SQLFluff Scanner - SQL code quality and security analysis
 Detects SQL injection patterns, unsafe queries, and code quality issues
 """
 
-import logging
-import subprocess
 import json
+import logging
 import os
-from typing import List, Dict
-from pathlib import Path
+import subprocess
+from typing import Dict, List
+
+from scanners.problems import json_of, scan_problem
 
 logger = logging.getLogger(__name__)
 
@@ -56,10 +57,8 @@ async def scan(repo_path: str) -> List[Dict]:
 
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
 
-        if not result.stdout:
-            return []
-
-        findings = json.loads(result.stdout)
+        # Exit 1 means violations were found.
+        findings = json_of(result, "SQLFluff", ok=(0, 1)) or []
         issues = []
 
         for file_result in findings:
@@ -90,13 +89,13 @@ async def scan(repo_path: str) -> List[Dict]:
         return issues
 
     except subprocess.TimeoutExpired:
-        logger.error("SQLFluff scan timed out")
+        scan_problem("SQLFluff scan timed out")
         return []
     except json.JSONDecodeError:
-        logger.error("Failed to parse SQLFluff output")
+        scan_problem("Failed to parse SQLFluff output")
         return []
     except Exception as e:
-        logger.error(f"SQLFluff scan failed: {str(e)}")
+        scan_problem(f"SQLFluff scan failed: {str(e)}")
         return []
 
 

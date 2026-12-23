@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from . import java_model as m
+from .java_fields import is_object
 from .java_fold import fold_string
 from .values import CLEAN, NO_CONST, TAINTED, UNKNOWN, ListModel, MapModel, Taint, Val, combine, const, join
 
@@ -87,19 +88,6 @@ class ExprMixin:
     def _e_this(self, node: Any) -> Val:
         return Val(kind="this")
 
-    def _e_field_access(self, node: Any) -> Val:
-        obj = node.child_by_field_name("object")
-        if obj is not None and obj.type in {"identifier", "field_access", "scoped_identifier"}:
-            head = self.text(obj).split(".")[0]
-            if head not in self.env and (head[:1].isupper() or head in {"java", "javax", "org", "com"}):
-                return CLEAN  # static constant such as Locale.US / File.separator
-        if obj is not None and obj.type == "this":
-            field = self.text(node.child_by_field_name("field"))
-            if f"this.{field}" in self.env:
-                return self.env[f"this.{field}"]
-            return self.env.get(field, getattr(self, "field_consts", {}).get(field, UNKNOWN))
-        return combine([self.eval(obj)]) if obj is not None else UNKNOWN
-
     def _e_parenthesized_expression(self, node: Any) -> Val:
         return self.eval(node.named_children[0]) if node.named_children else CLEAN
 
@@ -110,6 +98,8 @@ class ExprMixin:
         return CLEAN
 
     def _e_lambda_expression(self, node: Any) -> Val:
+        if "=" in self.text(node.child_by_field_name("body")).replace("==", ""):
+            self.uncertain = True  # it may write a variable or field later on
         return UNKNOWN
 
     def _e_method_reference(self, node: Any) -> Val:
@@ -130,7 +120,9 @@ class ExprMixin:
                 pass
         if op in {">", "<", ">=", "<=", "==", "!=", "&&", "||"}:
             return CLEAN  # boolean result carries no string payload
-        return combine([left, right])
+        # Text of a project object: whatever its toString() makes of its fields.
+        texts = [join(v, UNKNOWN) if is_object(v) else v for v in (left, right)]
+        return combine(texts)
 
     def _e_unary_expression(self, node: Any) -> Val:
         operand = self.eval(node.child_by_field_name("operand"))
@@ -160,19 +152,12 @@ class ExprMixin:
         value = self.eval(node.child_by_field_name("right"))
         if op != "=":
             value = combine([self.eval(left), value])
+        right = node.child_by_field_name("right")
+        if right.type == "identifier":
+            self.forget_fields(right)  # two names for one object from here on
+            value = combine([value, self.eval(right)]) if op != "=" else self.eval(right)
         self.assign(left, value)
         return value
-
-    def assign(self, target: Any, value: Val) -> None:
-        if target.type == "identifier":
-            self.env[self.text(target)] = value
-        elif target.type == "field_access" and self.text(target.child_by_field_name("object")) == "this":
-            self.env[f"this.{self.text(target.child_by_field_name('field'))}"] = value
-        elif target.type == "array_access":
-            arr = target.child_by_field_name("array")
-            if arr is not None and arr.type == "identifier":
-                name = self.text(arr)
-                self.env[name] = join(self.env.get(name, CLEAN), value)
 
     # --------------------------------------------------------------- arrays
     def _e_array_access(self, node: Any) -> Val:
@@ -211,10 +196,15 @@ class ExprMixin:
         return combine(args) if type_name in m.PRESERVING_CTORS else combine(args).edited()
 
     def _e_method_invocation(self, node: Any) -> Val:
-        name = self.text(node.child_by_field_name("name"))
         obj_node = node.child_by_field_name("object")
         receiver = self.eval(obj_node) if obj_node is not None else Val(kind="this")
         args = self._args(node)
+        result = self._call(node, obj_node, receiver, args)
+        self.after_call(node, receiver, args)
+        return result
+
+    def _call(self, node: Any, obj_node: Any, receiver: Val, args: list[Val]) -> Val:
+        name = self.text(node.child_by_field_name("name"))
         self.on_call("call", name, receiver, args, node)
 
         if receiver.kind == "response" and name in {"getWriter", "getOutputStream"}:
@@ -240,6 +230,8 @@ class ExprMixin:
                 # An object of unmodelled state that was built from attacker
                 # data taints whatever it returns.
                 return combine([local, Val(taint=receiver.taint)]) if receiver.taint != Taint.CLEAN else local
+        if self.project is not None and self.project.defines_method(name):
+            self.forget_statics()  # an interface or an overload: some method of this project ran
         if name in m.UNIVERSAL_SANITIZERS:
             return CLEAN
         families = m.sanitized_families(name)

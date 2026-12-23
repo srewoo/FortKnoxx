@@ -3,11 +3,13 @@ Cargo Audit Scanner - Rust Security Advisory Database
 Audits Cargo.lock files for crates with security vulnerabilities
 """
 
-import logging
-import subprocess
 import json
+import logging
 import os
-from typing import List, Dict
+import subprocess
+from typing import Dict, List
+
+from scanners.problems import scan_problem
 
 logger = logging.getLogger(__name__)
 
@@ -143,7 +145,7 @@ async def scan(repo_path: str) -> List[Dict]:
         logger.warning("cargo-audit scan timed out")
         return []
     except Exception as e:
-        logger.error(f"cargo-audit scan failed: {str(e)}")
+        scan_problem(f"cargo-audit scan failed: {str(e)}")
         return []
 
 

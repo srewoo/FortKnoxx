@@ -43,12 +43,14 @@ async def _bind_services(client: Any, db: Any) -> None:
     from engines.api_testing.indexes import ensure_api_testing_indexes
     from llm.tenant_orchestrator import TenantOrchestrator
     from secrets_vault.encryption import encryption_service
+    from services.stored_secrets import encrypt_plaintext_secrets
     from services.tenancy import migrate
     from settings.git_integration import git_integration_service
     from settings.manager import settings_manager
 
     await ensure_api_testing_indexes(db)
     await migrate(db)
+    await encrypt_plaintext_secrets(db)
     await db.audit_log.create_index([("tenant_id", 1), ("ts", -1)])
     # Long-lived services see the database as whoever is calling at that moment.
     scoped = TenantDatabase(db)
@@ -120,10 +122,13 @@ def build_lifespan(client: Any, db: Any):
         await _scanner_health()
         pg_loaded = _start_postgres()
         from services.finding_triage import run_expiry_sweeper
+        from services.scan_recovery import start_recovery
 
+        recovery = start_recovery(db)
         sweeper = asyncio.create_task(run_expiry_sweeper(db))
         yield
         sweeper.cancel()
+        recovery.cancel()
         if pg_loaded:
             await _stop_postgres()
         client.close()

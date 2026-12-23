@@ -4,7 +4,7 @@ import { Shield } from "lucide-react";
 import RepositoryCard from "./RepositoryCard";
 import { Can } from "@/lib/auth";
 
-export default function RepositoryList({ deleteRepository, getSeverityColor, loading, navigate, repositories, viewMode }) {
+export default function RepositoryList({ deleteRepository, getSeverityColor, loading, navigate, repositories, updateRepository, viewMode }) {
   return (
     <>
       {loading ? (
@@ -43,6 +43,7 @@ export default function RepositoryList({ deleteRepository, getSeverityColor, loa
               getSeverityColor={getSeverityColor}
               navigate={navigate}
               repo={repo}
+              updateRepository={updateRepository}
               viewMode={viewMode}
             />
           ))}

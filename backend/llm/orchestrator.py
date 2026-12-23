@@ -1,4 +1,4 @@
-"""Multi-LLM orchestrator (OpenAI / Anthropic / Gemini).
+"""Multi-LLM orchestrator (OpenAI / Anthropic / Gemini, and one custom endpoint).
 
 WHY: a single entry point for the rest of the app to talk to any LLM
 provider, with model IDs and quirks centralised in `model_registry`.
@@ -14,7 +14,9 @@ import os
 from typing import Any, Dict, Optional
 
 from auth.principal import DEFAULT_TENANT, current_tenant
+from services.stored_secrets import unseal
 
+from .custom_endpoint import CUSTOM_PROVIDER, EndpointConfig, complete
 from .model_registry import (
     DEFAULT_MODEL_BY_PROVIDER,
     list_models,
@@ -39,6 +41,7 @@ class LLMOrchestrator:
         self.openai_key = None
         self.anthropic_key = None
         self.gemini_key = None
+        self.custom: EndpointConfig | None = None
 
         # Lazy-load clients
         self._openai_client = None
@@ -58,6 +61,8 @@ class LLMOrchestrator:
                 self.openai_key = keys.get("openai_api_key")
                 self.anthropic_key = keys.get("anthropic_api_key")
                 self.gemini_key = keys.get("gemini_api_key")
+                from settings.custom_endpoint import load_endpoint
+                self.custom = await load_endpoint(self.settings_manager)
                 logger.info("Loaded API keys from settings manager")
             except Exception as e:
                 logger.warning(f"Failed to load API keys from settings manager: {e}")
@@ -68,8 +73,8 @@ class LLMOrchestrator:
             self.anthropic_key = self.anthropic_key or os.getenv("ANTHROPIC_API_KEY")
             self.gemini_key = self.gemini_key or os.getenv("GEMINI_API_KEY")
 
-        # Priority 3: Legacy database settings
-        if self.db is not None and (not self.openai_key or not self.anthropic_key or not self.gemini_key):
+        # Priority 3: legacy record, hidden from Settings: only when nothing else is set up.
+        if self.db is not None and not (self.openai_key or self.anthropic_key or self.gemini_key or self.custom):
             await self._load_keys_from_db()
 
         self._keys_loaded = True
@@ -92,14 +97,10 @@ class LLMOrchestrator:
 
     async def _load_keys_from_db(self):
         """Load API keys from database if not in environment (legacy)"""
-        if self.db is None:
-            return
-
         try:
             settings = await self.db.settings.find_one({"type": "api_keys"}, {"_id": 0})
-            if settings:
-                for name in ("openai_key", "anthropic_key", "gemini_key"):
-                    setattr(self, name, getattr(self, name) or settings.get(name))
+            for name in ("openai_key", "anthropic_key", "gemini_key") if settings else ():
+                setattr(self, name, getattr(self, name) or unseal(settings.get(name)))
         except Exception as e:
             logger.warning(f"Failed to load API keys from database: {e}")
 
@@ -188,6 +189,9 @@ class LLMOrchestrator:
         """
         await self._load_keys()
         provider = provider.lower()
+        if provider == CUSTOM_PROVIDER:
+            await self.ensure_provider_available(provider)
+            return await complete(self.custom, messages, system_message, temperature, max_tokens)
 
         resolved_model = resolve_model_id(model, provider)
         if resolved_model != model:
@@ -391,22 +395,18 @@ Format your response in markdown."""
     def is_provider_available(self, provider: str) -> bool:
         """Check if API key is configured for a provider"""
         provider = provider.lower()
-        if provider == "openai":
-            return bool(self.openai_key)
-        elif provider == "anthropic":
-            return bool(self.anthropic_key)
-        elif provider == "gemini":
-            return bool(self.gemini_key)
-        return False
+        direct = {"openai": self.openai_key, "anthropic": self.anthropic_key, "gemini": self.gemini_key}
+        return bool(self.custom if provider == CUSTOM_PROVIDER else direct.get(provider))
+
+    async def default_provider(self) -> str:
+        """The provider to use when the caller has no preference: the first configured one."""
+        available = await self.get_available_providers()
+        return next((name for name, ok in available.items() if ok), "anthropic")
 
     async def get_available_providers(self) -> Dict[str, bool]:
         """Get availability status of all providers"""
         await self._load_keys()
-        return {
-            "openai": bool(self.openai_key),
-            "anthropic": bool(self.anthropic_key),
-            "gemini": bool(self.gemini_key)
-        }
+        return {p: self.is_provider_available(p) for p in ("anthropic", "openai", "gemini", CUSTOM_PROVIDER)}
 
     async def ensure_provider_available(self, provider: str) -> None:
         """Raise informative error if provider is not available"""

@@ -1,0 +1,939 @@
+# Request data reaching dangerous Go calls: net/http, Gin, Echo, Fiber, chi, gorilla/mux.
+# The registry packs miss the frameworks. Findings go through the Go dataflow
+# verifier, which drops those it can prove harmless.
+rules:
+  - id: fortknoxx-go-command-injection
+    languages: [go]
+    severity: ERROR
+    message: Request data becomes part of a command. Use a fixed program with separate, checked arguments.
+    metadata:
+      cwe: 'CWE-78: Improper Neutralization of Special Elements used in an OS Command'
+      owasp: 'A03:2021 - Injection'
+      category: security
+      confidence: HIGH
+      source: fortknoxx
+    mode: taint
+    pattern-sources:
+      # net/http
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "func $F(..., $R *http.Request, ...) { ... }"
+              - pattern-inside: "func (..., $R *http.Request, ...) { ... }"
+          - pattern-either:
+              - pattern: $R.FormValue(...)
+              - pattern: $R.PostFormValue(...)
+              - pattern: $R.PathValue(...)
+              - pattern: $R.UserAgent()
+              - pattern: $R.Referer()
+              - pattern: $R.URL.Query()
+              - pattern: $R.URL.RawQuery
+              - pattern: $R.URL.Path
+              - pattern: $R.Header.Get(...)
+              - pattern: $R.Header[...]
+              - pattern: $R.Cookie(...)
+              - pattern: $R.Body
+              - pattern: $R.Form
+              - pattern: $R.PostForm
+              - pattern: $R.Host
+              - pattern: $R.RequestURI
+              - pattern: $R.URL.String()
+      - pattern: mux.Vars(...)
+      - pattern: chi.URLParam(...)
+      # Gin, Echo, Fiber
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "func $F(..., $C *gin.Context, ...) { ... }"
+              - pattern-inside: "func (..., $C *gin.Context, ...) { ... }"
+              - pattern-inside: "func $F(..., $C echo.Context, ...) $T { ... }"
+              - pattern-inside: "func (..., $C echo.Context, ...) $T { ... }"
+              - pattern-inside: "func $F(..., $C *fiber.Ctx, ...) $T { ... }"
+              - pattern-inside: "func (..., $C *fiber.Ctx, ...) $T { ... }"
+          - pattern-either:
+              - pattern: $C.Param(...)
+              - pattern: $C.Params(...)
+              - pattern: $C.Query(...)
+              - pattern: $C.DefaultQuery(...)
+              - pattern: $C.QueryParam(...)
+              - pattern: $C.PostForm(...)
+              - pattern: $C.FormValue(...)
+              - pattern: $C.GetHeader(...)
+              - pattern: $C.Cookie(...)
+              - pattern: $C.Cookies(...)
+              - pattern: $C.Body()
+              - pattern: $C.Request.FormValue(...)
+              - pattern: $C.Request.PostFormValue(...)
+              - pattern: $C.Request.UserAgent()
+              - pattern: $C.Request.Referer()
+              - pattern: $C.Request.URL.Query()
+              - pattern: $C.Request.URL.RawQuery
+              - pattern: $C.Request.URL.Path
+              - pattern: $C.Request.Header.Get(...)
+              - pattern: $C.Request.Header[...]
+              - pattern: $C.Request.Cookie(...)
+              - pattern: $C.Request.Body
+              - pattern: $C.Request.Form
+              - pattern: $C.Request.PostForm
+              - pattern: $C.Request.Host
+              - pattern: $C.Request.RequestURI
+              - pattern: $C.Request.URL.String()
+              - pattern: $C.Request().FormValue(...)
+              - pattern: $C.Request().PostFormValue(...)
+              - pattern: $C.Request().UserAgent()
+              - pattern: $C.Request().Referer()
+              - pattern: $C.Request().URL.Query()
+              - pattern: $C.Request().URL.RawQuery
+              - pattern: $C.Request().URL.Path
+              - pattern: $C.Request().Header.Get(...)
+              - pattern: $C.Request().Header[...]
+              - pattern: $C.Request().Cookie(...)
+              - pattern: $C.Request().Body
+              - pattern: $C.Request().Form
+              - pattern: $C.Request().PostForm
+              - pattern: $C.Request().Host
+              - pattern: $C.Request().RequestURI
+              - pattern: $C.Request().URL.String()
+      # Get reads a header in Fiber. In Gin and Echo it reads what the server itself stored.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "func $F(..., $C *fiber.Ctx, ...) $T { ... }"
+              - pattern-inside: "func (..., $C *fiber.Ctx, ...) $T { ... }"
+          - pattern: $C.Get(...)
+      # A body decoded into a variable
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: json.NewDecoder($R.Body).Decode(&$BODY)
+              - pattern: $C.ShouldBindJSON(&$BODY)
+              - pattern: $C.ShouldBindQuery(&$BODY)
+              - pattern: $C.ShouldBindUri(&$BODY)
+              - pattern: $C.ShouldBind(&$BODY)
+              - pattern: $C.BindJSON(&$BODY)
+              - pattern: $C.Bind(&$BODY)
+              - pattern: $C.BodyParser(&$BODY)
+          - focus-metavariable: $BODY
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: "exec.Command($SH, ..., $X, ...)"
+              - pattern: "exec.CommandContext($CTX, $SH, ..., $X, ...)"
+              - pattern: "exec.Command($X, ...)"
+              - pattern: "exec.CommandContext($CTX, $X, ...)"
+          # After "--" these programs take only names.
+          - pattern-not: 'exec.Command("=~/^(git|grep|rg|ls|cat|stat|wc|head|tail)$/", ..., "--", $X)'
+          - pattern-not: 'exec.CommandContext($CTX, "=~/^(git|grep|rg|ls|cat|stat|wc|head|tail)$/", ..., "--", $X)'
+          - focus-metavariable: $X
+      - patterns:
+          - pattern-either:
+              - pattern: $CMD.Args = append($CMD.Args, ..., $X, ...)
+              - pattern: $CMD.Path = $X
+          - focus-metavariable: $X
+    pattern-sanitizers:
+      - pattern: strconv.Atoi(...)
+      - pattern: strconv.ParseInt(...)
+      - pattern: strconv.ParseUint(...)
+      - pattern: strconv.ParseFloat(...)
+      - pattern: strconv.ParseBool(...)
+      - pattern: uuid.Parse(...)
+      - pattern: uuid.MustParse(...)
+  - id: fortknoxx-go-path-traversal
+    languages: [go]
+    severity: ERROR
+    message: Request data becomes part of a file path. Use filepath.Base, or check that the joined path stays in its folder.
+    metadata:
+      cwe: 'CWE-22: Improper Limitation of a Pathname to a Restricted Directory'
+      owasp: 'A01:2021 - Broken Access Control'
+      category: security
+      confidence: HIGH
+      source: fortknoxx
+    mode: taint
+    pattern-sources:
+      # net/http
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "func $F(..., $R *http.Request, ...) { ... }"
+              - pattern-inside: "func (..., $R *http.Request, ...) { ... }"
+          - pattern-either:
+              - pattern: $R.FormValue(...)
+              - pattern: $R.PostFormValue(...)
+              - pattern: $R.PathValue(...)
+              - pattern: $R.UserAgent()
+              - pattern: $R.Referer()
+              - pattern: $R.URL.Query()
+              - pattern: $R.URL.RawQuery
+              - pattern: $R.URL.Path
+              - pattern: $R.Header.Get(...)
+              - pattern: $R.Header[...]
+              - pattern: $R.Cookie(...)
+              - pattern: $R.Body
+              - pattern: $R.Form
+              - pattern: $R.PostForm
+              - pattern: $R.Host
+              - pattern: $R.RequestURI
+              - pattern: $R.URL.String()
+      - pattern: mux.Vars(...)
+      - pattern: chi.URLParam(...)
+      # Gin, Echo, Fiber
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "func $F(..., $C *gin.Context, ...) { ... }"
+              - pattern-inside: "func (..., $C *gin.Context, ...) { ... }"
+              - pattern-inside: "func $F(..., $C echo.Context, ...) $T { ... }"
+              - pattern-inside: "func (..., $C echo.Context, ...) $T { ... }"
+              - pattern-inside: "func $F(..., $C *fiber.Ctx, ...) $T { ... }"
+              - pattern-inside: "func (..., $C *fiber.Ctx, ...) $T { ... }"
+          - pattern-either:
+              - pattern: $C.Param(...)
+              - pattern: $C.Params(...)
+              - pattern: $C.Query(...)
+              - pattern: $C.DefaultQuery(...)
+              - pattern: $C.QueryParam(...)
+              - pattern: $C.PostForm(...)
+              - pattern: $C.FormValue(...)
+              - pattern: $C.GetHeader(...)
+              - pattern: $C.Cookie(...)
+              - pattern: $C.Cookies(...)
+              - pattern: $C.Body()
+              - pattern: $C.Request.FormValue(...)
+              - pattern: $C.Request.PostFormValue(...)
+              - pattern: $C.Request.UserAgent()
+              - pattern: $C.Request.Referer()
+              - pattern: $C.Request.URL.Query()
+              - pattern: $C.Request.URL.RawQuery
+              - pattern: $C.Request.URL.Path
+              - pattern: $C.Request.Header.Get(...)
+              - pattern: $C.Request.Header[...]
+              - pattern: $C.Request.Cookie(...)
+              - pattern: $C.Request.Body
+              - pattern: $C.Request.Form
+              - pattern: $C.Request.PostForm
+              - pattern: $C.Request.Host
+              - pattern: $C.Request.RequestURI
+              - pattern: $C.Request.URL.String()
+              - pattern: $C.Request().FormValue(...)
+              - pattern: $C.Request().PostFormValue(...)
+              - pattern: $C.Request().UserAgent()
+              - pattern: $C.Request().Referer()
+              - pattern: $C.Request().URL.Query()
+              - pattern: $C.Request().URL.RawQuery
+              - pattern: $C.Request().URL.Path
+              - pattern: $C.Request().Header.Get(...)
+              - pattern: $C.Request().Header[...]
+              - pattern: $C.Request().Cookie(...)
+              - pattern: $C.Request().Body
+              - pattern: $C.Request().Form
+              - pattern: $C.Request().PostForm
+              - pattern: $C.Request().Host
+              - pattern: $C.Request().RequestURI
+              - pattern: $C.Request().URL.String()
+      # Get reads a header in Fiber. In Gin and Echo it reads what the server itself stored.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "func $F(..., $C *fiber.Ctx, ...) $T { ... }"
+              - pattern-inside: "func (..., $C *fiber.Ctx, ...) $T { ... }"
+          - pattern: $C.Get(...)
+      # A body decoded into a variable
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: json.NewDecoder($R.Body).Decode(&$BODY)
+              - pattern: $C.ShouldBindJSON(&$BODY)
+              - pattern: $C.ShouldBindQuery(&$BODY)
+              - pattern: $C.ShouldBindUri(&$BODY)
+              - pattern: $C.ShouldBind(&$BODY)
+              - pattern: $C.BindJSON(&$BODY)
+              - pattern: $C.Bind(&$BODY)
+              - pattern: $C.BodyParser(&$BODY)
+          - focus-metavariable: $BODY
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: os.Open($X, ...)
+              - pattern: os.OpenFile($X, ...)
+              - pattern: os.ReadFile($X, ...)
+              - pattern: os.WriteFile($X, ...)
+              - pattern: os.Create($X, ...)
+              - pattern: os.Remove($X, ...)
+              - pattern: os.Stat($X)
+              - pattern: os.Rename($X, $TO)
+              - pattern: os.Rename($FROM, $X)
+              - pattern: ioutil.ReadFile($X, ...)
+              - pattern: ioutil.WriteFile($X, ...)
+              - pattern: http.ServeFile($W, $REQ, $X)
+              - pattern: $CTX.File($X)
+              - pattern: $CTX.SendFile($X, ...)
+          - focus-metavariable: $X
+    pattern-sanitizers:
+      - pattern: strconv.Atoi(...)
+      - pattern: strconv.ParseInt(...)
+      - pattern: strconv.ParseUint(...)
+      - pattern: strconv.ParseFloat(...)
+      - pattern: strconv.ParseBool(...)
+      - pattern: uuid.Parse(...)
+      - pattern: uuid.MustParse(...)
+      - pattern: filepath.Base(...)
+  - id: fortknoxx-go-directory-traversal
+    languages: [go]
+    severity: ERROR
+    message: Request data chooses a folder. filepath.Base is not enough here, because it returns ".." unchanged.
+    metadata:
+      cwe: 'CWE-22: Improper Limitation of a Pathname to a Restricted Directory'
+      owasp: 'A01:2021 - Broken Access Control'
+      category: security
+      confidence: MEDIUM
+      source: fortknoxx
+    mode: taint
+    pattern-sources:
+      # net/http
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "func $F(..., $R *http.Request, ...) { ... }"
+              - pattern-inside: "func (..., $R *http.Request, ...) { ... }"
+          - pattern-either:
+              - pattern: $R.FormValue(...)
+              - pattern: $R.PostFormValue(...)
+              - pattern: $R.PathValue(...)
+              - pattern: $R.UserAgent()
+              - pattern: $R.Referer()
+              - pattern: $R.URL.Query()
+              - pattern: $R.URL.RawQuery
+              - pattern: $R.URL.Path
+              - pattern: $R.Header.Get(...)
+              - pattern: $R.Header[...]
+              - pattern: $R.Cookie(...)
+              - pattern: $R.Body
+              - pattern: $R.Form
+              - pattern: $R.PostForm
+              - pattern: $R.Host
+              - pattern: $R.RequestURI
+              - pattern: $R.URL.String()
+      - pattern: mux.Vars(...)
+      - pattern: chi.URLParam(...)
+      # Gin, Echo, Fiber
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "func $F(..., $C *gin.Context, ...) { ... }"
+              - pattern-inside: "func (..., $C *gin.Context, ...) { ... }"
+              - pattern-inside: "func $F(..., $C echo.Context, ...) $T { ... }"
+              - pattern-inside: "func (..., $C echo.Context, ...) $T { ... }"
+              - pattern-inside: "func $F(..., $C *fiber.Ctx, ...) $T { ... }"
+              - pattern-inside: "func (..., $C *fiber.Ctx, ...) $T { ... }"
+          - pattern-either:
+              - pattern: $C.Param(...)
+              - pattern: $C.Params(...)
+              - pattern: $C.Query(...)
+              - pattern: $C.DefaultQuery(...)
+              - pattern: $C.QueryParam(...)
+              - pattern: $C.PostForm(...)
+              - pattern: $C.FormValue(...)
+              - pattern: $C.GetHeader(...)
+              - pattern: $C.Cookie(...)
+              - pattern: $C.Cookies(...)
+              - pattern: $C.Body()
+              - pattern: $C.Request.FormValue(...)
+              - pattern: $C.Request.PostFormValue(...)
+              - pattern: $C.Request.UserAgent()
+              - pattern: $C.Request.Referer()
+              - pattern: $C.Request.URL.Query()
+              - pattern: $C.Request.URL.RawQuery
+              - pattern: $C.Request.URL.Path
+              - pattern: $C.Request.Header.Get(...)
+              - pattern: $C.Request.Header[...]
+              - pattern: $C.Request.Cookie(...)
+              - pattern: $C.Request.Body
+              - pattern: $C.Request.Form
+              - pattern: $C.Request.PostForm
+              - pattern: $C.Request.Host
+              - pattern: $C.Request.RequestURI
+              - pattern: $C.Request.URL.String()
+              - pattern: $C.Request().FormValue(...)
+              - pattern: $C.Request().PostFormValue(...)
+              - pattern: $C.Request().UserAgent()
+              - pattern: $C.Request().Referer()
+              - pattern: $C.Request().URL.Query()
+              - pattern: $C.Request().URL.RawQuery
+              - pattern: $C.Request().URL.Path
+              - pattern: $C.Request().Header.Get(...)
+              - pattern: $C.Request().Header[...]
+              - pattern: $C.Request().Cookie(...)
+              - pattern: $C.Request().Body
+              - pattern: $C.Request().Form
+              - pattern: $C.Request().PostForm
+              - pattern: $C.Request().Host
+              - pattern: $C.Request().RequestURI
+              - pattern: $C.Request().URL.String()
+      # Get reads a header in Fiber. In Gin and Echo it reads what the server itself stored.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "func $F(..., $C *fiber.Ctx, ...) $T { ... }"
+              - pattern-inside: "func (..., $C *fiber.Ctx, ...) $T { ... }"
+          - pattern: $C.Get(...)
+      # A body decoded into a variable
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: json.NewDecoder($R.Body).Decode(&$BODY)
+              - pattern: $C.ShouldBindJSON(&$BODY)
+              - pattern: $C.ShouldBindQuery(&$BODY)
+              - pattern: $C.ShouldBindUri(&$BODY)
+              - pattern: $C.ShouldBind(&$BODY)
+              - pattern: $C.BindJSON(&$BODY)
+              - pattern: $C.Bind(&$BODY)
+              - pattern: $C.BodyParser(&$BODY)
+          - focus-metavariable: $BODY
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: os.RemoveAll($X, ...)
+              - pattern: os.ReadDir($X, ...)
+              - pattern: os.MkdirAll($X, ...)
+              - pattern: ioutil.ReadDir($X, ...)
+              - pattern: filepath.Walk($X, ...)
+              - pattern: filepath.WalkDir($X, ...)
+          - focus-metavariable: $X
+    pattern-sanitizers:
+      - pattern: strconv.Atoi(...)
+      - pattern: strconv.ParseInt(...)
+      - pattern: strconv.ParseUint(...)
+      - pattern: strconv.ParseFloat(...)
+      - pattern: strconv.ParseBool(...)
+      - pattern: uuid.Parse(...)
+      - pattern: uuid.MustParse(...)
+  - id: fortknoxx-go-ssrf
+    languages: [go]
+    severity: ERROR
+    message: The request decides which server is called. Allow only known hosts.
+    metadata:
+      cwe: 'CWE-918: Server-Side Request Forgery (SSRF)'
+      owasp: 'A10:2021 - Server-Side Request Forgery'
+      category: security
+      confidence: MEDIUM
+      source: fortknoxx
+    mode: taint
+    pattern-sources:
+      # net/http
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "func $F(..., $R *http.Request, ...) { ... }"
+              - pattern-inside: "func (..., $R *http.Request, ...) { ... }"
+          - pattern-either:
+              - pattern: $R.FormValue(...)
+              - pattern: $R.PostFormValue(...)
+              - pattern: $R.PathValue(...)
+              - pattern: $R.UserAgent()
+              - pattern: $R.Referer()
+              - pattern: $R.URL.Query()
+              - pattern: $R.URL.RawQuery
+              - pattern: $R.URL.Path
+              - pattern: $R.Header.Get(...)
+              - pattern: $R.Header[...]
+              - pattern: $R.Cookie(...)
+              - pattern: $R.Body
+              - pattern: $R.Form
+              - pattern: $R.PostForm
+              - pattern: $R.Host
+              - pattern: $R.RequestURI
+              - pattern: $R.URL.String()
+      - pattern: mux.Vars(...)
+      - pattern: chi.URLParam(...)
+      # Gin, Echo, Fiber
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "func $F(..., $C *gin.Context, ...) { ... }"
+              - pattern-inside: "func (..., $C *gin.Context, ...) { ... }"
+              - pattern-inside: "func $F(..., $C echo.Context, ...) $T { ... }"
+              - pattern-inside: "func (..., $C echo.Context, ...) $T { ... }"
+              - pattern-inside: "func $F(..., $C *fiber.Ctx, ...) $T { ... }"
+              - pattern-inside: "func (..., $C *fiber.Ctx, ...) $T { ... }"
+          - pattern-either:
+              - pattern: $C.Param(...)
+              - pattern: $C.Params(...)
+              - pattern: $C.Query(...)
+              - pattern: $C.DefaultQuery(...)
+              - pattern: $C.QueryParam(...)
+              - pattern: $C.PostForm(...)
+              - pattern: $C.FormValue(...)
+              - pattern: $C.GetHeader(...)
+              - pattern: $C.Cookie(...)
+              - pattern: $C.Cookies(...)
+              - pattern: $C.Body()
+              - pattern: $C.Request.FormValue(...)
+              - pattern: $C.Request.PostFormValue(...)
+              - pattern: $C.Request.UserAgent()
+              - pattern: $C.Request.Referer()
+              - pattern: $C.Request.URL.Query()
+              - pattern: $C.Request.URL.RawQuery
+              - pattern: $C.Request.URL.Path
+              - pattern: $C.Request.Header.Get(...)
+              - pattern: $C.Request.Header[...]
+              - pattern: $C.Request.Cookie(...)
+              - pattern: $C.Request.Body
+              - pattern: $C.Request.Form
+              - pattern: $C.Request.PostForm
+              - pattern: $C.Request.Host
+              - pattern: $C.Request.RequestURI
+              - pattern: $C.Request.URL.String()
+              - pattern: $C.Request().FormValue(...)
+              - pattern: $C.Request().PostFormValue(...)
+              - pattern: $C.Request().UserAgent()
+              - pattern: $C.Request().Referer()
+              - pattern: $C.Request().URL.Query()
+              - pattern: $C.Request().URL.RawQuery
+              - pattern: $C.Request().URL.Path
+              - pattern: $C.Request().Header.Get(...)
+              - pattern: $C.Request().Header[...]
+              - pattern: $C.Request().Cookie(...)
+              - pattern: $C.Request().Body
+              - pattern: $C.Request().Form
+              - pattern: $C.Request().PostForm
+              - pattern: $C.Request().Host
+              - pattern: $C.Request().RequestURI
+              - pattern: $C.Request().URL.String()
+      # Get reads a header in Fiber. In Gin and Echo it reads what the server itself stored.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "func $F(..., $C *fiber.Ctx, ...) $T { ... }"
+              - pattern-inside: "func (..., $C *fiber.Ctx, ...) $T { ... }"
+          - pattern: $C.Get(...)
+      # A body decoded into a variable
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: json.NewDecoder($R.Body).Decode(&$BODY)
+              - pattern: $C.ShouldBindJSON(&$BODY)
+              - pattern: $C.ShouldBindQuery(&$BODY)
+              - pattern: $C.ShouldBindUri(&$BODY)
+              - pattern: $C.ShouldBind(&$BODY)
+              - pattern: $C.BindJSON(&$BODY)
+              - pattern: $C.Bind(&$BODY)
+              - pattern: $C.BodyParser(&$BODY)
+          - focus-metavariable: $BODY
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: http.Get($X)
+              - pattern: http.Head($X)
+              - pattern: http.Post($X, ...)
+              - pattern: http.PostForm($X, ...)
+              - pattern: http.NewRequest($M, $X, ...)
+              - pattern: http.NewRequestWithContext($CTX, $M, $X, ...)
+          - focus-metavariable: $X
+      - patterns:
+          - pattern-either:
+              - pattern: $CLIENT.Get($X)
+              - pattern: $CLIENT.Head($X)
+              - pattern: $CLIENT.Post($X, $TYPE, $DATA)
+              - pattern: $CLIENT.PostForm($X, $DATA)
+          - metavariable-regex: {metavariable: $CLIENT, regex: '(?i)^(.*[.])?(client|\w*httpclient|defaultclient)$'}
+          - focus-metavariable: $X
+    pattern-sanitizers:
+      - pattern: strconv.Atoi(...)
+      - pattern: strconv.ParseInt(...)
+      - pattern: strconv.ParseUint(...)
+      - pattern: strconv.ParseFloat(...)
+      - pattern: strconv.ParseBool(...)
+      - pattern: uuid.Parse(...)
+      - pattern: uuid.MustParse(...)
+      # The host is fixed
+      - patterns:
+          - pattern-either:
+              - pattern: '"$START" + $REST'
+              - pattern: 'fmt.Sprintf("$START", ...)'
+          - metavariable-regex: {metavariable: $START, regex: '^https?://[^/%?#]+/'}
+  - id: fortknoxx-go-open-redirect
+    languages: [go]
+    severity: WARNING
+    message: The request decides where the user is sent. Allow only known targets.
+    metadata:
+      cwe: 'CWE-601: URL Redirection to Untrusted Site (Open Redirect)'
+      owasp: 'A01:2021 - Broken Access Control'
+      category: security
+      confidence: MEDIUM
+      source: fortknoxx
+    mode: taint
+    pattern-sources:
+      # net/http
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "func $F(..., $R *http.Request, ...) { ... }"
+              - pattern-inside: "func (..., $R *http.Request, ...) { ... }"
+          - pattern-either:
+              - pattern: $R.FormValue(...)
+              - pattern: $R.PostFormValue(...)
+              - pattern: $R.PathValue(...)
+              - pattern: $R.UserAgent()
+              - pattern: $R.Referer()
+              - pattern: $R.URL.Query()
+              - pattern: $R.URL.RawQuery
+              - pattern: $R.URL.Path
+              - pattern: $R.Header.Get(...)
+              - pattern: $R.Header[...]
+              - pattern: $R.Cookie(...)
+              - pattern: $R.Body
+              - pattern: $R.Form
+              - pattern: $R.PostForm
+      - pattern: mux.Vars(...)
+      - pattern: chi.URLParam(...)
+      # Gin, Echo, Fiber
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "func $F(..., $C *gin.Context, ...) { ... }"
+              - pattern-inside: "func (..., $C *gin.Context, ...) { ... }"
+              - pattern-inside: "func $F(..., $C echo.Context, ...) $T { ... }"
+              - pattern-inside: "func (..., $C echo.Context, ...) $T { ... }"
+              - pattern-inside: "func $F(..., $C *fiber.Ctx, ...) $T { ... }"
+              - pattern-inside: "func (..., $C *fiber.Ctx, ...) $T { ... }"
+          - pattern-either:
+              - pattern: $C.Param(...)
+              - pattern: $C.Params(...)
+              - pattern: $C.Query(...)
+              - pattern: $C.DefaultQuery(...)
+              - pattern: $C.QueryParam(...)
+              - pattern: $C.PostForm(...)
+              - pattern: $C.FormValue(...)
+              - pattern: $C.GetHeader(...)
+              - pattern: $C.Cookie(...)
+              - pattern: $C.Cookies(...)
+              - pattern: $C.Body()
+              - pattern: $C.Request.FormValue(...)
+              - pattern: $C.Request.PostFormValue(...)
+              - pattern: $C.Request.UserAgent()
+              - pattern: $C.Request.Referer()
+              - pattern: $C.Request.URL.Query()
+              - pattern: $C.Request.URL.RawQuery
+              - pattern: $C.Request.URL.Path
+              - pattern: $C.Request.Header.Get(...)
+              - pattern: $C.Request.Header[...]
+              - pattern: $C.Request.Cookie(...)
+              - pattern: $C.Request.Body
+              - pattern: $C.Request.Form
+              - pattern: $C.Request.PostForm
+              - pattern: $C.Request().FormValue(...)
+              - pattern: $C.Request().PostFormValue(...)
+              - pattern: $C.Request().UserAgent()
+              - pattern: $C.Request().Referer()
+              - pattern: $C.Request().URL.Query()
+              - pattern: $C.Request().URL.RawQuery
+              - pattern: $C.Request().URL.Path
+              - pattern: $C.Request().Header.Get(...)
+              - pattern: $C.Request().Header[...]
+              - pattern: $C.Request().Cookie(...)
+              - pattern: $C.Request().Body
+              - pattern: $C.Request().Form
+              - pattern: $C.Request().PostForm
+      # Get reads a header in Fiber. In Gin and Echo it reads what the server itself stored.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "func $F(..., $C *fiber.Ctx, ...) $T { ... }"
+              - pattern-inside: "func (..., $C *fiber.Ctx, ...) $T { ... }"
+          - pattern: $C.Get(...)
+      # A body decoded into a variable
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: json.NewDecoder($R.Body).Decode(&$BODY)
+              - pattern: $C.ShouldBindJSON(&$BODY)
+              - pattern: $C.ShouldBindQuery(&$BODY)
+              - pattern: $C.ShouldBindUri(&$BODY)
+              - pattern: $C.ShouldBind(&$BODY)
+              - pattern: $C.BindJSON(&$BODY)
+              - pattern: $C.Bind(&$BODY)
+              - pattern: $C.BodyParser(&$BODY)
+          - focus-metavariable: $BODY
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: http.Redirect($W, $REQ, $X, $CODE)
+          - focus-metavariable: $X
+      - patterns:
+          - pattern-either:
+              - pattern: $C.Redirect($CODE, $X)
+              - pattern: $C.Redirect($X)
+          - pattern-not: http.Redirect(...)
+          - focus-metavariable: $X
+    pattern-sanitizers:
+      - pattern: strconv.Atoi(...)
+      - pattern: strconv.ParseInt(...)
+      - pattern: strconv.ParseUint(...)
+      - pattern: strconv.ParseFloat(...)
+      - pattern: strconv.ParseBool(...)
+      - pattern: uuid.Parse(...)
+      - pattern: uuid.MustParse(...)
+      - pattern: url.QueryEscape(...)
+      # The target stays on this site, or on a fixed one
+      - patterns:
+          - pattern-either:
+              - pattern: '"$START" + $REST'
+              - pattern: 'fmt.Sprintf("$START", ...)'
+          - metavariable-regex: {metavariable: $START, regex: '^(/[^/%\\]|https?://[^/%?#]+/)'}
+      # The usual redirect from http to https on the same host
+      - pattern: '"$START" + $R.Host + $REST'
+  - id: fortknoxx-go-sql-injection
+    languages: [go]
+    severity: ERROR
+    message: Request data becomes part of an SQL text. Pass it as a parameter instead.
+    metadata:
+      cwe: 'CWE-89: SQL Injection'
+      owasp: 'A03:2021 - Injection'
+      category: security
+      confidence: HIGH
+      source: fortknoxx
+    mode: taint
+    pattern-sources:
+      # net/http
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "func $F(..., $R *http.Request, ...) { ... }"
+              - pattern-inside: "func (..., $R *http.Request, ...) { ... }"
+          - pattern-either:
+              - pattern: $R.FormValue(...)
+              - pattern: $R.PostFormValue(...)
+              - pattern: $R.PathValue(...)
+              - pattern: $R.UserAgent()
+              - pattern: $R.Referer()
+              - pattern: $R.URL.Query()
+              - pattern: $R.URL.RawQuery
+              - pattern: $R.URL.Path
+              - pattern: $R.Header.Get(...)
+              - pattern: $R.Header[...]
+              - pattern: $R.Cookie(...)
+              - pattern: $R.Body
+              - pattern: $R.Form
+              - pattern: $R.PostForm
+              - pattern: $R.Host
+              - pattern: $R.RequestURI
+              - pattern: $R.URL.String()
+      - pattern: mux.Vars(...)
+      - pattern: chi.URLParam(...)
+      # Gin, Echo, Fiber
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "func $F(..., $C *gin.Context, ...) { ... }"
+              - pattern-inside: "func (..., $C *gin.Context, ...) { ... }"
+              - pattern-inside: "func $F(..., $C echo.Context, ...) $T { ... }"
+              - pattern-inside: "func (..., $C echo.Context, ...) $T { ... }"
+              - pattern-inside: "func $F(..., $C *fiber.Ctx, ...) $T { ... }"
+              - pattern-inside: "func (..., $C *fiber.Ctx, ...) $T { ... }"
+          - pattern-either:
+              - pattern: $C.Param(...)
+              - pattern: $C.Params(...)
+              - pattern: $C.Query(...)
+              - pattern: $C.DefaultQuery(...)
+              - pattern: $C.QueryParam(...)
+              - pattern: $C.PostForm(...)
+              - pattern: $C.FormValue(...)
+              - pattern: $C.GetHeader(...)
+              - pattern: $C.Cookie(...)
+              - pattern: $C.Cookies(...)
+              - pattern: $C.Body()
+              - pattern: $C.Request.FormValue(...)
+              - pattern: $C.Request.PostFormValue(...)
+              - pattern: $C.Request.UserAgent()
+              - pattern: $C.Request.Referer()
+              - pattern: $C.Request.URL.Query()
+              - pattern: $C.Request.URL.RawQuery
+              - pattern: $C.Request.URL.Path
+              - pattern: $C.Request.Header.Get(...)
+              - pattern: $C.Request.Header[...]
+              - pattern: $C.Request.Cookie(...)
+              - pattern: $C.Request.Body
+              - pattern: $C.Request.Form
+              - pattern: $C.Request.PostForm
+              - pattern: $C.Request.Host
+              - pattern: $C.Request.RequestURI
+              - pattern: $C.Request.URL.String()
+              - pattern: $C.Request().FormValue(...)
+              - pattern: $C.Request().PostFormValue(...)
+              - pattern: $C.Request().UserAgent()
+              - pattern: $C.Request().Referer()
+              - pattern: $C.Request().URL.Query()
+              - pattern: $C.Request().URL.RawQuery
+              - pattern: $C.Request().URL.Path
+              - pattern: $C.Request().Header.Get(...)
+              - pattern: $C.Request().Header[...]
+              - pattern: $C.Request().Cookie(...)
+              - pattern: $C.Request().Body
+              - pattern: $C.Request().Form
+              - pattern: $C.Request().PostForm
+              - pattern: $C.Request().Host
+              - pattern: $C.Request().RequestURI
+              - pattern: $C.Request().URL.String()
+      # Get reads a header in Fiber. In Gin and Echo it reads what the server itself stored.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "func $F(..., $C *fiber.Ctx, ...) $T { ... }"
+              - pattern-inside: "func (..., $C *fiber.Ctx, ...) $T { ... }"
+          - pattern: $C.Get(...)
+      # A body decoded into a variable
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: json.NewDecoder($R.Body).Decode(&$BODY)
+              - pattern: $C.ShouldBindJSON(&$BODY)
+              - pattern: $C.ShouldBindQuery(&$BODY)
+              - pattern: $C.ShouldBindUri(&$BODY)
+              - pattern: $C.ShouldBind(&$BODY)
+              - pattern: $C.BindJSON(&$BODY)
+              - pattern: $C.Bind(&$BODY)
+              - pattern: $C.BodyParser(&$BODY)
+          - focus-metavariable: $BODY
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $DB.Exec($X, ...)
+              - pattern: $DB.QueryRow($X, ...)
+              - pattern: $DB.Queryx($X, ...)
+              - pattern: $DB.QueryRowx($X, ...)
+              - pattern: $DB.Raw($X, ...)
+              - pattern: $DB.Prepare($X, ...)
+              - pattern: $DB.ExecContext($CTX, $X, ...)
+              - pattern: $DB.QueryContext($CTX, $X, ...)
+              - pattern: $DB.QueryRowContext($CTX, $X, ...)
+              - pattern: $DB.PrepareContext($CTX, $X, ...)
+          - focus-metavariable: $X
+      # pgx takes the context first
+      - patterns:
+          - pattern-either:
+              - pattern: $DB.Exec($CTX, $X, ...)
+              - pattern: $DB.Query($CTX, $X, ...)
+              - pattern: $DB.QueryRow($CTX, $X, ...)
+          - metavariable-regex: {metavariable: $CTX, regex: '(?i)^[^"`]*(ctx|context)[^"`]*$'}
+          - focus-metavariable: $X
+      - patterns:
+          - pattern: $DB.Query($X, ...)
+          - pattern-not: $DB.Query($Y)
+          - focus-metavariable: $X
+      - patterns:
+          - pattern: "$DB.Query($X)"
+          - metavariable-regex: {metavariable: $DB, regex: "(?i)^(.*[.])?(db|tx|conn|sql|store|database)$"}
+          - focus-metavariable: $X
+    pattern-sanitizers:
+      - pattern: strconv.Atoi(...)
+      - pattern: strconv.ParseInt(...)
+      - pattern: strconv.ParseUint(...)
+      - pattern: strconv.ParseFloat(...)
+      - pattern: strconv.ParseBool(...)
+      - pattern: uuid.Parse(...)
+      - pattern: uuid.MustParse(...)
+  - id: fortknoxx-go-xss-link
+    languages: [go]
+    severity: WARNING
+    message: Request data becomes a link target. HTML escaping does not stop "javascript:" links; check the scheme.
+    metadata:
+      cwe: 'CWE-79: Cross-site Scripting'
+      owasp: 'A03:2021 - Injection'
+      category: security
+      confidence: MEDIUM
+      source: fortknoxx
+    mode: taint
+    pattern-sources:
+      # net/http
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "func $F(..., $R *http.Request, ...) { ... }"
+              - pattern-inside: "func (..., $R *http.Request, ...) { ... }"
+          - pattern-either:
+              - pattern: $R.FormValue(...)
+              - pattern: $R.PostFormValue(...)
+              - pattern: $R.PathValue(...)
+              - pattern: $R.UserAgent()
+              - pattern: $R.Referer()
+              - pattern: $R.URL.Query()
+              - pattern: $R.URL.RawQuery
+              - pattern: $R.URL.Path
+              - pattern: $R.Header.Get(...)
+              - pattern: $R.Header[...]
+              - pattern: $R.Cookie(...)
+              - pattern: $R.Body
+              - pattern: $R.Form
+              - pattern: $R.PostForm
+              - pattern: $R.Host
+              - pattern: $R.RequestURI
+              - pattern: $R.URL.String()
+      - pattern: mux.Vars(...)
+      - pattern: chi.URLParam(...)
+      # Gin, Echo, Fiber
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "func $F(..., $C *gin.Context, ...) { ... }"
+              - pattern-inside: "func (..., $C *gin.Context, ...) { ... }"
+              - pattern-inside: "func $F(..., $C echo.Context, ...) $T { ... }"
+              - pattern-inside: "func (..., $C echo.Context, ...) $T { ... }"
+              - pattern-inside: "func $F(..., $C *fiber.Ctx, ...) $T { ... }"
+              - pattern-inside: "func (..., $C *fiber.Ctx, ...) $T { ... }"
+          - pattern-either:
+              - pattern: $C.Param(...)
+              - pattern: $C.Params(...)
+              - pattern: $C.Query(...)
+              - pattern: $C.DefaultQuery(...)
+              - pattern: $C.QueryParam(...)
+              - pattern: $C.PostForm(...)
+              - pattern: $C.FormValue(...)
+              - pattern: $C.GetHeader(...)
+              - pattern: $C.Cookie(...)
+              - pattern: $C.Cookies(...)
+              - pattern: $C.Body()
+              - pattern: $C.Request.FormValue(...)
+              - pattern: $C.Request.PostFormValue(...)
+              - pattern: $C.Request.UserAgent()
+              - pattern: $C.Request.Referer()
+              - pattern: $C.Request.URL.Query()
+              - pattern: $C.Request.URL.RawQuery
+              - pattern: $C.Request.URL.Path
+              - pattern: $C.Request.Header.Get(...)
+              - pattern: $C.Request.Header[...]
+              - pattern: $C.Request.Cookie(...)
+              - pattern: $C.Request.Body
+              - pattern: $C.Request.Form
+              - pattern: $C.Request.PostForm
+              - pattern: $C.Request.Host
+              - pattern: $C.Request.RequestURI
+              - pattern: $C.Request.URL.String()
+              - pattern: $C.Request().FormValue(...)
+              - pattern: $C.Request().PostFormValue(...)
+              - pattern: $C.Request().UserAgent()
+              - pattern: $C.Request().Referer()
+              - pattern: $C.Request().URL.Query()
+              - pattern: $C.Request().URL.RawQuery
+              - pattern: $C.Request().URL.Path
+              - pattern: $C.Request().Header.Get(...)
+              - pattern: $C.Request().Header[...]
+              - pattern: $C.Request().Cookie(...)
+              - pattern: $C.Request().Body
+              - pattern: $C.Request().Form
+              - pattern: $C.Request().PostForm
+              - pattern: $C.Request().Host
+              - pattern: $C.Request().RequestURI
+              - pattern: $C.Request().URL.String()
+      # Get reads a header in Fiber. In Gin and Echo it reads what the server itself stored.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "func $F(..., $C *fiber.Ctx, ...) $T { ... }"
+              - pattern-inside: "func (..., $C *fiber.Ctx, ...) $T { ... }"
+          - pattern: $C.Get(...)
+      # A body decoded into a variable
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: json.NewDecoder($R.Body).Decode(&$BODY)
+              - pattern: $C.ShouldBindJSON(&$BODY)
+              - pattern: $C.ShouldBindQuery(&$BODY)
+              - pattern: $C.ShouldBindUri(&$BODY)
+              - pattern: $C.ShouldBind(&$BODY)
+              - pattern: $C.BindJSON(&$BODY)
+              - pattern: $C.Bind(&$BODY)
+              - pattern: $C.BodyParser(&$BODY)
+          - focus-metavariable: $BODY
+    pattern-sinks:
+      - patterns:
+          - pattern: fmt.Fprintf($W, "$HTML", ..., $X, ...)
+          - metavariable-regex: {metavariable: $HTML, regex: '(?i).*(href|src|action)\s*=\s*[\x27"\\\\]*%[sv].*'}
+          - focus-metavariable: $X
+    pattern-sanitizers:
+      - pattern: strconv.Atoi(...)
+      - pattern: strconv.ParseInt(...)
+      - pattern: strconv.ParseUint(...)
+      - pattern: strconv.ParseFloat(...)
+      - pattern: strconv.ParseBool(...)
+      - pattern: uuid.Parse(...)
+      - pattern: uuid.MustParse(...)
+      - pattern: url.QueryEscape(...)

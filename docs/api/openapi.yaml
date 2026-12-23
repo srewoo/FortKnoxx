@@ -1514,6 +1514,35 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/repositories/{repo_id}/scanner-accuracy:
+    get:
+      tags:
+      - triage
+      summary: Get Scanner Accuracy
+      description: How often each scanner rule was wrong, according to people's decisions in this repository.
+      operationId: get_scanner_accuracy_api_repositories__repo_id__scanner_accuracy_get
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Get Scanner Accuracy Api Repositories  Repo Id  Scanner Accuracy Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/findings/{finding_id}/history:
     get:
       tags:
@@ -2170,57 +2199,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SettingsResponse'
-  /api/settings/api-keys:
-    get:
-      tags:
-      - settings
-      summary: Get Api Keys Values
-      description: 'Return masked key values for the admin UI.
-
-
-        WARNING: only the first 8 characters of each key are returned;
-
-        full plaintext is never sent to the frontend.'
-      operationId: get_api_keys_values_api_settings_api_keys_get
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                additionalProperties: true
-                type: object
-                title: Response Get Api Keys Values Api Settings Api Keys Get
-    post:
-      tags:
-      - settings
-      summary: Update Api Keys
-      description: 'Encrypted store of LLM provider keys + scanner tokens.
-
-
-        Pass an empty string to delete a single key.'
-      operationId: update_api_keys_api_settings_api_keys_post
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UpdateAPIKeysRequest'
-        required: true
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                additionalProperties: true
-                type: object
-                title: Response Update Api Keys Api Settings Api Keys Post
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
   /api/settings/scanners:
     get:
       tags:
@@ -2320,6 +2298,176 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/settings/api-keys:
+    get:
+      tags:
+      - settings
+      summary: Get Api Keys Values
+      description: 'Masked key values for the admin UI: the first 8 characters at most.'
+      operationId: get_api_keys_values_api_settings_api_keys_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Get Api Keys Values Api Settings Api Keys Get
+    post:
+      tags:
+      - settings
+      summary: Update Api Keys
+      description: 'Check, then encrypt and store, LLM provider keys and scanner tokens.
+
+
+        Pass an empty string to delete a single key. The Snyk token is stored
+
+        unchecked. A rejected key answers 400 with ``detail.errors`` per field.'
+      operationId: update_api_keys_api_settings_api_keys_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateAPIKeysRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Update Api Keys Api Settings Api Keys Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/settings/api-keys/verify:
+    post:
+      tags:
+      - settings
+      summary: Verify Saved Api Keys
+      description: Re-check the saved keys. ``results`` maps each one to its error, or null if valid.
+      operationId: verify_saved_api_keys_api_settings_api_keys_verify_post
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  additionalProperties:
+                    anyOf:
+                    - type: string
+                    - type: 'null'
+                  type: object
+                type: object
+                title: Response Verify Saved Api Keys Api Settings Api Keys Verify Post
+  /api/settings/custom-llm:
+    get:
+      tags:
+      - settings
+      summary: Get Custom Llm
+      description: The saved endpoint. Only the last 4 characters of the key are returned.
+      operationId: get_custom_llm_api_settings_custom_llm_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Get Custom Llm Api Settings Custom Llm Get
+    put:
+      tags:
+      - settings
+      summary: Save Custom Llm
+      description: Send one tiny completion with these settings; save them only if it works.
+      operationId: save_custom_llm_api_settings_custom_llm_put
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveEndpointRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Save Custom Llm Api Settings Custom Llm Put
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      tags:
+      - settings
+      summary: Remove Custom Llm
+      operationId: remove_custom_llm_api_settings_custom_llm_delete
+      responses:
+        '204':
+          description: Successful Response
+  /api/settings/custom-llm/models:
+    post:
+      tags:
+      - settings
+      summary: List Custom Llm Models
+      description: Ask the endpoint which models this key can use. Saves nothing.
+      operationId: list_custom_llm_models_api_settings_custom_llm_models_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EndpointRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  items:
+                    type: string
+                  type: array
+                type: object
+                title: Response List Custom Llm Models Api Settings Custom Llm Models Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/ai/providers:
+    get:
+      tags:
+      - settings
+      summary: List Ai Providers
+      description: 'For the AI-fix picker: extra choices, and which providers have a key.
+
+
+        No URL or key, so developers may read it.'
+      operationId: list_ai_providers_api_ai_providers_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response List Ai Providers Api Ai Providers Get
   /api/reports/generate:
     post:
       tags:
@@ -3354,6 +3502,26 @@ components:
           default: []
       type: object
       title: DiffScanRequest
+    EndpointRequest:
+      properties:
+        base_url:
+          type: string
+          maxLength: 2048
+          minLength: 1
+          title: Base Url
+        api_key:
+          anyOf:
+          - type: string
+            maxLength: 4096
+            minLength: 1
+            pattern: ^[\x21-\x7e]+$
+          - type: 'null'
+          title: Api Key
+      additionalProperties: false
+      type: object
+      required:
+      - base_url
+      title: EndpointRequest
     GitIntegrationStatus:
       properties:
         provider:
@@ -3870,6 +4038,33 @@ components:
       required:
       - idempotency_key
       title: RunnerJobResultRequest
+    SaveEndpointRequest:
+      properties:
+        base_url:
+          type: string
+          maxLength: 2048
+          minLength: 1
+          title: Base Url
+        api_key:
+          anyOf:
+          - type: string
+            maxLength: 4096
+            minLength: 1
+            pattern: ^[\x21-\x7e]+$
+          - type: 'null'
+          title: Api Key
+        model:
+          type: string
+          maxLength: 200
+          minLength: 1
+          pattern: ^[\x21-\x7e]+$
+          title: Model
+      additionalProperties: false
+      type: object
+      required:
+      - base_url
+      - model
+      title: SaveEndpointRequest
     Scan:
       properties:
         id:
@@ -3952,7 +4147,9 @@ components:
           title: Quality Score
           default: 100
         compliance_score:
-          type: integer
+          anyOf:
+          - type: integer
+          - type: 'null'
           title: Compliance Score
           default: 100
         scan_results:
@@ -4068,8 +4265,8 @@ components:
         enable_nuclei:
           type: boolean
           title: Enable Nuclei
-          description: Nuclei - CVE template scanner
-          default: true
+          description: Nuclei on files (made for running apps; finds little here)
+          default: false
         enable_codeql:
           type: boolean
           title: Enable Codeql
@@ -4103,8 +4300,8 @@ components:
         enable_zap:
           type: boolean
           title: Enable Zap
-          description: OWASP ZAP - Web security patterns (static)
-          default: true
+          description: Web security patterns in files (guesses; use ZAP DAST)
+          default: false
         enable_zap_dast:
           type: boolean
           title: Enable Zap Dast
@@ -4113,8 +4310,8 @@ components:
         enable_api_fuzzer:
           type: boolean
           title: Enable Api Fuzzer
-          description: API Fuzzer - Dedicated API security testing
-          default: true
+          description: API patterns in files (guesses; sends no requests)
+          default: false
         zap_spider_max_depth:
           type: integer
           title: Zap Spider Max Depth
@@ -5092,9 +5289,58 @@ components:
           title: Risk Acceptance
         risk_score:
           anyOf:
-          - type: integer
+          - type: number
           - type: 'null'
           title: Risk Score
+        fingerprint:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Fingerprint
+        rule_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Rule Id
+        detected_by_scanners:
+          anyOf:
+          - items:
+              type: string
+            type: array
+          - type: 'null'
+          title: Detected By Scanners
+        confidence_score:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Confidence Score
+        package:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Package
+        installed_version:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Installed Version
+        fixed_version:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Fixed Version
+        advisory_ids:
+          anyOf:
+          - items:
+              type: string
+            type: array
+          - type: 'null'
+          title: Advisory Ids
+        reachable:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Reachable
         risk_factors:
           anyOf:
           - additionalProperties: true

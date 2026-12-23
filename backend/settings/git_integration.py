@@ -11,6 +11,8 @@ import hmac
 import logging
 from typing import Optional, Dict, Any, List
 from datetime import datetime, timezone
+from services.credential_checks import check_git_token, gitlab_api_url
+
 from .models import GitProvider, GitIntegration, GitRepository, GitIntegrationStatus
 
 logger = logging.getLogger(__name__)
@@ -51,10 +53,10 @@ class GitIntegrationService:
         """Connect a new Git provider integration"""
         try:
             # Validate the token by making a test API call
-            user_info = await self._validate_token(provider, access_token, base_url)
-
-            if not user_info:
-                return {"success": False, "error": "Invalid access token"}
+            access_token = access_token.strip()
+            if provider == GitProvider.GITLAB:
+                base_url = gitlab_api_url(base_url)
+            user_info = await check_git_token(provider.value, access_token, base_url)
 
             # Encrypt the token
             encrypted_token = None
@@ -211,7 +213,8 @@ class GitIntegrationService:
         provider: GitProvider,
         repo_url: str,
         auto_scan: bool = False,
-        branch: Optional[str] = None
+        branch: Optional[str] = None,
+        integration_name: Optional[str] = None
     ) -> Dict[str, Any]:
         """Add a repository for scanning"""
         # Parse repository URL
@@ -221,7 +224,7 @@ class GitIntegrationService:
             return {"success": False, "error": "Invalid repository URL"}
 
         # Get integration
-        integration = await self.get_integration(provider)
+        integration = await self.get_integration(provider, integration_name)
 
         if not integration:
             return {"success": False, "error": f"{provider.value} not connected"}
@@ -477,49 +480,6 @@ class GitIntegrationService:
     # ============================================
     # Private Helper Methods
     # ============================================
-
-    async def _validate_token(
-        self,
-        provider: GitProvider,
-        token: str,
-        base_url: Optional[str] = None
-    ) -> Optional[Dict[str, Any]]:
-        """Validate token and get user info"""
-        async with httpx.AsyncClient() as client:
-            try:
-                if provider == GitProvider.GITHUB:
-                    url = f"{self.GITHUB_API_URL}/user"
-                    headers = {
-                        "Authorization": f"Bearer {token}",
-                        "Accept": "application/vnd.github+json"
-                    }
-                    response = await client.get(url, headers=headers)
-
-                    if response.status_code == 200:
-                        data = response.json()
-                        return {
-                            "id": data["id"],
-                            "username": data["login"],
-                            "avatar_url": data.get("avatar_url")
-                        }
-
-                elif provider == GitProvider.GITLAB:
-                    url = f"{base_url or self.GITLAB_API_URL}/user"
-                    headers = {"PRIVATE-TOKEN": token}
-                    response = await client.get(url, headers=headers)
-
-                    if response.status_code == 200:
-                        data = response.json()
-                        return {
-                            "id": data["id"],
-                            "username": data["username"],
-                            "avatar_url": data.get("avatar_url")
-                        }
-
-            except Exception as e:
-                print(f"Token validation error: {e}")
-
-        return None
 
     async def _github_list_repos(
         self,

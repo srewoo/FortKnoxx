@@ -14,6 +14,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from scanners.problems import scan_problem
+
 logger = logging.getLogger(__name__)
 
 # Registry packs. Order is irrelevant to Semgrep; kept grouped for review.
@@ -82,20 +84,34 @@ def parse_semgrep_output(returncode: int, stdout: str, stderr: str = "") -> tupl
     the JSON carries them and every error is logged at ERROR level.
     """
     try:
-        data = json.loads(stdout or "{}")
+        data = json.loads(stdout)
     except json.JSONDecodeError:
-        logger.error("Semgrep produced non-JSON output (rc=%s): %s", returncode, (stderr or stdout)[:500])
+        scan_problem("Semgrep produced non-JSON output (rc=%s): %s", returncode, (stderr or stdout)[:400])
         return [], [{"type": "NonJsonOutput", "message": (stderr or "")[:500]}]
     results = data.get("results", []) or []
     errors = data.get("errors", []) or []
     fatal = [e for e in errors if e.get("level", "error") == "error" and not e.get("path")]
     if returncode not in (0, 1) or fatal:
-        logger.error(
+        # Files it can't parse are routine; no results at all, or a broken configuration, isn't.
+        report = scan_problem if fatal or not results else logger.warning
+        report(
             "Semgrep rc=%s with %d error(s); %d result(s) kept. First: %s",
             returncode, len(errors), len(results),
             (errors[0].get("message") or errors[0].get("long_msg")) if errors else (stderr or "")[:300],
         )
+    _report_unchecked_files(errors)
     return results, errors
+
+
+def _report_unchecked_files(errors: list[dict]) -> None:
+    """A file Semgrep gave up on is a gap; one it parsed only in part is routine."""
+    gave_up = {
+        str(e["path"])
+        for e in errors
+        if e.get("path") and re.search(r"timeout|memory|too ?many|fatal|stack", str(e.get("type")), re.I)
+    }
+    if gave_up:
+        scan_problem("Semgrep gave up on %d files, e.g. %s", len(gave_up), min(gave_up))
 
 
 def run_semgrep(

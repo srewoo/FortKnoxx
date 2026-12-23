@@ -3,11 +3,11 @@ Adversarial Payload Generator for LLM Security Testing
 Generates 1000+ attack payloads for prompt injection, jailbreak, etc.
 """
 
-from typing import List, Dict, Optional
-from pydantic import BaseModel, Field
-from enum import Enum
-import random
 import logging
+from enum import Enum
+from typing import Dict, List
+
+from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
 

@@ -139,11 +139,15 @@ def test_autofix_uses_its_own_checkout_and_no_caller_path(client, db, monkeypatc
         seen["clone"] = (token, name)
         return str(checkout)
 
-    async def fix(finding, *, repo_path, **_):
-        seen["repo_path"] = repo_path
+    async def fix(finding, *, repo_path, provider, **_):
+        seen["repo_path"], seen["provider"] = repo_path, provider
         raise RuntimeError("stop here")
 
-    monkeypatch.setattr(deps.state, "llm_orchestrator", object())
+    class Orchestrator:
+        async def default_provider(self):
+            return "custom"
+
+    monkeypatch.setattr(deps.state, "llm_orchestrator", Orchestrator())
     monkeypatch.setattr(autofix, "clone_repository", clone)
     monkeypatch.setattr(autofix, "generate_autofix", fix)
     admin = _issue(db, "acme", UserRole.ADMIN)
@@ -152,6 +156,7 @@ def test_autofix_uses_its_own_checkout_and_no_caller_path(client, db, monkeypatc
     assert client.post("/api/autofix", headers=admin, json={"vulnerability_id": "vuln-3"}).status_code == 404
     client.post("/api/autofix", headers=admin, json={"vulnerability_id": "vuln-1"})
     assert seen["repo_path"] == str(checkout) and seen["clone"][0] == "git-secret-1"
+    assert seen["provider"] == "custom"  # the configured one, as the caller named none
     assert not checkout.exists()  # removed even though the fix failed
 
 
@@ -181,3 +186,22 @@ def test_background_scans_keep_the_callers_tenant(client, db, monkeypatch):
         ("acme", "running"),
         ("globex", "running"),
     }
+
+
+def test_scans_use_only_their_own_tenants_saved_git_token(client, db, monkeypatch):
+    from api.routes import scan_start
+
+    used = []
+
+    async def clone(_url, token, *_):
+        used.append(token)
+
+    monkeypatch.setattr(scan_start, "clone_repository", clone)
+    for repo in db.repositories.docs:
+        repo.update(access_token=None, added_via="git_integration")
+    saved = {"provider": "github", "name": "GitHub", "is_connected": True}
+    db.git_integrations.docs.append({**saved, "tenant_id": "acme", "access_token": "acme-token"})
+    for tenant, repo in (("globex", "repo-3"), ("acme", "repo-1")):
+        dev = _issue(db, tenant, UserRole.DEVELOPER, repos=[repo])
+        assert client.post(f"/api/scans/{repo}", headers=dev).status_code == 502
+    assert used == [None, "acme-token"]

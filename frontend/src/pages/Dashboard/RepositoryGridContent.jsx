@@ -5,8 +5,9 @@ import { Separator } from "@/components/ui/separator";
 import { truncateText } from "@/lib/format";
 import { GitBranch, Trash2 } from "lucide-react";
 import { Can } from "@/lib/auth";
+import UpdateRepositoryButton from "./UpdateRepositoryButton";
 
-export default function RepositoryGridContent({ deleteRepository, getSeverityColor, navigate, repo }) {
+export default function RepositoryGridContent({ deleteRepository, getSeverityColor, navigate, repo, updateRepository }) {
   return (
     <>
           <CardHeader>
@@ -101,9 +102,12 @@ export default function RepositoryGridContent({ deleteRepository, getSeverityCol
             </span>
           </div>
           <Separator />
-          <Button className="w-full" variant="outline" onClick={(e) => { e.stopPropagation(); navigate(`/repository/${repo.id}`); }} data-testid={`view-details-${repo.id}`}>
-            View Details
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <UpdateRepositoryButton className="flex-1" repo={repo} updateRepository={updateRepository} />
+            <Button className="flex-1" variant="outline" onClick={(e) => { e.stopPropagation(); navigate(`/repository/${repo.id}`); }} data-testid={`view-details-${repo.id}`}>
+              View Details
+            </Button>
+          </div>
         </div>
       </CardContent>
     </>

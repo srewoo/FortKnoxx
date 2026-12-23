@@ -10,6 +10,8 @@ import tempfile
 
 import defusedxml.ElementTree as ET  # scanner output can carry hostile data
 
+from scanners.problems import output_of, scan_problem
+
 logger = logging.getLogger(__name__)
 
 
@@ -46,7 +48,7 @@ async def scan(repo_path: str) -> list[dict]:
         return issues
 
     except Exception as e:
-        logger.error(f"SpotBugs scan failed: {str(e)}")
+        scan_problem(f"SpotBugs scan failed: {str(e)}")
         return []
 
 
@@ -75,15 +77,16 @@ async def _scan_directory(class_dir: str, repo_path: str) -> list[dict]:
             timeout=300
         )
 
+        output_of(result, "SpotBugs")
         # Parse XML output
         if os.path.exists(output_file):
             issues = _parse_spotbugs_xml(output_file, repo_path)
             os.unlink(output_file)
 
     except subprocess.TimeoutExpired:
-        logger.warning("SpotBugs scan timed out")
+        scan_problem("SpotBugs scan timed out")
     except Exception as e:
-        logger.error(f"SpotBugs directory scan error: {str(e)}")
+        scan_problem(f"SpotBugs directory scan error: {str(e)}")
 
     return issues
 
@@ -144,9 +147,9 @@ def _parse_spotbugs_xml(xml_file: str, repo_path: str) -> list[dict]:
             issues.append(issue)
 
     except ET.ParseError as e:
-        logger.error(f"Failed to parse SpotBugs XML: {str(e)}")
+        scan_problem(f"Failed to parse SpotBugs XML: {str(e)}")
     except Exception as e:
-        logger.error(f"Error processing SpotBugs output: {str(e)}")
+        scan_problem(f"Error processing SpotBugs output: {str(e)}")
 
     return issues
 

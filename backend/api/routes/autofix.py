@@ -22,7 +22,9 @@ from pydantic import BaseModel
 
 from api import deps
 from services.autofix import generate_autofix
+from services.git_tokens import clone_token
 from services.scan_pipeline import clone_repository
+from services.stored_secrets import UnreadableSecretError
 
 router = APIRouter(tags=["autofix"])
 logger = logging.getLogger(__name__)
@@ -41,6 +43,7 @@ class AutofixRequest(BaseModel):
 async def create_autofix(
     payload: AutofixRequest,
     db=Depends(deps.get_db),
+    git=Depends(deps.get_git_integration),
     orchestrator=Depends(deps.get_llm_orchestrator),
 ):
     """Generate (or fetch from cache) a unified diff for a finding."""
@@ -55,8 +58,15 @@ async def create_autofix(
         raise HTTPException(status_code=404, detail="Repository not found")
 
     # Scans delete their checkout, so clone again under a name no scan uses.
+    try:
+        token = await clone_token(git, repo)
+    except UnreadableSecretError as exc:
+        raise HTTPException(status_code=409, detail=f"{exc}. Remove the repository and add it again") from exc
     checkout = await clone_repository(
-        repo["url"], repo.get("access_token"), repo.get("branch"), f"{repo['id']}-fix-{uuid.uuid4().hex[:8]}"
+        repo["url"],
+        token,
+        repo.get("branch"),
+        f"{repo['id']}-fix-{uuid.uuid4().hex[:8]}",
     )
     if not checkout:
         raise HTTPException(status_code=502, detail="Failed to clone repository")
@@ -66,7 +76,7 @@ async def create_autofix(
             repo_path=checkout,
             db=db,
             orchestrator=orchestrator,
-            provider=payload.provider,
+            provider=payload.provider or await orchestrator.default_provider(),
             model=payload.model,
         )
     finally:

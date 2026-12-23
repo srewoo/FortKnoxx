@@ -32,6 +32,8 @@ from urllib.parse import urljoin, urlparse
 
 import defusedxml.ElementTree as ET  # scanner output can carry hostile data
 
+from scanners.problems import scan_problem
+
 logger = logging.getLogger(__name__)
 
 _TOOLS_BIN = Path(__file__).resolve().parent.parent / ".tools" / "schemathesis" / "bin" / "st"
@@ -121,7 +123,7 @@ class SchemathesisScanner:
     ) -> tuple[list[dict[str, Any]], dict[str, Any]] | None:
         """One ``st run``. ``None`` means the run did not happen or produced no report."""
         if not await self.is_available():
-            logger.error("schemathesis not installed; API fuzzing skipped (see module docstring)")
+            scan_problem("schemathesis not installed; API fuzzing skipped (see module docstring)")
             return None
         spec = spec_path or _autodetect_spec(repo_path)
         if not spec or not base_url:
@@ -146,12 +148,12 @@ class SchemathesisScanner:
                 out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout_s)
             except TimeoutError:
                 proc.kill()
-                logger.error("schemathesis timed out after %ss", timeout_s)
+                scan_problem("schemathesis timed out after %ss", timeout_s)
                 return None
             # Exit 1 = failures found (normal). Anything else with no report is an error.
             if not junit.exists():
                 # Output is not logged verbatim: it can echo the --header values.
-                logger.error("schemathesis produced no report (exit %s)", proc.returncode)
+                scan_problem("schemathesis produced no report (exit %s)", proc.returncode)
                 return None
             stats = parse_executability(events.read_text()) if events.exists() else _EMPTY_STATS
             return parse_junit(junit.read_text(), api_base), dict(stats)

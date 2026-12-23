@@ -319,8 +319,11 @@ REDIS_URL=redis://localhost:6379
 
 | Variable | What it controls | Default |
 | --- | --- | --- |
-| `FORTKNOXX_TRIAGE` | Enable cross-scanner dedup + LLM triage pipeline (off during rollout) | unset |
-| `FORTKNOXX_TRIAGE_LLM` | Use LLM for verdict generation (cached forever per fingerprint) | `1` when triage is on |
+| `FORTKNOXX_TRIAGE` | LLM second opinion on code findings, once a provider is set up. Sends the surrounding code to that provider, with key-like values masked | `1` |
+| `FORTKNOXX_TRIAGE_MAX_FINDINGS` | Most new findings sent to the LLM per scan; earlier answers are reused | `150` |
+| `FORTKNOXX_REACHABILITY` | Demote vulnerable Go packages the code never calls (needs `govulncheck`) | `1` |
+| `FORTKNOXX_TRIAGE_MEMORY` | Carry people's decisions over to the next scan | `1` |
+| `FORTKNOXX_PLACEHOLDER_SECRETS` | Drop "hard-coded secret" findings on dummy values and names | `1` |
 | `FORTKNOXX_AUTOFIX_LLM` | Override autofix provider; set to `ollama` for zero-cost local fixes | unset |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Enable OpenTelemetry tracing → ship spans to a collector | unset (off) |
 
@@ -457,19 +460,22 @@ disabled `gosec`, it stays disabled, regardless of tier.
 
 ## 🧹 Triage Engine
 
-After every scan FortKnoxx can run `engines.triage.run_triage()` (opt-in
-via `FORTKNOXX_TRIAGE=1`):
+Every scan ends in `services/scan_pipeline/refine.py`, which decides what is
+shown as an issue, what goes to **Needs review**, and what is suppressed:
 
-1. **Fingerprint** — stable 16-char hash that survives whitespace edits,
-   line drift up to ±5 lines, and CWE-family aliases (Bandit's `CWE-89`
-   == Semgrep's `CWE-564` for SQLi). URLs are normalised — `/api/users/123`,
-   `http://app/api/users/9999`, and `/api/users/{id}` all collapse so ZAP
-   / Nuclei / Schemathesis findings on the same endpoint dedupe.
-2. **Dedup** — worst-severity wins, sources merged, confidence boosted.
-3. **Ignore rules** — `.fortknoxx/ignore.yml` per-repo with optional
-   `expires_at` so suppressions don't rot.
-4. **LLM triage** — one call per fingerprint, cached forever in
-   `triage_cache`. Re-scans of the same repo cost $0.
+1. **Identify** - one path per file; one finding per vulnerable package and
+   advisory, matched through CVE / GHSA / GO- aliases across scanners.
+2. **Secrets** - dummy values and names are dropped; name-only matches need
+   review; known key formats and random-looking values stay.
+3. **Dataflow and reachability** - refuted code findings are suppressed;
+   vulnerable Go packages the code never calls need review.
+4. **Your decisions** - `.fortknoxx/ignore.yml`, and *Confirm* / *Not an issue*
+   from earlier scans. A rule people reject 80% of the time is demoted.
+5. **LLM review** - can demote a finding, never delete one. The release gate
+   still counts what only the LLM demoted.
+
+Details: [docs/triage.md](docs/triage.md). Labelled accuracy sets that run in
+CI: `backend/tests/accuracy/`.
 
 ---
 

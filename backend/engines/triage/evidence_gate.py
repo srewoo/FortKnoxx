@@ -17,6 +17,7 @@ import os
 import re
 from typing import Any
 
+IN_TEST_CODE = "in test code, which doesn't run in production"
 NEEDS_REVIEW = "needs_review"
 CONFIRMED_QUERY: dict[str, Any] = {"triage_tier": {"$ne": NEEDS_REVIEW}}
 
@@ -30,12 +31,18 @@ HEURISTIC_ENGINES = frozenset({
 })
 
 
-# (rule id fragment, file pattern, reason): rule/context pairs where the
+# (fragment of the category or rule id, file pattern, reason): rule/context pairs where the
 # rule's premise cannot hold. Angular compiles template bindings into DOM
 # property sets, so attribute-quoting rules for string templates don't apply.
 CONTEXT_FALSE_POSITIVES: tuple[tuple[str, re.Pattern[str], str], ...] = (
     ("unquoted-attribute-var", re.compile(r"\.component\.html$"),
      "Angular template binding (compiled, not string-interpolated)"),
+    # Fires on every obj[key]; it doesn't look at where the key comes from.
+    ("security/detect-object-injection", re.compile(""),
+     "this ESLint rule reports every obj[key] access, whether or not an attacker controls the key"),
+    # Horusec "Alert statements should not be used".
+    ("HS-JAVASCRIPT-16", re.compile(""),
+     "an alert(), confirm() or prompt() call is a leftover or a design choice, not a vulnerability"),
 )
 
 
@@ -45,9 +52,20 @@ def enabled() -> bool:
 
 def review_reason(finding: dict[str, Any]) -> str | None:
     """Why a finding lacks evidence, or None if it is evidence-backed."""
+    decided = finding.get("triage_status") in ("confirmed", "remediation", "false_positive")
+    if finding.get("in_test_code") and not decided:
+        return IN_TEST_CODE  # even with a proven data flow
     if finding.get("runtime_verified") or (finding.get("dataflow") or {}).get("status") == "confirmed":
         return None
-    rule, path = str(finding.get("category") or ""), str(finding.get("file_path") or "")
+    status = finding.get("triage_status")
+    if status in ("confirmed", "remediation"):
+        return None  # a person confirmed it
+    if status == "false_positive":
+        return f"not an issue: {finding.get('triage_reason') or 'no reason given'}"
+    if finding.get("review_hint"):
+        return str(finding["review_hint"])
+    rule = f"{finding.get('category') or ''} {finding.get('rule_id') or ''}"
+    path = str(finding.get("file_path") or "")
     for fragment, pattern, why in CONTEXT_FALSE_POSITIVES:
         if fragment in rule and pattern.search(path):
             return why

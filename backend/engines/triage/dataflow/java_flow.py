@@ -9,12 +9,14 @@ every sink argument it meets on the finding line.
 
 from __future__ import annotations
 
+import functools
 from dataclasses import dataclass, field
 from typing import Any
 
 from . import java_model as m
 from .escaping_context import leans_on_sanitizer
 from .java_expr import ExprMixin
+from .java_fields import FieldMixin
 from .java_stmt import StmtMixin
 from .values import CLEAN, NO_CONST, UNKNOWN, Taint, Val, join
 
@@ -25,9 +27,12 @@ _CALL_NODES = {"method_invocation", "object_creation_expression"}
 @dataclass
 class _Frame:
     returns: list[Val] = field(default_factory=list)
+    locals: set[str] = field(default_factory=set)
+    exits: list[dict[str, Val]] = field(default_factory=list)  # shared state at each return
+    own_object: bool = False  # called on ``this``
 
 
-class JavaFlow(StmtMixin, ExprMixin):
+class JavaFlow(StmtMixin, FieldMixin, ExprMixin):
     def __init__(
         self, source: bytes, root: Any, target_row: int, family: str, end_row: int | None = None,
         *, project: Any = None, path: str | None = None,
@@ -45,12 +50,14 @@ class JavaFlow(StmtMixin, ExprMixin):
         self.uncertain = False
         self.escaped_sink = False  # some sink input is only safe because it was escaped
         self.frames: list[_Frame] = []
+        self.jumps: list[list[dict[str, Val]]] = []  # environments at break/continue, per open loop
         self.call_stack: list[int] = []
         self.methods: dict[str, list[Any]] = {}
         self.local_classes: set[str] = set()
         self.walked_methods: set[int] = set()
         self.field_consts: dict[str, Val] = {}
         self.field_names: set[str] = set()
+        self.mutable_fields: set[str] = set()  # declared without ``final``
         self._index(root)
         self._index_constant_fields()
 
@@ -65,8 +72,11 @@ class JavaFlow(StmtMixin, ExprMixin):
             if child.type in {"class_declaration", "local_class_declaration"}:
                 self.local_classes.add(self.text(child.child_by_field_name("name")))
             if child.type == "field_declaration":
+                is_final = any(c.type == "modifiers" and "final" in self.text(c).split() for c in child.children)
                 for decl in (c for c in child.named_children if c.type == "variable_declarator"):
                     self.field_names.add(self.text(decl.child_by_field_name("name")))
+                    if not is_final:
+                        self.mutable_fields.add(self.text(decl.child_by_field_name("name")))
             self._index(child)
 
     def _index_constant_fields(self) -> None:
@@ -102,7 +112,8 @@ class JavaFlow(StmtMixin, ExprMixin):
     def has_local_class(self, name: str) -> bool:
         return name in self.local_classes or (self.project is not None and self.project.has_class(name))
 
-    _CTX_FIELDS = ("src", "path", "root", "methods", "local_classes", "field_consts", "field_names")
+    _CTX_FIELDS = ("src", "path", "root", "methods", "local_classes", "field_consts", "field_names",
+                   "mutable_fields")
 
     def file_context(self) -> tuple:
         return tuple(getattr(self, f) for f in self._CTX_FIELDS)
@@ -148,7 +159,7 @@ class JavaFlow(StmtMixin, ExprMixin):
     def run_method(
         self, method: Any, args: list[Val] | None = None, *, src: bytes | None = None,
         path: str | None = None, inherit: dict[str, Val] | None = None,
-        capture: dict[str, Val] | None = None,
+        capture: dict[str, Val] | None = None, own_object: bool = False,
     ) -> Val:
         body = method.child_by_field_name("body")
         if body is None:
@@ -160,8 +171,9 @@ class JavaFlow(StmtMixin, ExprMixin):
             self._set_context(self.project.context_for(path))
         # Same-class calls see the caller's field state (``this.x`` / bare
         # field names): a field set in bad() and read in badSink() must flow.
-        self.env = {**(inherit or {}), **self._param_vals(method, args)}
-        self.frames.append(_Frame())
+        params = self._param_vals(method, args)
+        self.env = {**(inherit or {}), **(self.statics() if self.call_stack else {}), **params}
+        self.frames.append(_Frame(locals=set(params), own_object=own_object))
         self.call_stack.append(self.ident(method))
         self.walked_methods.add(self.ident(method))
         try:
@@ -173,10 +185,16 @@ class JavaFlow(StmtMixin, ExprMixin):
                     if k.startswith("this.") or k in self.field_names:
                         capture[name] = v
         finally:
+            state = self.shared_state(own_object)
             frame = self.frames.pop()
             self.call_stack.pop()
+            ends = [*frame.exits, state]
             self.env = saved_env
             self._set_context(saved_ctx)
+            hidden = self.frames[-1].locals if self.frames else set()
+            for key in {k for end in ends for k in end} - hidden if self.call_stack else ():
+                before = saved_env.get(key, UNKNOWN)
+                self.env[key] = functools.reduce(join, [end.get(key, before) for end in ends])
         if not frame.returns:
             return CLEAN
         out = frame.returns[0]
@@ -191,7 +209,10 @@ class JavaFlow(StmtMixin, ExprMixin):
         else:
             ctors = [(c, None) for c in self.methods.get(cls, []) if c.type == "constructor_declaration"
                      and self._arity(c) == len(args)]
+        if not ctors and not args:
+            return {}  # default constructor: nothing stored yet
         if len(ctors) != 1 or len(self.call_stack) >= _MAX_DEPTH:
+            self.forget_statics()
             return None  # none / overloaded / too deep: field state unknown
         fields: dict[str, Val] = {}
         self.run_method(ctors[0][0], args, path=ctors[0][1], capture=fields)
@@ -216,9 +237,25 @@ class JavaFlow(StmtMixin, ExprMixin):
             inherit = None if external else {k: v for k, v in self.env.items() if k in self.field_names or k.startswith("this.")}
         result = None
         for cand, src, path in targets:
-            ret = self.run_method(cand, args, src=src, path=path, inherit=inherit)
+            own = receiver_fields is None and not external
+            ret = self.run_method(cand, args, src=src, path=path, inherit=inherit, own_object=own)
             result = ret if result is None else join(result, ret)
         return result
+
+    def _was_configured(self, call: Any, obj: Any) -> bool:
+        """Did this method hand the connection anything else before searching?"""
+        top = call
+        while top.parent is not None and top.type not in {"method_declaration", "constructor_declaration"}:
+            top = top.parent
+        stack = [top]
+        while stack:
+            n = stack.pop()
+            stack.extend(n.named_children)
+            if n.type == "method_invocation" and self.text(n.child_by_field_name("object")) == self.text(obj):
+                has_args = bool(n.child_by_field_name("arguments").named_children)
+                if has_args and self.text(n.child_by_field_name("name")) != "search":
+                    return True
+        return False
 
     def _arity(self, method: Any) -> int:
         params = method.child_by_field_name("parameters")
@@ -241,7 +278,12 @@ class JavaFlow(StmtMixin, ExprMixin):
             inputs = self._args(call)
             obj = call.child_by_field_name("object")
             if obj is not None and obj.type == "identifier" and self.text(obj) in self.env:
-                inputs.append(self.env[self.text(obj)])
+                receiver = self.env[self.text(obj)]
+                # An LDAP connection of unknown origin says nothing about the query sent over it.
+                is_connection = self.family == m.LDAP_SEARCH[1] and self.text(call.child_by_field_name("name")) == "search"
+                tainted = receiver.dangerous_for(self.family) == Taint.TAINTED
+                if not is_connection or tainted or not inputs or self._was_configured(call, obj):
+                    inputs.append(receiver)
             taint = max((v.dangerous_for(self.family) for v in inputs), default=Taint.CLEAN)
             self.sink_taints.append(taint)
             self.escaped_sink = self.escaped_sink or any(leans_on_sanitizer(v, self.family) for v in inputs)

@@ -3,12 +3,15 @@ TruffleHog Scanner - Git History Secret Detection
 Free and open-source tool for finding secrets in git history
 """
 
-import subprocess
+import asyncio
 import json
+import logging
 import os
 import shutil
-from typing import List, Dict
-import logging
+import subprocess
+
+from scanners.git_history import fetch_history, merge_copies, place
+from scanners.problems import scan_problem
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +39,7 @@ class TruffleHogScanner:
         """Check if TruffleHog is installed"""
         return self.trufflehog_path is not None
 
-    async def scan(self, repo_path: str, scan_history: bool = True) -> List[Dict]:
+    async def scan(self, repo_path: str, scan_history: bool = True) -> list[dict]:
         """
         Scan for secrets in repository
 
@@ -55,72 +58,66 @@ class TruffleHogScanner:
             logger.info("Not a git repository, skipping TruffleHog scan")
             return []
 
+        source = ["filesystem", repo_path]
+        if scan_history:
+            await asyncio.to_thread(fetch_history, repo_path)
+            source = ["git", f"file://{repo_path}"]
+        cmd = [self.trufflehog_path, *source, "--json", "--no-update"]
         try:
-            cmd = [
-                self.trufflehog_path,
-                "filesystem",
-                repo_path,
-                "--json",
-                "--no-update"  # Don't check for updates
-            ]
-
-            if scan_history:
-                # Scan git history
-                cmd = [
-                    self.trufflehog_path,
-                    "git",
-                    f"file://{repo_path}",
-                    "--json",
-                    "--no-update"
-                ]
-
-            result = subprocess.run(
+            result = await asyncio.to_thread(
+                subprocess.run,
                 cmd,
                 capture_output=True,
                 text=True,
-                timeout=600  # 10 minutes
+                timeout=1200  # the history of a large repository takes a while
             )
 
-            # Parse JSON output (one JSON object per line)
-            vulnerabilities = []
+        except subprocess.TimeoutExpired as exc:
+            # Raise, so the scan records a failed scanner instead of "no secrets".
+            raise RuntimeError("TruffleHog timed out") from exc
+        if result.returncode != 0:
+            raise RuntimeError(f"TruffleHog exited {result.returncode}: {result.stderr[-300:]}")
 
-            for line in result.stdout.strip().split('\\n'):
-                if not line:
-                    continue
+        vulnerabilities = self._parse_output(result.stdout, repo_path)
+        logger.info(f"TruffleHog found {len(vulnerabilities)} secrets")
+        return vulnerabilities
 
-                try:
-                    finding = json.loads(line)
-                    vuln = self._parse_finding(finding, repo_path)
-                    if vuln:
-                        vulnerabilities.append(vuln)
-                except json.JSONDecodeError:
-                    continue
-
-            logger.info(f"TruffleHog found {len(vulnerabilities)} secrets")
-            return vulnerabilities
-
-        except subprocess.TimeoutExpired:
-            logger.error("TruffleHog scan timed out")
-            return []
-        except Exception as e:
-            logger.error(f"TruffleHog scan error: {str(e)}")
-            return []
+    def _parse_output(self, stdout: str, repo_path: str) -> list[dict]:
+        """One JSON object per line. A bad line must not hide the good ones."""
+        found: dict[tuple, dict] = {}
+        unreadable = 0
+        for line in stdout.splitlines():
+            if not line.strip():
+                continue
+            try:
+                vuln = self._parse_finding(json.loads(line), repo_path)
+            except json.JSONDecodeError:
+                vuln = None
+            if vuln:
+                found[vuln.pop("_key")] = vuln  # last one wins: the oldest commit with this secret
+            else:
+                unreadable += 1
+        if unreadable and not found:
+            raise RuntimeError(f"TruffleHog output could not be read ({unreadable} lines)")
+        if unreadable:
+            logger.warning(f"TruffleHog: {unreadable} output lines could not be read")
+        placed = [place(v, v.pop('_secret'), v['extra_data']['commit'], repo_path) for v in found.values()]
+        return merge_copies(placed)
 
     def _is_git_repo(self, path: str) -> bool:
         """Check if directory is a git repository"""
         git_dir = os.path.join(path, '.git')
         return os.path.isdir(git_dir)
 
-    def _parse_finding(self, finding: Dict, repo_path: str) -> Dict:
+    def _parse_finding(self, finding: dict, repo_path: str) -> dict:
         """Parse TruffleHog finding to vulnerability format"""
         try:
             source_metadata = finding.get('SourceMetadata', {})
             data = source_metadata.get('Data', {})
 
-            # Get file information
-            file_path = data.get('Filesystem', {}).get('file', 'unknown')
-            if not file_path or file_path == 'unknown':
-                file_path = data.get('Git', {}).get('file', 'unknown')
+            # File and line sit under the source that was scanned
+            location = data.get('Git') or data.get('Filesystem') or {}
+            file_path = location.get('file') or 'unknown'
 
             # Get detector info
             detector_name = finding.get('DetectorName', 'Unknown')
@@ -135,8 +132,8 @@ class TruffleHogScanner:
 
             vuln = {
                 'file_path': file_path,
-                'line_start': data.get('line', 0),
-                'line_end': data.get('line', 0),
+                'line_start': location.get('line') or 0,
+                'line_end': location.get('line') or 0,
                 'severity': severity,
                 'category': f"secret-{secret_type}",
                 'owasp_category': 'A07',  # Identification and Authentication Failures
@@ -146,7 +143,12 @@ class TruffleHogScanner:
                 'cwe': 'CWE-798',  # Use of Hard-coded Credentials
                 'detected_by': 'TruffleHog',
                 'verified': verified,
+                # Set if the provider could not be asked: then "unverified" says nothing
+                'verification_failed': bool(finding.get('VerificationError')),
                 'secret_type': secret_type,
+                # Only for matching; removed before the finding leaves this class
+                '_key': (file_path, detector_name, raw_secret or finding.get('Redacted') or location.get('line')),
+                '_secret': raw_secret,
                 'extra_data': {
                     'commit': data.get('Git', {}).get('commit', ''),
                     'author': data.get('Git', {}).get('email', ''),
@@ -157,7 +159,7 @@ class TruffleHogScanner:
             return vuln
 
         except Exception as e:
-            logger.error(f"Error parsing TruffleHog finding: {str(e)}")
+            scan_problem(f"Error parsing TruffleHog finding: {str(e)}")
             return None
 
     def _identify_secret_type(self, detector_name: str, secret: str) -> str:

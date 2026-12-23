@@ -11,7 +11,6 @@ from enum import Enum
 from typing import Any, Dict, List, Optional
 
 from llm.model_registry import (
-    DEFAULT_MODEL_BY_PROVIDER,
     get_pricing,
     resolve_model_id,
     supports_temperature,
@@ -113,7 +112,9 @@ class LLMAPIClient:
             api_keys: Dictionary of provider -> API key
             rate_limit: Calls per minute per provider
         """
-        self.api_keys = api_keys
+        self.api_keys = dict(api_keys)
+        if "gemini" in api_keys:  # settings call it gemini, this module google
+            self.api_keys.setdefault("google", api_keys["gemini"])
         self.rate_limiters = {
             Provider.OPENAI: RateLimiter(rate_limit),
             Provider.ANTHROPIC: RateLimiter(rate_limit),
@@ -131,7 +132,8 @@ class LLMAPIClient:
 
         # OpenAI
         if OPENAI_AVAILABLE and "openai" in self.api_keys:
-            openai.api_key = self.api_keys["openai"]
+            # Own clients: module-level keys are shared by every tenant.
+            self.openai_client = openai.AsyncOpenAI(api_key=self.api_keys["openai"])
             logger.info("OpenAI client initialized")
 
         # Anthropic
@@ -143,7 +145,9 @@ class LLMAPIClient:
 
         # Google Gemini
         if GOOGLE_AVAILABLE and "google" in self.api_keys:
-            genai.configure(api_key=self.api_keys["google"])
+            from google.ai.generativelanguage import GenerativeServiceAsyncClient
+
+            self.google_client = GenerativeServiceAsyncClient(client_options={"api_key": self.api_keys["google"]})
             logger.info("Google Gemini client initialized")
 
     async def call_api(
@@ -258,7 +262,7 @@ class LLMAPIClient:
             else:
                 kwargs["max_tokens"] = max_tokens
 
-            response = await openai.ChatCompletion.acreate(**kwargs)
+            response = await self.openai_client.chat.completions.create(**kwargs)
 
             response_time = time.time() - start_time
 
@@ -283,7 +287,7 @@ class LLMAPIClient:
                 estimated_cost=cost
             )
 
-        except openai.error.InvalidRequestError as e:
+        except openai.BadRequestError as e:
             if "content_filter" in str(e).lower():
                 return APIResponse(
                     provider=Provider.OPENAI,
@@ -394,6 +398,7 @@ class LLMAPIClient:
 
         try:
             gemini_model = genai.GenerativeModel(model_name)
+            gemini_model._async_client = self.google_client
 
             full_prompt = prompt
             if system_prompt:
@@ -458,12 +463,7 @@ class LLMAPIClient:
             raise
 
     def _estimate_openai_cost(self, model: str, tokens: int) -> float:
-        """Estimate OpenAI cost when input/output split is unknown.
-
-        Approximates with the average of input/output rates from the
-        registry, since the OpenAI legacy `Completion.acreate` path does
-        not always surface token splits.
-        """
+        """Estimate from the average of input and output rates: only the total is known here."""
         input_rate, output_rate = get_pricing(model)
         avg_per_1k = (input_rate + output_rate) / 2 or 0.001
         return (tokens / 1000) * avg_per_1k

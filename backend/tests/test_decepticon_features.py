@@ -99,7 +99,7 @@ async def test_multi_step_agent_planner_executes_with_adversarial_verifier():
     async def fake_generate(**kwargs):
         return '{"verdict": "verified", "confidence": 0.94, "reason": "Confirmed unauth path"}'
 
-    orch = SimpleNamespace(generate=fake_generate)
+    orch = SimpleNamespace(generate_completion=fake_generate)
     planner = MultiStepAttackPlanner()
     findings = [
         {

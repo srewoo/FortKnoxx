@@ -1,4 +1,4 @@
-"""Control flow: branches fork the environment and join; loops widen first."""
+"""Control flow: branches fork the environment and join; loops run to a fixed point."""
 
 from __future__ import annotations
 
@@ -67,23 +67,38 @@ class CtrlMixin:
         source = self.eval(field(ranged, "right")) if ranged is not None else None
         if clause is not None and field(clause, "initializer") is not None:
             self.run_stmt(field(clause, "initializer"))
-        for name in written_names(body) | (written_names(clause) if clause is not None else set()):
-            current = self.env.lookup(name)
-            if current is not None:
-                self.env.set(name, widened(current))
         condition = field(clause, "condition") if clause is not None else None
         if clause is None and ranged is None:
             condition = head
         if condition is not None and self.eval(condition).const is False:
             self.mark_dead(body)
         else:
-            self._loop_body(body, clause, ranged, source)
+            if not self._loop_body(body, clause, ranged, source):
+                for name in written_names(body) | (written_names(clause) if clause is not None else set()):
+                    current = self.env.lookup(name)
+                    if current is not None:
+                        self.env.set(name, widened(current))
+                self._loop_body(body, clause, ranged, source)
         self.env.pop()
         return True
 
-    def _loop_body(self, body: Any, clause: Any, ranged: Any, source: Val | None) -> None:
+    def _state(self) -> dict[str, tuple]:
+        found = {}
+        for name in self.env.names():
+            v = self.env.lookup(name)
+            if v is not None:
+                found[name] = (v.level(), v.raw, repr(v.const), v.kind, v.base_only, v.escaped)
+        return found
+
+    def _loop_body(self, body: Any, clause: Any, ranged: Any, source: Val | None) -> bool:
+        """Repeat until another round changes nothing; False if that takes too long.
+
+        Taint only rises and a changing constant is forgotten, so this settles
+        quickly, and the last round has seen everything any round can store.
+        """
         depth = len(self.env.scopes)
-        for _ in range(2):  # second pass sees what the first one stored
+        for _ in range(6):
+            start = self._state()
             before = self.env.fork()
             self.breaks.append([])
             self.continues.append([])
@@ -91,11 +106,18 @@ class CtrlMixin:
             if ranged is not None:
                 self._bind_range(ranged, source)
             ok = self.run_stmt(body)
-            if clause is not None and field(clause, "update") is not None:
-                self.run_stmt(field(clause, "update"))
             self.env.pop()
-            exits = self.breaks.pop() + self.continues.pop()
-            self.env = merge([before, *([self.env] if ok else []), *exits], depth)
+            # ``continue`` runs the update clause too, and never sees names of the body.
+            rounds = [*([self.env] if ok else []), *self.continues.pop()]
+            if rounds:
+                self.env = merge(rounds, depth)
+                if clause is not None and field(clause, "update") is not None:
+                    self.run_stmt(field(clause, "update"))
+                rounds = [self.env]
+            self.env = merge([before, *rounds, *self.breaks.pop()], depth)
+            if self._state() == start:
+                return True
+        return False
 
     def _bind_range(self, clause: Any, source: Val) -> None:
         if source.kind == "request":

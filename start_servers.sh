@@ -31,9 +31,27 @@ command_exists() {
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
 
-# Function to check if port is in use
+# True if something is listening on the port (client connections don't count)
 port_in_use() {
-    lsof -i:"$1" &> /dev/null
+    lsof -nP -iTCP:"$1" -sTCP:LISTEN &> /dev/null
+}
+
+# wait_for_port PORT SECONDS
+wait_for_port() {
+    local i
+    for ((i = 0; i < $2; i++)); do
+        port_in_use "$1" && return 0
+        sleep 1
+    done
+    port_in_use "$1"
+}
+
+# Record a PID as soon as its process starts, so a later failure in this script
+# can't leave a process that the next run or stop_servers.sh doesn't recognise.
+save_pid() {
+    local rest=""
+    [ -f .server_pids ] && rest=$(grep -v "^$1=" .server_pids || true)
+    { [ -z "$rest" ] || echo "$rest"; echo "$1=$2"; } > .server_pids
 }
 
 # True if process $1 is $2 or a descendant of it (yarn start -> node holds the port).
@@ -47,27 +65,82 @@ is_ours() {
     return 1
 }
 
-# Stop whatever FortKnoxx itself started earlier on this port (PID from
-# .server_pids); refuse to touch a process we didn't start.
+# True if process $1 is a FortKnoxx server from this checkout, judged by its
+# command line and working directory. Covers leftovers with no saved PID.
+is_leftover() {
+    local cmd cwd
+    cmd=$(ps -o command= -p "$1" 2>/dev/null || true)
+    cwd=$(lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' || true)
+    case "$2" in
+        BACKEND_PID)  [ "$cwd" = "$ROOT/backend" ] && [[ "$cmd" == *"uvicorn server:app"* ]] ;;
+        FRONTEND_PID) [ "$cwd" = "$ROOT/frontend" ] && [[ "$cmd" == *"$ROOT/frontend/node_modules/"* ]] ;;
+        *) return 1 ;;
+    esac
+}
+
+# Stop whatever FortKnoxx itself started earlier on this port; refuse to touch
+# a process we didn't start.
 free_port() {
-    local port="$1" key="$2" pid="" owner
+    local port="$1" key="$2" pid="" owner i is_stopping
     port_in_use "$port" || return 0
-    [ -f .server_pids ] && pid=$(grep "^${key}=" .server_pids | cut -d= -f2)
-    if [ -n "$pid" ]; then
-        for owner in $(lsof -ti:"$port"); do
-            if is_ours "$owner" "$pid"; then
-                echo "  Stopping previous FortKnoxx process on port $port (PID $owner)..."
-                kill "$owner" "$pid" 2>/dev/null || true
-            fi
+    # "|| true": a missing key must not end the script through set -e
+    [ -f .server_pids ] && pid=$(grep "^${key}=" .server_pids | cut -d= -f2 || true)
+    for owner in $(lsof -nP -tiTCP:"$port" -sTCP:LISTEN); do
+        if [ -n "$pid" ] && is_ours "$owner" "$pid"; then
+            echo "  Stopping previous FortKnoxx process on port $port (PID $owner)..."
+            kill "$owner" "$pid" 2>/dev/null || true
+        elif is_leftover "$owner" "$key"; then
+            echo "  Stopping leftover FortKnoxx process on port $port (PID $owner)..."
+            kill "$owner" 2>/dev/null || true
+        fi
+    done
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        port_in_use "$port" || return 0
+        is_stopping=0
+        for owner in $(lsof -nP -tiTCP:"$port" -sTCP:LISTEN); do
+            if is_leftover "$owner" "$key"; then is_stopping=1; fi
         done
-        sleep 2
-    fi
+        [ "$is_stopping" = "1" ] || break
+        sleep 1
+    done
     if port_in_use "$port"; then
-        echo "  ❌ Port $port is used by another program:"
-        lsof -i:"$port" | head -3
-        echo "     Stop it, or run ./stop_servers.sh if it is an old FortKnoxx process."
+        echo "  ❌ Port $port is still in use:"
+        lsof -nP -iTCP:"$port" -sTCP:LISTEN | head -3
+        echo "     Stop that process, then run this script again."
         exit 1
     fi
+}
+
+# Start MongoDB on macOS: Homebrew service first, then mongod directly.
+start_mongo_mac() {
+    local out conf
+    if out=$(brew services start mongodb-community 2>&1); then
+        wait_for_port 27017 15 && return 0
+    fi
+    echo "  ⚠  Homebrew could not start MongoDB:"
+    echo "$out" | sed 's/^/     /'
+    for conf in /opt/homebrew/etc/mongod.conf /usr/local/etc/mongod.conf; do
+        [ -f "$conf" ] || continue
+        command_exists mongod || return 1
+        echo "  Running mongod directly with $conf..."
+        nohup mongod --config "$conf" > /dev/null 2>&1 &
+        wait_for_port 27017 30
+        return
+    done
+    return 1
+}
+
+# Wait until the backend answers and reports a working database connection.
+wait_for_backend() {
+    local i health=""
+    for ((i = 0; i < 30; i++)); do
+        kill -0 "$1" 2>/dev/null || { echo "  ❌ Backend process exited"; return 1; }
+        health=$(curl -s -m 10 http://localhost:8000/api/health || true)
+        [[ "$health" == *'"database":"connected"'* ]] && return 0
+        sleep 1
+    done
+    echo "  ❌ Backend is not healthy. Last response: ${health:-none}"
+    return 1
 }
 
 # ============================================
@@ -192,20 +265,17 @@ else
     echo "  Starting MongoDB..."
 
     if [ "$OS" = "mac" ]; then
-        brew services start mongodb-community 2>/dev/null || brew services start mongodb-community@7.0 2>/dev/null
-        sleep 2
-
-        if port_in_use 27017; then
+        if start_mongo_mac; then
             echo "  ✓ MongoDB started"
         else
             echo "  ❌ Failed to start MongoDB"
-            echo "     Try: mongod --config /usr/local/etc/mongod.conf"
+            echo "     Check the log path set in mongod.conf"
             exit 1
         fi
 
     elif [ "$OS" = "linux" ]; then
         if command_exists systemctl; then
-            sudo systemctl start mongod 2>/dev/null || sudo systemctl start mongodb 2>/dev/null
+            sudo systemctl start mongod 2>/dev/null || sudo systemctl start mongodb 2>/dev/null || true
             sleep 2
 
             if port_in_use 27017; then
@@ -288,21 +358,11 @@ export PATH="$ROOT/backend/.tools/bin:$PATH"
 nohup uvicorn server:app --host 0.0.0.0 --port 8000 > backend.log 2>&1 &
 BACKEND_PID=$!
 cd ..
+save_pid BACKEND_PID "$BACKEND_PID"
 
 # Wait for backend to start (scanner health checks run at startup)
 echo "  Waiting for backend to initialize..."
-for i in {1..30}; do
-    if port_in_use 8000; then
-        # Give it one more second to ensure it's stable
-        sleep 1
-        break
-    fi
-    sleep 1
-    [ $((i % 3)) -eq 0 ] && echo -n "."
-done
-echo ""
-
-if port_in_use 8000; then
+if wait_for_backend "$BACKEND_PID"; then
     echo "  ✓ Backend started (PID: $BACKEND_PID)"
     echo "     API: http://localhost:8000"
     echo "     Docs: http://localhost:8000/docs"
@@ -344,6 +404,7 @@ export REACT_APP_BACKEND_URL=http://localhost:8000
 BROWSER=none nohup yarn start > frontend.log 2>&1 &
 FRONTEND_PID=$!
 cd ..
+save_pid FRONTEND_PID "$FRONTEND_PID"
 
 # Wait for frontend to start
 echo "  Waiting for frontend..."
@@ -397,9 +458,5 @@ echo "💡 Tip: Press Ctrl+Shift+R for hard refresh if you see cached content"
 echo ""
 echo "Happy scanning! 🔒"
 echo ""
-
-# Save PIDs for stop script
-echo "BACKEND_PID=$BACKEND_PID" > .server_pids
-echo "FRONTEND_PID=$FRONTEND_PID" >> .server_pids
 
 exit 0

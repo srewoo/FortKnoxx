@@ -24,10 +24,10 @@ export default function Layout({ children }) {
                   Add Repository
                 </Link>
               </Can>
-              <a href="/help.html" target="_blank" rel="noopener noreferrer" className="text-sm font-medium hover:text-primary transition-colors flex items-center gap-1" data-testid="nav-help">
+              <Link to="/help" className="text-sm font-medium hover:text-primary transition-colors flex items-center gap-1" data-testid="nav-help">
                 <HelpCircle className="h-5 w-5" />
                 Help
-              </a>
+              </Link>
               <a href={`${process.env.REACT_APP_BACKEND_URL}/docs`} target="_blank" rel="noopener noreferrer" className="text-sm font-medium hover:text-primary transition-colors flex items-center gap-1" data-testid="nav-api-docs">
                 <FileCode className="h-5 w-5" />
                 API Docs

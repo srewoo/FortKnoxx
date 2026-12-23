@@ -26,6 +26,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from api import deps
 from engines.triage.evidence_gate import CONFIRMED_QUERY, NEEDS_REVIEW
 from api.schemas import Vulnerability
+from services.finding_shape import complete_finding
 from services.scoring import calculate_compliance_score, calculate_quality_score
 
 router = APIRouter(tags=["findings"])
@@ -36,6 +37,11 @@ def _hydrate_created_at(records: list[dict]) -> list[dict]:
         if isinstance(record.get("created_at"), str):
             record["created_at"] = datetime.fromisoformat(record["created_at"])
     return records
+
+
+def _readable(records: list[dict]) -> list[dict]:
+    """Findings stored by older versions may lack fields; one must not hide all the others."""
+    return _hydrate_created_at([complete_finding(record) for record in records])
 
 
 # ---------------------------------------------------------------- #
@@ -51,7 +57,7 @@ async def get_vulnerability_by_id(
     vuln = await db.vulnerabilities.find_one({"id": vulnerability_id}, {"_id": 0})
     if not vuln:
         raise HTTPException(status_code=404, detail="Vulnerability not found")
-    return _hydrate_created_at([vuln])[0]
+    return _readable([vuln])[0]
 
 
 @router.get("/vulnerabilities/{scan_id}", response_model=list[Vulnerability])
@@ -63,14 +69,14 @@ async def list_vulnerabilities_for_scan(
     """Evidence-backed findings; ``include_review=true`` adds the review tier."""
     query = {"scan_id": scan_id} if include_review else {"scan_id": scan_id, **CONFIRMED_QUERY}
     vulns = await db.vulnerabilities.find(query, {"_id": 0}).to_list(10000)
-    return _hydrate_created_at(vulns)
+    return _readable(vulns)
 
 
 @router.get("/vulnerabilities/{scan_id}/review", response_model=list[Vulnerability])
 async def list_review_findings_for_scan(scan_id: str, db=Depends(deps.get_db)) -> list[dict]:
     """Heuristic / location-less leads held back by the evidence gate."""
     vulns = await db.vulnerabilities.find({"scan_id": scan_id, "triage_tier": NEEDS_REVIEW}, {"_id": 0}).to_list(10000)
-    return _hydrate_created_at(vulns)
+    return _readable(vulns)
 
 
 @router.get("/vulnerabilities/repo/{repo_id}", response_model=list[Vulnerability])
@@ -79,7 +85,7 @@ async def list_vulnerabilities_for_repo(
     db=Depends(deps.get_db),
 ) -> list[dict]:
     vulns = await db.vulnerabilities.find({"repo_id": repo_id, **CONFIRMED_QUERY}, {"_id": 0}).to_list(10000)
-    return _hydrate_created_at(vulns)
+    return _readable(vulns)
 
 
 # ---------------------------------------------------------------- #

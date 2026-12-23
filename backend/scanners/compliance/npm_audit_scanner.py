@@ -19,7 +19,17 @@ import subprocess
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from scanners.problems import cap, json_of, output_of, scan_problem
+
 logger = logging.getLogger(__name__)
+
+
+def _lock_kind(project_dir: Path) -> Optional[str]:
+    """Which audit fits. ``yarn audit`` can't read lock files of Yarn 2 and later; OSV and Trivy do."""
+    lock = project_dir / "yarn.lock"
+    if lock.exists() and "yarn lockfile v1" in lock.read_text(encoding="utf-8", errors="replace")[:500]:
+        return "yarn"
+    return "npm" if (project_dir / "package-lock.json").exists() else None
 
 
 class NpmAuditScanner:
@@ -56,36 +66,19 @@ class NpmAuditScanner:
         try:
             repo = Path(repo_path)
 
-            # Find all package.json files (and their associated lock files)
-            package_jsons = list(repo.rglob("package.json"))
-
-            # Exclude node_modules
-            package_jsons = [
-                p for p in package_jsons
-                if "node_modules" not in str(p)
-            ]
-
-            for package_json in package_jsons[:10]:  # Limit to 10 projects
-                project_dir = package_json.parent
-
-                # Check for lock files
-                has_package_lock = (project_dir / "package-lock.json").exists()
-                has_yarn_lock = (project_dir / "yarn.lock").exists()
-
-                if has_yarn_lock and self.yarn_path:
-                    file_results = await self._run_yarn_audit(project_dir, repo_path)
-                elif has_package_lock:
-                    file_results = await self._run_npm_audit(project_dir, repo_path)
+            projects = sorted(p.parent for p in repo.rglob("package.json") if "node_modules" not in p.parts)
+            for project_dir in cap([p for p in projects if _lock_kind(p)], 30, "npm audit"):
+                if _lock_kind(project_dir) == "npm":
+                    results.extend(await self._run_npm_audit(project_dir, repo_path))
+                elif self.yarn_path:
+                    results.extend(await self._run_yarn_audit(project_dir, repo_path))
                 else:
-                    # No lock file, skip
-                    continue
-
-                results.extend(file_results)
+                    scan_problem(f"yarn is not installed, so {project_dir.name} was not audited")
 
             return results
 
         except Exception as e:
-            logger.error(f"npm audit scan error: {str(e)}")
+            scan_problem(f"npm audit scan error: {str(e)}")
             return []
 
     async def _run_npm_audit(self, project_dir: Path, repo_path: str) -> List[Dict]:
@@ -107,22 +100,17 @@ class NpmAuditScanner:
                 cwd=str(project_dir)
             )
 
-            # npm audit returns non-zero on vulnerabilities found
-            if result.stdout:
-                try:
-                    data = json.loads(result.stdout)
-                    return self._parse_npm_results(data, project_dir, repo_path)
-                except json.JSONDecodeError:
-                    logger.debug(f"Failed to parse npm audit output for {project_dir}")
-                    return []
-
-            return []
+            # Exit 1 means vulnerabilities were found; an "error" object that npm could not check.
+            data = json_of(result, "npm audit", ok=(0, 1)) or {}
+            if data.get("error"):
+                scan_problem(f"npm audit failed for {project_dir.name}: {str(data['error'])[:300]}")
+            return self._parse_npm_results(data, project_dir, repo_path)
 
         except subprocess.TimeoutExpired:
-            logger.warning(f"npm audit timed out for {project_dir}")
+            scan_problem(f"npm audit timed out for {project_dir}")
             return []
         except Exception as e:
-            logger.debug(f"npm audit error for {project_dir}: {str(e)}")
+            scan_problem(f"npm audit error for {project_dir}: {str(e)}")
             return []
 
     async def _run_yarn_audit(self, project_dir: Path, repo_path: str) -> List[Dict]:
@@ -133,6 +121,8 @@ class NpmAuditScanner:
                 "audit",
                 "--json"
             ]
+            # A repository may name its own Yarn program (yarnPath). Never run that.
+            env = {**os.environ, "YARN_IGNORE_PATH": "1"}
 
             result = await asyncio.to_thread(
                 subprocess.run,
@@ -140,31 +130,26 @@ class NpmAuditScanner:
                 capture_output=True,
                 text=True,
                 timeout=300,
-                cwd=str(project_dir)
+                cwd=str(project_dir),
+                env=env,
             )
 
-            if result.stdout:
-                # Yarn outputs multiple JSON objects, one per line
-                results = []
-                for line in result.stdout.strip().split("\n"):
-                    if line:
-                        try:
-                            data = json.loads(line)
-                            if data.get("type") == "auditAdvisory":
-                                parsed = self._parse_yarn_advisory(data, project_dir, repo_path)
-                                if parsed:
-                                    results.append(parsed)
-                        except json.JSONDecodeError:
-                            continue
-                return results
-
-            return []
+            # One JSON object per line; the exit code is a bit mask of severities (1-31).
+            lines = [line for line in output_of(result, "yarn audit", ok=tuple(range(32))).splitlines() if line]
+            try:
+                rows = [json.loads(line) for line in lines]
+            except json.JSONDecodeError:
+                rows = []
+            if not any(row.get("type") == "auditSummary" for row in rows):
+                scan_problem(f"yarn audit gave no result for {project_dir.name}: {result.stderr[-300:]}")
+            parsed = [self._parse_yarn_advisory(r, project_dir, repo_path) for r in rows if r.get("type") == "auditAdvisory"]
+            return [advisory for advisory in parsed if advisory]
 
         except subprocess.TimeoutExpired:
-            logger.warning(f"yarn audit timed out for {project_dir}")
+            scan_problem(f"yarn audit timed out for {project_dir}")
             return []
         except Exception as e:
-            logger.debug(f"yarn audit error for {project_dir}: {str(e)}")
+            scan_problem(f"yarn audit error for {project_dir}: {str(e)}")
             return []
 
     def _parse_npm_results(self, data: Dict, project_dir: Path, repo_path: str) -> List[Dict]:

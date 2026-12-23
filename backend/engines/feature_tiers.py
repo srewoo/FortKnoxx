@@ -76,12 +76,14 @@ FEATURES: dict[str, Feature] = {
     "enable_pip_audit": Feature(S, ("contract:pip_audit",)),
     "enable_npm_audit": Feature(S, ("contract:npm_audit",)),
     "enable_syft": Feature(S, ("contract:syft",)),
-    "enable_nuclei": Feature(S),
+    "enable_nuclei": Feature(S, note="off by default: made for running apps, scans call it on files"),
     "enable_snyk": Feature(S, ("contract:snyk",)),
     "enable_spotbugs": Feature(S),
     "enable_osv_scanner": Feature(S, ("contract:osv_scanner",)),
-    "enable_zap": Feature(S),
-    "enable_api_fuzzer": Feature(S, ("contract:api_fuzzer",)),
+    "enable_zap": Feature(S, note="off by default: pattern guesses on files; ZAP DAST tests the app"),
+    "enable_api_fuzzer": Feature(
+        S, ("contract:api_fuzzer",), note="off by default: pattern guesses on files"
+    ),
     "enable_business_logic_scanner": Feature(S),
     "enable_auth_scanner": Feature(S, ("contract:auth_scanner",)),
     "enable_codeql": Feature(S, note="off by default: needs a database build"),
@@ -122,10 +124,8 @@ PENDING_CONTRACT: frozenset[str] = frozenset(
     {
         # Mirrors scanner_contracts.cases.NO_CONTRACT_YET (reasons live there).
         "enable_brakeman",
-        "enable_nuclei",
         "enable_spotbugs",
         "enable_pydeps",
-        "enable_zap",
         "enable_business_logic_scanner",
     }
 )

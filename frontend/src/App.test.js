@@ -10,7 +10,7 @@ jest.mock("axios", () => {
       return Promise.resolve({ data: { role: "x", permissions: global.mockPermissions ?? [] } });
     }
     if (url.endsWith("/tokens")) return Promise.resolve({ data: { data: [], token: "fkx_shown_once" } });
-    if (url.endsWith("/settings")) return Promise.resolve({ data: { llm_api_keys: {}, ai_scanner_settings: {} } });
+    if (url.endsWith("/settings")) return Promise.resolve({ data: { llm_api_keys: global.mockLlmKeys ?? {}, ai_scanner_settings: {} } });
     if (url.endsWith("/repositories")) return Promise.resolve({ data: [] });
     return Promise.resolve({ data: {} });
   };
@@ -73,6 +73,19 @@ describe("App", () => {
     await open("/", ADMIN);
     expect(container.querySelector('[data-testid="dashboard-title"]')?.textContent).toBe("Security Dashboard");
     expect(container.querySelector('[data-testid="empty-state"]')).not.toBeNull();
+  });
+
+  it("should not ask for an API key on the dashboard when a custom LLM API is saved", async () => {
+    await open("/", ADMIN);
+    expect(container.textContent).toContain("Needs API Key");
+    await act(async () => root.unmount());
+    container.remove();
+    global.mockLlmKeys = { custom_llm_endpoint: true };
+    await open("/", ADMIN);
+    delete global.mockLlmKeys;
+    expect(container.textContent).not.toContain("Needs API Key");
+    expect(container.textContent).not.toContain("Connect an LLM");
+    expect(container.textContent).toContain("Custom API");
   });
 
   it("should hide actions a read-only caller may not perform", async () => {

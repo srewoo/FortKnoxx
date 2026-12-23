@@ -12,12 +12,13 @@ Features:
 """
 
 import asyncio
-import json
 import logging
 import shutil
 import subprocess
 from pathlib import Path
 from typing import Dict, List
+
+from scanners.problems import json_of, scan_problem
 
 logger = logging.getLogger(__name__)
 
@@ -159,7 +160,7 @@ class HadolintScanner:
             return results
 
         except Exception as e:
-            logger.error(f"Hadolint scan error: {str(e)}")
+            scan_problem(f"Hadolint scan error: {str(e)}")
             return []
 
     async def _scan_file(self, file_path: Path, repo_path: str) -> List[Dict]:
@@ -180,21 +181,13 @@ class HadolintScanner:
                 timeout=60
             )
 
-            if result.stdout:
-                try:
-                    data = json.loads(result.stdout)
-                    return self._parse_results(data, repo_path)
-                except json.JSONDecodeError:
-                    logger.debug(f"Failed to parse Hadolint output for {file_path}")
-                    return []
-
-            return []
+            return self._parse_results(json_of(result, "Hadolint", ok=(0, 1)) or [], repo_path)
 
         except subprocess.TimeoutExpired:
-            logger.warning(f"Hadolint timed out for {file_path}")
+            scan_problem(f"Hadolint timed out for {file_path}")
             return []
         except Exception as e:
-            logger.debug(f"Hadolint error for {file_path}: {str(e)}")
+            scan_problem(f"Hadolint error for {file_path}: {str(e)}")
             return []
 
     def _parse_results(self, findings: List[Dict], repo_path: str) -> List[Dict]:

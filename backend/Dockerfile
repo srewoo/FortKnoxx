@@ -41,6 +41,8 @@ FROM node:22-slim AS node
 RUN npm install -g eslint@9 eslint-plugin-security@3 && npm cache clean --force
 
 FROM golang:1.26-bookworm AS golang
+# Tells which vulnerable Go functions the scanned code really calls.
+RUN go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
 
 
 FROM python:3.11-slim AS runtime
@@ -61,6 +63,7 @@ COPY --from=builder /opt/semgrep /opt/semgrep
 COPY --from=builder /opt/njsscan /opt/njsscan
 COPY --from=builder /opt/scanners /opt/scanners
 COPY --from=golang /usr/local/go /usr/local/go
+COPY --from=golang /go/bin/govulncheck /opt/scanners/govulncheck
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s /opt/njsscan/bin/njsscan /opt/scanners/njsscan \

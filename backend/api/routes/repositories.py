@@ -2,7 +2,7 @@
 
 Extracted from server.py during Phase 1.5. Notes:
 
-- ``GET /repositories`` enriches each repo with the *latest completed*
+- ``GET /repositories`` enriches each repo with the *latest finished*
   scan's headline numbers so the frontend dashboard can render without
   a second round-trip per repo.
 - ``DELETE /repositories/{id}`` consolidates two previously-duplicate
@@ -26,6 +26,8 @@ from pydantic import BaseModel, Field
 from api import deps
 from api.schemas import Repository
 from services.audit_writer import record_audit
+from services.git_tokens import connection_for_url, git_host
+from services.stored_secrets import CredentialStoreUnavailable, seal
 from services.target_guard import TargetGuardError, validate_target_url
 from settings.models import AddRepositoryRequest
 
@@ -42,7 +44,7 @@ async def list_repositories(db=Depends(deps.get_db)) -> list[dict]:
             repo["created_at"] = datetime.fromisoformat(repo["created_at"])
 
         latest_scan = await db.scans.find_one(
-            {"repo_id": repo["id"], "status": "completed"},
+            {"repo_id": repo["id"], "status": {"$in": ["completed", "partial"]}},
             {
                 "_id": 0,
                 "security_score": 1,
@@ -50,6 +52,7 @@ async def list_repositories(db=Depends(deps.get_db)) -> list[dict]:
                 "critical_count": 1,
                 "high_count": 1,
             },
+            sort=[("started_at", -1)],
         )
         if latest_scan:
             repo["security_score"] = latest_scan.get("security_score", 0)
@@ -173,8 +176,16 @@ async def _register_with_integration(git, request: AddRepositoryRequest) -> dict
             provider=request.provider, repo_url=request.repo_url, auto_scan=request.auto_scan,
             branch=request.branch, access_token=request.access_token,
         )
+    connection = await connection_for_url(git, request.repo_url)
+    if connection is None:
+        host = git_host(request.repo_url) or "this URL"
+        return {
+            "success": False,
+            "error": f"No saved Git connection for {host}. Add one in Settings, or enter an access token",
+        }
     return await git.add_repository(
-        provider=request.provider, repo_url=request.repo_url, auto_scan=request.auto_scan, branch=request.branch,
+        provider=connection.provider, repo_url=request.repo_url, auto_scan=request.auto_scan,
+        branch=request.branch, integration_name=connection.name,
     )
 
 
@@ -185,6 +196,13 @@ async def add_repository(
     git=Depends(deps.get_git_integration),
 ) -> dict:
     """Add a repository for scanning (public, or private with a token)."""
+    try:
+        sealed_token = seal(request.access_token)
+    except CredentialStoreUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Tokens can't be stored safely: set ENCRYPTION_MASTER_KEY on the server and restart it",
+        ) from exc
     result = await _register_with_integration(git, request)
     if not result["success"]:
         raise HTTPException(status_code=400, detail=result.get("error"))
@@ -197,7 +215,7 @@ async def add_repository(
             url=repo_data.get("clone_url"),
             branch=repo_data.get("default_branch", "main"),
             security_score=None,
-            access_token=request.access_token,
+            access_token=sealed_token,
         )
         doc = main_repo.model_dump()
         doc["created_at"] = doc["created_at"].isoformat()

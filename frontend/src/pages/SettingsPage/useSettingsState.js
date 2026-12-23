@@ -8,7 +8,6 @@ export default function useSettingsState() {
     openai_api_key: "",
     anthropic_api_key: "",
     gemini_api_key: "",
-    github_token: "",
     snyk_token: ""
   });
   const [apiKeyStatus, setApiKeyStatus] = useState({});

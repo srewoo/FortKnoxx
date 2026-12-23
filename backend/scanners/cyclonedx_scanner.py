@@ -17,6 +17,8 @@ import shutil
 from pathlib import Path
 from typing import Dict, List
 
+from scanners.problems import scan_problem
+
 logger = logging.getLogger(__name__)
 
 
@@ -61,7 +63,7 @@ class CycloneDXScanner:
                 return []
             sbom = json.loads(stdout.decode())
         except Exception as exc:
-            logger.error("cyclonedx-py failed: %s", exc)
+            scan_problem("cyclonedx-py failed: %s", exc)
             return []
 
         components = sbom.get("components", [])

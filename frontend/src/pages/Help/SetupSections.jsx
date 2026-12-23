@@ -1,0 +1,125 @@
+import { Link } from "react-router-dom";
+import facts from "./helpFacts.json";
+import ScannerTable from "./ScannerTable";
+import { Bullets, Code, CodeBlock, Facts, Section, Sub } from "./parts";
+
+const { maxFindingsSentToLlm } = facts;
+const link = "underline underline-offset-4 hover:no-underline";
+const API = process.env.REACT_APP_BACKEND_URL || "http://localhost:8000";
+
+const CI_EXAMPLE = `# Start a scan. The answer contains the scan_id.
+curl -X POST "${API}/api/scans/REPO_ID?profile=standard" \\
+  -H "Authorization: Bearer $FORTKNOXX_TOKEN"
+
+# Repeat until "status" is completed, partial or failed.
+curl "${API}/api/scans/detail/SCAN_ID" -H "Authorization: Bearer $FORTKNOXX_TOKEN"
+
+# "passed" tells your pipeline whether to continue.
+curl "${API}/api/scans/detail/SCAN_ID/gate" -H "Authorization: Bearer $FORTKNOXX_TOKEN"`;
+
+export function Scanners() {
+  return (
+    <Section id="scanners" title="Scanners">
+      <p>
+        A scan started here runs every scanner that is switched on and installed. Scanners without anything to check, such
+        as Gosec in a project without Go, simply find nothing. Switch them on or off in{" "}
+        <Link to="/settings" className={link}>Settings</Link>.
+      </p>
+      <ScannerTable />
+    </Section>
+  );
+}
+
+export function Ai() {
+  return (
+    <Section id="ai" title="AI features">
+      <p>
+        AI is optional. Add an OpenAI, Anthropic or Gemini key in <Link to="/settings" className={link}>Settings</Link>, or
+        the URL and key of any OpenAI-compatible service, such as a company gateway. It is then used for:
+      </p>
+      <Bullets>
+        <li>
+          <strong>A second opinion.</strong> Up to {maxFindingsSentToLlm} code findings per scan are checked. The AI can move
+          a finding to Needs review, but never delete it, and the release gate still counts it.
+        </li>
+        <li><strong>Get AI Fix.</strong> Suggests a fix for the finding you opened. Review it before you use it.</li>
+      </Bullets>
+    </Section>
+  );
+}
+
+export function Privacy() {
+  return (
+    <Section id="privacy" title="What leaves your server">
+      <p>Scanners run on the FortKnoxx server, but some of them contact other services:</p>
+      <Facts
+        caption="Data sent to other services"
+        head={["Sent to", "What", "How to stop it"]}
+        rows={[
+          ["Your LLM provider", "Code around each checked finding, with values that look like keys masked. AI fixes send the finding you opened.", <>Don&apos;t set up a provider, or set <Code>FORTKNOXX_TRIAGE=0</Code> to stop only the automatic check</>],
+          ["Snyk", "Your package list. With a Snyk token, also source code.", "Switch Snyk off"],
+          ["Key providers", "TruffleHog tests a key it found, also old ones from the Git history, with the service that issued it.", "Switch TruffleHog off"],
+          ["Vulnerability databases", "Package names and versions, and CVE numbers.", "Switch off the dependency scanners"],
+        ]}
+      />
+      <p>API keys and Git tokens are stored encrypted, including a token typed when you add a repository.</p>
+    </Section>
+  );
+}
+
+export function Pipelines() {
+  return (
+    <Section id="ci" title="Use it in a pipeline">
+      <p>
+        Create an API token in <Link to="/settings" className={link}>Settings</Link> and store it as a secret in your CI
+        system. Then start a scan, wait for it, and ask the release gate for the verdict:
+      </p>
+      <CodeBlock>{CI_EXAMPLE}</CodeBlock>
+      <Facts
+        caption="Scan profiles"
+        head={["Profile", "Use it for", "Gate fails on"]}
+        rows={[
+          ["quick", "Every push", "Critical"],
+          ["standard", "Merge requests", "Critical and high"],
+          ["comprehensive", "Nightly runs and releases", "Critical and high"],
+        ]}
+      />
+      <p>
+        Every profile also fails on incomplete scans and on vulnerabilities known to be exploited. All endpoints are in the{" "}
+        <a href={`${API}/docs`} target="_blank" rel="noopener noreferrer" className={link}>API docs</a>.
+      </p>
+    </Section>
+  );
+}
+
+export function Troubleshooting() {
+  return (
+    <Section id="troubleshooting" title="Troubleshooting">
+      <Sub title="A scanner says “Not Installed”">
+        <p>Run this in the FortKnoxx folder on the server, then restart:</p>
+        <CodeBlock>./install_all_scanners.sh</CodeBlock>
+      </Sub>
+      <Sub title="“Failed to clone repository”">
+        <p>
+          The Git token has expired or has no access to the repository, or the branch doesn&apos;t exist. Save a new token
+          under Git Integrations. Repositories added with a saved token use the new one from the next scan.
+        </p>
+      </Sub>
+      <Sub title="A scan ended as partial">
+        <p>
+          The reason is in <Code>backend/backend.log</Code>: search for the word &ldquo;failed&rdquo;. A missing token or a
+          scanner that needs an update is the usual cause.
+        </p>
+      </Sub>
+      <Sub title="A repository is stuck on “Scanning”">
+        <p>If the server was restarted during a scan, that scan can&apos;t be continued. It is marked as failed when the server is back, and you can start a new one.</p>
+      </Sub>
+      <Sub title="Compliance shows “Licenses not detected”">
+        <p>The license scanner did not finish, or none of your packages names a license it knows, so there is nothing to grade. This is common for Go projects.</p>
+      </Sub>
+      <Sub title="You need an access token to sign in">
+        <p>Ask an administrator for one. On a new installation, the first token is in <Code>backend/.fortknoxx_admin_token</Code>.</p>
+      </Sub>
+    </Section>
+  );
+}

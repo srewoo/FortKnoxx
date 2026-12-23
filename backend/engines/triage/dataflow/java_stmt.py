@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from .values import CLEAN, NO_CONST, Val, join
+from .values import CLEAN, NO_CONST, UNKNOWN, Val, join
 
 _LEAF_STATEMENTS = {
     "local_variable_declaration", "expression_statement", "return_statement",
@@ -33,7 +33,10 @@ class StmtMixin:
         elif node.type in {"block", "constructor_body", "program"}:
             for child in node.named_children:
                 self.walk(child)
-        elif node.type in {"line_comment", "block_comment", "break_statement", "continue_statement",
+        elif node.type in {"break_statement", "continue_statement"}:
+            for saved in self.jumps:  # it may leave any of the loops around it
+                saved.append(copy.deepcopy(self.env))
+        elif node.type in {"line_comment", "block_comment",
                            "empty_statement", "local_class_declaration", "class_declaration"}:
             return
         elif self._spans_target(node):
@@ -45,12 +48,19 @@ class StmtMixin:
         if node.type == "local_variable_declaration":
             for decl in node.named_children:
                 if decl.type == "variable_declarator":
+                    if self.frames:
+                        self.frames[-1].locals.add(self.text(decl.child_by_field_name("name")))
                     value = decl.child_by_field_name("value")
-                    self.env[self.text(decl.child_by_field_name("name"))] = self.eval(value) if value else CLEAN
+                    result = self.eval(value) if value else CLEAN
+                    if value is not None and value.type == "identifier":
+                        self.forget_fields(value)  # two names for one object from here on
+                        result = self.eval(value)
+                    self.env[self.text(decl.child_by_field_name("name"))] = result
         elif node.type == "return_statement":
             value = self.eval(node.named_children[0]) if node.named_children else CLEAN
             if self.frames:
                 self.frames[-1].returns.append(value)
+                self.frames[-1].exits.append(self.shared_state(self.frames[-1].own_object))
         else:
             for child in node.named_children:
                 self.eval(child)
@@ -69,6 +79,9 @@ class StmtMixin:
         for env in envs:
             for k, v in env.items():
                 merged[k] = join(merged[k], v) if k in merged else v
+        for k in merged:
+            if k.startswith("static:") and any(k not in env for env in envs):
+                merged[k] = join(merged[k], UNKNOWN)  # not written on every path
         self.env = merged
 
     def _s_if_statement(self, node: Any) -> None:
@@ -86,10 +99,16 @@ class StmtMixin:
     def _loop(self, body: Any, bind: tuple[str, Val] | None = None) -> None:
         pre = self.env
         self.env = copy.deepcopy(pre)
+        jumps: list[dict[str, Val]] = []
+        self.jumps.append(jumps)
         for _ in range(2):  # second pass lets loop-carried taint settle
             if bind:
                 self.env[bind[0]] = bind[1]
+                if self.frames:
+                    self.frames[-1].locals.add(bind[0])
             self.walk(body)
+            self._merge(self.env, *jumps)
+        self.jumps.pop()
         self._merge(pre, self.env)
 
     def _s_enhanced_for_statement(self, node: Any) -> None:
@@ -118,6 +137,9 @@ class StmtMixin:
         for clause in node.named_children:
             if clause.type == "catch_clause":
                 self._merge(pre, after_try)
+                for part in clause.named_children:
+                    if part.type == "catch_formal_parameter" and self.frames:
+                        self.frames[-1].locals.add(self.text(part.child_by_field_name("name")))
                 outs.append(self._branch(clause.child_by_field_name("body")))
         self._merge(*outs)
         for clause in node.named_children:

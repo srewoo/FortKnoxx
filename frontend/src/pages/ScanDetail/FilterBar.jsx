@@ -2,31 +2,59 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { FileJson, FileText } from "lucide-react";
 
+const SEVERITIES = [["critical", "Critical"], ["high", "High"], ["medium", "Medium"], ["low", "Low"]];
+const TYPES = [["security", "Security"], ["quality", "Code quality"], ["compliance", "Compliance"]];
+
+function CountedSelect({ allLabel, counts, label, onChange, options, testId, value }) {
+  return (
+    <Select value={value} onValueChange={onChange}>
+      <SelectTrigger className="w-48" aria-label={label} data-testid={testId}>
+        <SelectValue placeholder={label} />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="all">{allLabel}</SelectItem>
+        {options.map(([id, name]) => (
+          <SelectItem key={id} value={id}>{name} ({counts[id] || 0})</SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
 export default function FilterBar({
+  counts,
   exportToCSV,
   exportToJSON,
   filterOwasp,
   filterSeverity,
+  filterType,
   setFilterOwasp,
   setFilterSeverity,
+  setFilterType,
 }) {
   return (
-    <div className="flex gap-4 items-center flex-wrap">
-      <Select value={filterSeverity} onValueChange={setFilterSeverity}>
-        <SelectTrigger className="w-48" data-testid="filter-severity">
-          <SelectValue placeholder="Filter by severity" />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="all">All Severities</SelectItem>
-          <SelectItem value="critical">Critical</SelectItem>
-          <SelectItem value="high">High</SelectItem>
-          <SelectItem value="medium">Medium</SelectItem>
-          <SelectItem value="low">Low</SelectItem>
-        </SelectContent>
-      </Select>
+    <div className="flex gap-3 items-center flex-wrap">
+      <CountedSelect
+        allLabel="All Severities"
+        counts={counts.severity}
+        label="Filter by severity"
+        onChange={setFilterSeverity}
+        options={SEVERITIES}
+        testId="filter-severity"
+        value={filterSeverity}
+      />
+      <CountedSelect
+        allLabel="All Types"
+        counts={counts.type}
+        label="Filter by type"
+        onChange={setFilterType}
+        options={TYPES}
+        testId="filter-type"
+        value={filterType}
+      />
 
       <Select value={filterOwasp} onValueChange={setFilterOwasp}>
-        <SelectTrigger className="w-64" data-testid="filter-owasp">
+        <SelectTrigger className="w-64" aria-label="Filter by OWASP category" data-testid="filter-owasp">
           <SelectValue placeholder="Filter by OWASP" />
         </SelectTrigger>
         <SelectContent>

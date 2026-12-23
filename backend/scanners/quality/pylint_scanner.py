@@ -19,6 +19,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from scanners.problems import cap, scan_problem
+
 logger = logging.getLogger(__name__)
 
 
@@ -96,9 +98,12 @@ class PylintScanner:
 
             if config_file and os.path.exists(config_file):
                 cmd.append(f"--rcfile={config_file}")
+            else:
+                # The repository's own pylintrc can run any Python code (init-hook, load-plugins).
+                cmd.append(f"--rcfile={os.devnull}")
 
             # Add files (limit to avoid command line too long)
-            files_to_scan = [str(f) for f in python_files[:100]]
+            files_to_scan = [str(f) for f in cap(sorted(python_files), 100, "pylint")]
             cmd.extend(files_to_scan)
 
             # Run pylint
@@ -112,14 +117,14 @@ class PylintScanner:
             )
 
             # Exit status is a bitmask of message types (1-31); 32 means a usage error.
-            if result.returncode & 32 or (not result.stdout and result.stderr.strip()):
+            if result.returncode & 32 or not result.stdout:
                 raise RuntimeError(f"pylint failed (rc {result.returncode}): {result.stderr[:300]}")
             if result.stdout:
                 try:
                     findings = json.loads(result.stdout)
                     return self._parse_results(findings, repo_path)
                 except json.JSONDecodeError:
-                    logger.error(f"Failed to parse Pylint JSON output: {result.stdout[:500]}")
+                    scan_problem(f"Failed to parse Pylint JSON output: {result.stdout[:500]}")
                     return []
 
             return []

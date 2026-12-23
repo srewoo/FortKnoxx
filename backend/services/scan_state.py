@@ -38,13 +38,13 @@ TERMINAL_STATES: frozenset[ScanState] = frozenset(
     {ScanState.COMPLETED, ScanState.PARTIAL, ScanState.FAILED, ScanState.CANCELLED, ScanState.TIMED_OUT}
 )
 
-_ACTIVE = {ScanState.CANCELLED, ScanState.FAILED, ScanState.TIMED_OUT}
+_ENDINGS = {ScanState.CANCELLED, ScanState.FAILED, ScanState.TIMED_OUT}
 _TRANSITIONS: dict[ScanState, frozenset[ScanState]] = {
-    ScanState.QUEUED: frozenset({ScanState.VALIDATING, ScanState.ASSIGNED, ScanState.RUNNING, *_ACTIVE}),
-    ScanState.VALIDATING: frozenset({ScanState.ASSIGNED, ScanState.RUNNING, *_ACTIVE}),
-    ScanState.ASSIGNED: frozenset({ScanState.RUNNING, ScanState.QUEUED, *_ACTIVE}),
-    ScanState.RUNNING: frozenset({ScanState.NORMALIZING, ScanState.COMPLETED, ScanState.PARTIAL, *_ACTIVE}),
-    ScanState.NORMALIZING: frozenset({ScanState.COMPLETED, ScanState.PARTIAL, *_ACTIVE}),
+    ScanState.QUEUED: frozenset({ScanState.VALIDATING, ScanState.ASSIGNED, ScanState.RUNNING, *_ENDINGS}),
+    ScanState.VALIDATING: frozenset({ScanState.ASSIGNED, ScanState.RUNNING, *_ENDINGS}),
+    ScanState.ASSIGNED: frozenset({ScanState.RUNNING, ScanState.QUEUED, *_ENDINGS}),
+    ScanState.RUNNING: frozenset({ScanState.NORMALIZING, ScanState.COMPLETED, ScanState.PARTIAL, *_ENDINGS}),
+    ScanState.NORMALIZING: frozenset({ScanState.COMPLETED, ScanState.PARTIAL, *_ENDINGS}),
 }
 
 # Values written by older code paths, kept readable for existing documents.
@@ -56,6 +56,13 @@ _LEGACY: dict[str, ScanState] = {
     "timeout": ScanState.TIMED_OUT,
     "completed_with_warnings": ScanState.PARTIAL,
 }
+
+# Every stored value that means "still going". "pending" is left out: on a
+# repository it means "never scanned".
+ACTIVE_STATUSES: tuple[str, ...] = (
+    *(s.value for s in ScanState if s not in TERMINAL_STATES),
+    *(name for name, state in _LEGACY.items() if state not in TERMINAL_STATES and name != "pending"),
+)
 
 _UNAVAILABLE_MARKERS = ("not available", "not installed", "not found")
 

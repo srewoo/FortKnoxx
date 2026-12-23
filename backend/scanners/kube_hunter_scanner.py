@@ -8,12 +8,14 @@ Install:
 """
 
 import asyncio
-import json
 import logging
 import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 from typing import Dict, List, Optional
+
+from scanners.problems import json_of, scan_problem
 
 logger = logging.getLogger(__name__)
 
@@ -46,11 +48,12 @@ class KubeHunterScanner:
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                 )
-                stdout, _ = await proc.communicate()
+                stdout, stderr = await proc.communicate()
                 report_path.write_bytes(stdout)
-                payload = json.loads(stdout.decode() or "{}")
+                result = subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
+                payload = json_of(result, "kube-hunter") or {}
             except Exception as exc:
-                logger.error("kube-hunter failed: %s", exc)
+                scan_problem("kube-hunter failed: %s", exc)
                 return []
 
         severity_map = {"high": "high", "medium": "medium", "low": "low"}

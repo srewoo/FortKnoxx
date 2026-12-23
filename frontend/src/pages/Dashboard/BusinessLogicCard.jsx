@@ -50,7 +50,7 @@ export default function BusinessLogicCard({ aiStatus }) {
           </div>
           <p className="text-xs text-muted-foreground mt-2">
             {aiStatus.scannerSettings?.enable_llm_security_scanner !== false && !aiStatus.hasApiKeys
-              ? "Requires OpenAI, Claude, or Gemini API key"
+              ? "Add an LLM API key or custom LLM API in Settings"
               : "Tests for prompt injection & AI vulnerabilities"}
           </p>
         </CardContent>
