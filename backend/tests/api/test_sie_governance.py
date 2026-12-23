@@ -62,6 +62,7 @@ def as_user(db, monkeypatch):
         router.include_router(mod.router)
     app.include_router(router)
     app.dependency_overrides[deps.get_db] = lambda: db
+    app.dependency_overrides[deps.get_git_integration] = lambda: None
     client = TestClient(app)
 
     def _as(token_id: str) -> TestClient:

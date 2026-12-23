@@ -13,13 +13,13 @@ Features:
 import asyncio
 import json
 import logging
-import os
 import shutil
 import subprocess
 from pathlib import Path
 from typing import Dict, List, Optional
 
 from scanners.problems import cap, json_of, output_of, scan_problem
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +97,8 @@ class NpmAuditScanner:
                 capture_output=True,
                 text=True,
                 timeout=300,
-                cwd=str(project_dir)
+                cwd=str(project_dir),
+                env=scanner_env()
             )
 
             # Exit 1 means vulnerabilities were found; an "error" object that npm could not check.
@@ -122,7 +123,7 @@ class NpmAuditScanner:
                 "--json"
             ]
             # A repository may name its own Yarn program (yarnPath). Never run that.
-            env = {**os.environ, "YARN_IGNORE_PATH": "1"}
+            env = {**scanner_env(), "YARN_IGNORE_PATH": "1"}
 
             result = await asyncio.to_thread(
                 subprocess.run,

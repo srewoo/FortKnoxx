@@ -11,7 +11,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from api import deps
@@ -19,7 +19,9 @@ from auth.api_auth import Principal, require_api_auth
 from auth.permissions import allowed
 from services.approvals import ApprovalError, require_approval
 from services.audit_writer import record_audit
+from services.finding_store import PULL_REQUEST_FINDINGS, locate
 from services.finding_triage import TriageError, TriageStatus, effective_status, plan_transition
+from services.pull_requests.decision import after_decision
 from services.triage_effects import recount_scan, tier_for
 from services.triage_memory import load_decisions, rule_accuracy
 
@@ -110,14 +112,17 @@ async def search_findings(
 async def update_finding_triage(
     finding_id: str,
     payload: TriageUpdateRequest,
+    background_tasks: BackgroundTasks,
     principal: Principal = Depends(require_api_auth),
     db=Depends(deps.get_db),
+    git=Depends(deps.get_git_integration),
 ) -> dict[str, Any]:
     if payload.status == TriageStatus.ACCEPTED_RISK and not allowed(principal, "risk:accept"):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Permission denied: risk:accept")
-    finding = await db.vulnerabilities.find_one({"id": finding_id}, {"_id": 0})
-    if not finding:
+    located = await locate(db, {"id": finding_id})
+    if not located:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Finding not found")
+    collection, finding = located
     try:
         update, event = plan_transition(
             finding,
@@ -144,8 +149,10 @@ async def update_finding_triage(
 
     tier = tier_for({**finding, **update}, payload.status)
     update.update(tier)
-    await db.vulnerabilities.update_one({"id": finding_id}, {"$set": update})
-    if tier:
+    await db[collection].update_one({"id": finding_id}, {"$set": update})
+    if collection == PULL_REQUEST_FINDINGS:
+        background_tasks.add_task(after_decision, db, git, finding["scan_id"])
+    elif tier:
         await recount_scan(db, finding.get("scan_id"))
     event["id"] = f"tev_{uuid.uuid4().hex}"
     await db.finding_triage_events.insert_one(dict(event))
@@ -172,6 +179,6 @@ async def get_scanner_accuracy(repo_id: str, db=Depends(deps.get_db)) -> dict[st
 
 @router.get("/findings/{finding_id}/history")
 async def get_finding_triage_history(finding_id: str, db=Depends(deps.get_db)) -> list[dict[str, Any]]:
-    if not await db.vulnerabilities.find_one({"id": finding_id}, {"_id": 0, "id": 1}):
+    if not await locate(db, {"id": finding_id}, {"_id": 0, "id": 1}):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Finding not found")
     return await db.finding_triage_events.find({"finding_id": finding_id}, {"_id": 0}).sort("at", 1).to_list(1000)

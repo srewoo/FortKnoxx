@@ -3,11 +3,14 @@ ESLint Security Scanner - JavaScript/TypeScript Security Linter
 Free and open-source security plugin for ESLint
 """
 
+import asyncio
 import json
 import logging
 import os
 import shutil
 import subprocess
+
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
@@ -75,9 +78,9 @@ class ESLintSecurityScanner:
             gitignore = os.path.join(repo_path, ".gitignore")
             if os.path.exists(gitignore):
                 cmd += ["--ignore-path", gitignore]
-            env = {**os.environ, "ESLINT_USE_FLAT_CONFIG": "false"}
+            env = {**scanner_env(), "ESLINT_USE_FLAT_CONFIG": "false"}
             try:
-                result = subprocess.run(cmd, capture_output=True, text=True, timeout=300, env=env)
+                result = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, text=True, timeout=300, env=env)
             finally:
                 if os.path.exists(config_file):
                     os.remove(config_file)

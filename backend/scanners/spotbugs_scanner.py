@@ -3,6 +3,7 @@ SpotBugs Scanner - Java Bytecode Static Analysis
 Finds bugs in Java programs through bytecode analysis
 """
 
+import asyncio
 import logging
 import os
 import subprocess
@@ -11,6 +12,7 @@ import tempfile
 import defusedxml.ElementTree as ET  # scanner output can carry hostile data
 
 from scanners.problems import output_of, scan_problem
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
@@ -70,11 +72,13 @@ async def _scan_directory(class_dir: str, repo_path: str) -> list[dict]:
             class_dir
         ]
 
-        result = subprocess.run(
+        result = await asyncio.to_thread(
+            subprocess.run,
             cmd,
             capture_output=True,
             text=True,
-            timeout=300
+            timeout=300,
+            env=scanner_env()
         )
 
         output_of(result, "SpotBugs")
@@ -161,7 +165,8 @@ def _is_spotbugs_installed() -> bool:
             ["spotbugs", "-version"],
             capture_output=True,
             text=True,
-            timeout=10
+            timeout=10,
+            env=scanner_env()
         )
         return result.returncode == 0
     except Exception:

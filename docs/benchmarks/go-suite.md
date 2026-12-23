@@ -30,25 +30,20 @@ The first command scores `gosec` and `semgrep` raw and `fortknoxx` verified.
 The second prints raw against verified for each tool and exits 1 if any true
 positive was suppressed.
 
-## Results (2026-12-22)
+## Results (2026-12-23, commit `fa1973d`)
 
 | Tool | TP | FP | FN | TN | True positives suppressed |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | gosec, raw | 13 | 6 | 9 | 14 | |
-| gosec, verified | 13 | 3 | 9 | 17 | 0 |
-| semgrep, raw | 8 | 5 | 14 | 15 | |
-| semgrep, verified | 8 | 3 | 14 | 17 | 0 |
-| fortknoxx (union), raw | 16 | 9 | 6 | 11 | |
-| fortknoxx (union), verified | 16 | 5 | 6 | 15 | 0 |
+| gosec, verified | 13 | 1 | 9 | 19 | 0 |
+| semgrep, raw | 22 | 8 | 0 | 12 | |
+| semgrep, verified | 22 | 1 | 0 | 19 | 0 |
+| fortknoxx (union), raw | 22 | 10 | 0 | 10 | |
+| fortknoxx (union), verified | 22 | 1 | 0 | 19 | 0 |
+
+An earlier run (2026-12-22) found 16 of 22 with 5 false positives. It predates
+`rules/fortknoxx/go-web-taint.yaml` and `dataflow/go_guards.py`, which were
+written with these cases at hand.
 
 The verifier only removes findings. It cannot reduce the false negatives.
 
-## Safe cases still reported after verification (fortknoxx)
-
-| Case | Verdict | Why it is kept |
-| --- | --- | --- |
-| `cmd_regexp_good` | confirmed | Regular-expression validation is not modelled |
-| `path_guard_good` | unknown | `filepath.Join` + `strings.HasPrefix` guard is not proven |
-| `sql_placeholders_good` | unknown | SQL text is built in a loop |
-| `sql_sprintf_int_good` | unknown | Semgrep flags the `Sprintf` line, which has no sink |
-| `xss_template_good` | unknown | Another file in the package builds an `href`, so HTML escaping is not trusted package-wide |

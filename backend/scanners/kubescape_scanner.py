@@ -20,6 +20,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from utils.scanner_env import scanner_env
+
 _TIMEOUT_S = 900
 
 
@@ -94,7 +96,7 @@ class KubescapeScanner:
         with tempfile.TemporaryDirectory(prefix="fk_kubescape_") as out_dir:
             out = Path(out_dir) / "kubescape.json"
             cmd = [self.kubescape_path, "scan", repo_path, "--keep-local", "--format", "json", "--output", str(out)]
-            proc = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, text=True, timeout=_TIMEOUT_S)
+            proc = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, text=True, timeout=_TIMEOUT_S, env=scanner_env())
             if not out.is_file():
                 raise RuntimeError(f"Kubescape exited {proc.returncode}: {proc.stderr[-300:]}")
             return parse_kubescape_results(json.loads(out.read_text()))

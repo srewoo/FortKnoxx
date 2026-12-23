@@ -44,7 +44,7 @@ services:
       timeout: 3s
       retries: 5
 
-  backend:
+  backend: &backend
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -54,7 +54,7 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    environment:
+    environment: &backend-environment
       MONGO_URL: mongodb://mongo:27017
       DB_NAME: ${DB_NAME:-fortknox_db}
       REDIS_URL: redis://redis:6379
@@ -69,6 +69,10 @@ services:
       FORTKNOXX_REACHABILITY: ${FORTKNOXX_REACHABILITY:-1}
       FORTKNOXX_TRIAGE: ${FORTKNOXX_TRIAGE:-1}
       FORTKNOXX_TRIAGE_MAX_FINDINGS: ${FORTKNOXX_TRIAGE_MAX_FINDINGS:-150}
+      FORTKNOXX_SEMGREP_REGISTRY: ${FORTKNOXX_SEMGREP_REGISTRY:-1}
+      FORTKNOXX_PUBLIC_URL: ${FORTKNOXX_PUBLIC_URL:-}
+      # Scans run in scan-worker, so parsing untrusted code can't slow or crash the API.
+      FORTKNOXX_SCAN_WORKERS: "0"
       JWT_SECRET_KEY: ${JWT_SECRET_KEY}
       ENCRYPTION_MASTER_KEY: ${ENCRYPTION_MASTER_KEY}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
@@ -99,6 +103,18 @@ services:
     networks: [default, broker]
     ports:
       - "8000:8000"
+
+  # Add more with: docker compose up -d --scale scan-worker=3
+  scan-worker:
+    <<: *backend
+    command: ["python", "-m", "services.scan_worker"]
+    environment:
+      <<: *backend-environment
+      FORTKNOXX_SCAN_WORKERS: ${FORTKNOXX_SCAN_WORKERS:-2}
+    ports: []
+    healthcheck:
+      disable: true  # the image's check asks the API
+    stop_grace_period: 30s
 
   scanner-broker:
     build:

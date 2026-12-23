@@ -8,9 +8,7 @@ See `docs/adr/ADR-002-migration-plan.md#phase-11`.
 
 ## Status
 
-- **Scaffold** — Phase 11 of the F500 migration. Tools and resources
-  are stubbed; wire-level transport works; integration with the API
-  is via HTTP using a per-engineer Personal Access Token (PAT).
+- Tools call the FortKnoxx API over HTTP with the caller's own API token.
 - Not yet deployed. Local stdio transport works today; SSE/HTTP
   ships in a follow-up alongside the K8s manifest.
 

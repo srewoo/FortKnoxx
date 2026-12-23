@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
+from services import sbom_store, scan_queue
 from services.scan_categories import apply_categories
 from services.scan_state import ScanState
 from settings.custom_endpoint import load_endpoint
@@ -15,7 +19,7 @@ from utils.scanner_health import ScanExecutionReport
 
 from . import persist
 from .collect import aggregate, run_all
-from .refine import refine
+from .refine import Refined, refine
 from .tracking import ScanContext
 
 logger = logging.getLogger(__name__)
@@ -77,7 +81,7 @@ async def prepare(
     tier: str | None,
     categories: tuple[str, ...],
 ) -> ScanContext:
-    await db.scans.update_one({"id": scan_id}, {"$set": {"status": ScanState.RUNNING.value}})
+    await scan_queue.write(db, scan_id, {"status": ScanState.RUNNING.value})
     limits = get_scan_limits()
     stats = RepoAnalyzer(limits).analyze_repo(repo_path)
     logger.info(
@@ -104,28 +108,55 @@ async def prepare(
     )
 
 
-async def _execute(db: Any, ctx: ScanContext, required_scanners: tuple[str, ...]) -> None:
+@dataclass
+class Analysis:
+    refined: Refined
+    results: dict[str, list]
+    quality: list[dict]
+    compliance: list[dict]
+    severity_counts: dict[str, int]
+
+
+async def analyse(
+    db: Any,
+    ctx: ScanContext,
+    *,
+    keep: Callable[[list[dict]], list[dict]] | None = None,
+    is_main_branch: bool = True,
+) -> Analysis:
+    """Run the scanners and refine what they found. ``keep`` narrows the raw findings first."""
+    from services.finding_paths import normalise_paths
     from services.scan_aggregator import ScanAggregator
 
-    results = await run_all(db, ctx)
+    results = await run_all(db, ctx, is_main_branch=is_main_branch)
     aggregator = ScanAggregator(repo_id=ctx.repo_id, scan_id=ctx.scan_id)
-    await db.scans.update_one({"id": ctx.scan_id}, {"$set": {"status": ScanState.NORMALIZING.value}})
+    await scan_queue.write(db, ctx.scan_id, {"status": ScanState.NORMALIZING.value})
     aggregate(aggregator, results)
+    if keep:
+        aggregator.vulnerabilities = keep(normalise_paths(aggregator.vulnerabilities, ctx.repo_path))
     refined = await refine(aggregator.vulnerabilities, ctx, db)
     aggregator.vulnerabilities = refined.vulnerabilities
     aggregator.recompute_severity_counts()
-    quality, compliance = aggregator.quality_issues, aggregator.compliance_issues
-    await persist.store_findings(db, refined, quality, compliance)
+    return Analysis(
+        refined, results, aggregator.quality_issues, aggregator.compliance_issues, aggregator.severity_counts
+    )
+
+
+async def _execute(db: Any, ctx: ScanContext, required_scanners: tuple[str, ...]) -> None:
+    found = await analyse(db, ctx)
+    await scan_queue.write(db, ctx.scan_id, {"storing_since": time.time()})  # still ours?
+    await persist.store_findings(db, found.refined, found.quality, found.compliance)
     completion = persist.build_completion(
         ctx.report,
-        refined,
-        aggregator.severity_counts,
-        quality,
-        compliance,
-        results,
+        found.refined,
+        found.severity_counts,
+        found.quality,
+        found.compliance,
+        found.results,
         required_scanners=required_scanners,
         total_files=persist.count_files(ctx.repo_path),
     )
+    await sbom_store.save(db, ctx.repo_id, ctx.scan_id, ctx.cyclonedx)
     await persist.finish(db, ctx.repo_id, ctx.scan_id, completion)
 
 
@@ -139,7 +170,7 @@ async def process_scan_results(
     required_scanners: tuple[str, ...] = (),
     categories: tuple[str, ...] = (),
 ) -> None:
-    """Run a full repository scan and record the outcome. Never raises.
+    """Run a full repository scan and record the outcome. Raises only ScanTakenAway.
 
     ``tier`` (fast | deep | auto) and ``categories`` narrow the user's saved
     scanner settings for this scan only.
@@ -148,6 +179,8 @@ async def process_scan_results(
     try:
         ctx = await prepare(db, repo_id, scan_id, repo_path, report, tier, categories)
         await _execute(db, ctx, required_scanners)
+    except scan_queue.ScanTakenAway:
+        raise
     except TimeoutError:
         logger.error("Scan %s timed out", scan_id)
         await persist.mark_ended(

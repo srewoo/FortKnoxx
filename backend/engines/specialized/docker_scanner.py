@@ -4,13 +4,15 @@ Integrates docker-bench-security, Trivy, and Clair for container scanning
 """
 
 import asyncio
-import subprocess
 import json
 import logging
-from typing import List, Dict, Optional, Any
+import subprocess
 from dataclasses import dataclass
-from pathlib import Path
 from enum import Enum
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
@@ -124,8 +126,7 @@ class DockerSecurityScanner:
         try:
             process = await asyncio.create_subprocess_exec(
                 *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=scanner_env()
             )
 
             stdout, stderr = await process.communicate()
@@ -241,8 +242,7 @@ class DockerSecurityScanner:
         try:
             process = await asyncio.create_subprocess_exec(
                 *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=scanner_env()
             )
 
             stdout, stderr = await process.communicate()
@@ -299,8 +299,7 @@ class DockerSecurityScanner:
             else:
                 process = await asyncio.create_subprocess_exec(
                     "docker", "image", "inspect", "--", image_name,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=scanner_env(),
                 )
                 stdout, stderr = await process.communicate()
                 if process.returncode != 0:

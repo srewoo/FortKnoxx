@@ -1,0 +1,75 @@
+"""Log in a repository's saved test users for one live scan."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+from urllib.parse import urlparse
+
+import httpx
+
+from engines.api_testing.credential_store import CredentialStoreUnavailable, FernetCipher
+from engines.api_testing.egress import EgressBlocked, EgressPolicy
+from engines.api_testing.http import build_client
+from engines.api_testing.identities import Identity
+from engines.api_testing.identity_store import load_identities
+from engines.api_testing.recipes import AuthMaterial, LoginFailed, login
+
+logger = logging.getLogger(__name__)
+
+
+class LiveIdentityError(RuntimeError):
+    """The saved users can't be used. The message is safe to show and names no secret."""
+
+
+def choose(identities: list[Identity]) -> dict[str, Identity]:
+    """Two normal users to compare, and an administrator if there is one, in the order they were added."""
+    users = [i for i in identities if i.role != "admin"]
+    admins = [i for i in identities if i.role == "admin"]
+    if len(users) < 2:
+        raise LiveIdentityError(
+            "Add two test users with the role user. Access checks compare what each can reach"
+        )
+    chosen = {"primary": users[0], "secondary": users[1]}
+    return {**chosen, "admin": admins[0]} if admins else chosen
+
+
+def _auth_config(identity: Identity, material: AuthMaterial) -> dict[str, Any]:
+    """The form the probes read. ``identity`` lets the access tests log in again when a session ends."""
+    headers = dict(material.headers)
+    token = headers.get("Authorization", "")
+    if token.startswith("Bearer "):  # the token checks look for it here
+        del headers["Authorization"]
+    return {
+        "bearer_token": token.removeprefix("Bearer ") if token.startswith("Bearer ") else None,
+        "headers": headers,
+        "cookie": "; ".join(f"{name}={value}" for name, value in material.cookies.items()),
+        "user_id": identity.user_id,
+        "identity": identity,
+    }
+
+
+async def log_in(db: Any, repo: dict[str, Any], base_url: str) -> dict[str, dict[str, Any]]:
+    """``{"primary": auth_config, "secondary": …, "admin": …}``. Kept in memory only."""
+    try:
+        chosen = choose(await load_identities(db, repo["id"], FernetCipher()))
+    except CredentialStoreUnavailable as exc:
+        raise LiveIdentityError(str(exc)) from exc
+    policy = EgressPolicy(
+        scan_id=f"login-{repo['id']}",
+        allowed_hosts={(urlparse(base_url).hostname or "").lower()},
+        allow_private=bool(repo.get("allow_private_dast")),
+        rate_per_s=5,
+        burst=5,
+    )
+    configs = {}
+    async with build_client(policy) as client:
+        for part, identity in chosen.items():
+            try:
+                configs[part] = _auth_config(identity, await login(identity.recipe, client))
+            except (LoginFailed, EgressBlocked) as exc:
+                raise LiveIdentityError(f"Test user {identity.name} could not log in: {exc}") from exc
+            except httpx.HTTPError as exc:
+                reason = type(exc).__name__
+                raise LiveIdentityError(f"Test user {identity.name} could not log in: {reason}") from exc
+    return configs

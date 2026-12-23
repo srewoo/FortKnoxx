@@ -65,7 +65,7 @@ async def test_interrupted_scan_fails_with_a_reason(status):
         _scan("a", started_at=NEW),
         _scan("a", "completed"),
         _scan("a", execution="runner"),
-        _scan("a", scan_type="diff"),
+        _scan("a", job={"kind": "repository"}),
     ],
 )
 async def test_other_scans_are_left_alone(scan):
@@ -106,3 +106,11 @@ async def test_waits_until_the_previous_server_is_gone(tmp_path, monkeypatch):
     assert await _statuses(db, "a") == ("failed", "failed")
     assert scan_recovery.acquire_lock(tmp_path) is None
     lock.close()
+
+
+def test_a_separate_workers_checkout_is_kept_but_not_its_earlier_attempt(tmp_path):
+    for name in ("acme__r-1-1a2b3c4d", "acme__r-2-1a2b3c4d"):
+        (tmp_path / name).mkdir()
+        os.utime(tmp_path / name, (0, 0))
+    assert scan_recovery.remove_checkouts(tmp_path, STARTED, frozenset({"r-2-1a2b3c4d"})) == 1
+    assert [p.name for p in tmp_path.iterdir()] == ["acme__r-2-1a2b3c4d"]

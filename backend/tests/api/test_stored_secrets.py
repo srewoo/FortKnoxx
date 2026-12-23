@@ -5,7 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from fastapi import BackgroundTasks, HTTPException
+from fastapi import HTTPException
 
 from api import deps
 from api.routes import repositories, scan_start
@@ -72,7 +72,7 @@ async def test_scan_with_an_unreadable_token_explains_itself(service):
     other = EncryptionService(EncryptionService.generate_key())
     await db.repositories.insert_one({"id": "r", "url": "https://x.io/a", "access_token": seal(TOKEN, other)})
     with pytest.raises(HTTPException) as error:
-        await scan_start.start_scan("r", BackgroundTasks(), db=db, git=None)
+        await scan_start.start_scan("r", db=db, git=None)
     assert error.value.status_code == 409 and "add it again" in error.value.detail
     assert not db.scans.docs
 

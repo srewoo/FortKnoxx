@@ -8,7 +8,7 @@ gets a full sweep nightly.
 | Tier  | Runtime target | Scanners | When to use |
 | ----- | -------------- | -------- | ----------- |
 | FAST  | < 60s on a typical service repo | Semgrep, Bandit, ESLint, Gitleaks, TruffleHog, ShellCheck, Hadolint, Pylint, Flake8, SQLFluff, plus always-on (Grype, Trivy, Checkov, OSV, license, CycloneDX) | Pre-commit, PR-on-push, small diffs |
-| DEEP  | Multi-minute, full coverage | Everything in FAST, plus Zero-day GNN, Business Logic, LLM Security, Auth Scanner, CodeQL, ZAP DAST, API Fuzzer, Schemathesis, Garak, Promptfoo, Nuclei, Prowler, kube-bench, kube-hunter, SpotBugs, Pyre, Horusec, Snyk | Nightly builds, release branches, large diffs |
+| DEEP  | Multi-minute, full coverage | Everything in FAST, plus Business Logic, LLM Security, Auth Scanner, CodeQL, ZAP DAST, API Fuzzer, Schemathesis, Garak, Promptfoo, Nuclei, Prowler, kube-bench, kube-hunter, SpotBugs, Pyre, Horusec, Snyk | Nightly builds, release branches, large diffs |
 
 ## Auto mode
 

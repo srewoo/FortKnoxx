@@ -34,7 +34,7 @@ export default function useRepositoryUpdate(repositories, setRepositories) {
     setRepositories((all) => all.map((r) => (r.id === repo.id ? { ...r, scan_status: "scanning" } : r)));
     try {
       await axios.post(`${API}/scans/${repo.id}`);
-      toast.success(`Downloaded the latest code of ${repo.name}. Scan started`);
+      toast.success(`Scan of the latest code of ${repo.name} queued`);
     } catch (error) {
       toast.error(`Could not update ${repo.name}: ${getErrorMessage(error)}`);
     }

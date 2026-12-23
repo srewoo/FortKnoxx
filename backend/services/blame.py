@@ -15,6 +15,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from utils.scanner_env import scanner_env
+
 logger = logging.getLogger(__name__)
 
 # `git blame --porcelain` emits header lines we care about.
@@ -39,6 +41,7 @@ def attribute(repo_path: str, file_path: str, line: int) -> dict | None:
             stderr=subprocess.DEVNULL,
             text=True,
             timeout=10,
+            env=scanner_env(),
         )
     except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
         return None

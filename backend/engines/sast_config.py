@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 from pathlib import Path
 from typing import Any
 
 from scanners.problems import scan_problem
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
@@ -49,9 +51,20 @@ SEMGREP_REGISTRY_PACKS: tuple[str, ...] = (
 CUSTOM_RULES_DIR: Path = Path(__file__).resolve().parents[1] / "rules" / "fortknoxx"
 
 
+def uses_registry() -> bool:
+    """Semgrep's own rules may be used internally, not in a competing or hosted product
+    (docs/licensing.md). ``FORTKNOXX_SEMGREP_REGISTRY=0`` scans without them."""
+    return os.environ.get("FORTKNOXX_SEMGREP_REGISTRY", "1") != "0"
+
+
+def _own_configs() -> list[str]:
+    """Rule files or folders of your own, separated like PATH in ``FORTKNOXX_SEMGREP_RULES``."""
+    return [p for p in os.environ.get("FORTKNOXX_SEMGREP_RULES", "").split(os.pathsep) if p]
+
+
 def semgrep_configs() -> list[str]:
     """All ``--config`` values for a full FortKnoxx SAST run."""
-    configs = list(SEMGREP_REGISTRY_PACKS)
+    configs = [*(SEMGREP_REGISTRY_PACKS if uses_registry() else ()), *_own_configs()]
     if CUSTOM_RULES_DIR.is_dir():
         configs.append(str(CUSTOM_RULES_DIR))
     return configs
@@ -128,11 +141,10 @@ def run_semgrep(
     We drop the missing pack(s), log loudly so the config gets fixed, and
     retry once — losing one pack beats losing all of SAST.
     """
-    import os
     import subprocess
 
     configs = list(configs or semgrep_configs())
-    env = {**os.environ, "PATH": os.path.dirname(semgrep_bin) + os.pathsep + os.environ.get("PATH", "")}
+    env = {**scanner_env(), "PATH": os.path.dirname(semgrep_bin) + os.pathsep + os.environ.get("PATH", "")}
     env.setdefault("SEMGREP_SEND_METRICS", "off")
     results: list[dict] = []
     errors: list[dict] = []

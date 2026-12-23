@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -10,6 +11,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 import httpx
+
+from services.target_guard import validate_target_url
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +55,10 @@ async def dispatch_webhook_event(
             if hook.get("secret"):
                 headers["X-FortKnoxx-Signature-256"] = sign_payload(hook["secret"], body)
             try:
+                # The name may point elsewhere than when it was saved.
+                await asyncio.to_thread(
+                    validate_target_url, hook["url"], allow_private=bool(hook.get("allow_private"))
+                )
                 resp = await client.post(hook["url"], content=body, headers=headers)
                 resp.raise_for_status()
                 delivered += 1

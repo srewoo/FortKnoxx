@@ -10,7 +10,8 @@ from auth import api_auth
 
 TOKEN = "unit-test-token-0123456789abcdef"
 PUBLIC_PATHS = {"/api/", "/api/health", "/api/live", "/api/ready", "/api/auth/session"}
-PUBLIC_PREFIXES = ("/api/runners/",)  # per-runner token auth, tested separately
+# per-runner tokens and webhook secrets, tested separately
+PUBLIC_PREFIXES = ("/api/runners/", "/api/hooks/")
 
 
 @pytest.fixture

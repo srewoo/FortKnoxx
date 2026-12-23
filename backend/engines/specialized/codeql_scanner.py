@@ -4,15 +4,17 @@ Integrates GitHub's CodeQL for semantic code analysis
 """
 
 import asyncio
-import subprocess
 import json
 import logging
-import tempfile
 import shutil
-from typing import List, Dict, Optional, Any
+import subprocess
+import tempfile
 from dataclasses import dataclass
-from pathlib import Path
 from enum import Enum
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
@@ -79,9 +81,8 @@ class CodeQLScanner:
         try:
             result = subprocess.run(
                 [self.codeql_path, "version"],
-                capture_output=True,
-                text=True,
-                timeout=10
+                capture_output=True, text=True,
+                timeout=10, env=scanner_env()
             )
             if result.returncode == 0:
                 logger.info(f"CodeQL version: {result.stdout.strip()}")
@@ -155,8 +156,7 @@ class CodeQLScanner:
         try:
             process = await asyncio.create_subprocess_exec(
                 *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=scanner_env()
             )
 
             stdout, stderr = await process.communicate()
@@ -197,8 +197,7 @@ class CodeQLScanner:
         try:
             process = await asyncio.create_subprocess_exec(
                 *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=scanner_env()
             )
 
             stdout, stderr = await process.communicate()
@@ -330,8 +329,7 @@ class CodeQLScanner:
         try:
             process = await asyncio.create_subprocess_exec(
                 *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=scanner_env()
             )
 
             stdout, stderr = await process.communicate()

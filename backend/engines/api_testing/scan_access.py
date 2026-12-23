@@ -10,6 +10,7 @@ of ``dast_orchestrator.py``, which is over the size limit.
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 import httpx
@@ -24,6 +25,21 @@ from services.api_catalog import known_routes
 logger = logging.getLogger(__name__)
 
 
+def _once_per_field(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One finding per field of an endpoint, however many test users received it."""
+    kept: dict[tuple[str, ...], dict[str, Any]] = {}
+    for finding in findings:
+        seen = finding["evidence"]
+        place = re.sub(r"\[\d+\]", "[]", str(seen["location"]))
+        first = kept.setdefault((finding["rule_id"], seen["endpoint"], place), {**finding, "seen_as": []})
+        if seen["identity"] not in first["seen_as"]:
+            first["seen_as"].append(seen["identity"])
+    for finding in kept.values():
+        if len(finding["seen_as"]) > 1:
+            finding["description"] += f" Received as: {', '.join(finding['seen_as'])}."
+    return list(kept.values())
+
+
 class _ExposureAdapter:
     """Bridge the guarded transport's observer protocol to DataExposureObserver."""
 
@@ -31,11 +47,18 @@ class _ExposureAdapter:
         self.inner = DataExposureObserver()
 
     def observe(self, request: httpx.Request, response: httpx.Response, tags: dict[str, str]) -> None:
-        self.inner.observe(request.method, str(request.url), dict(request.headers), response.status_code,
-                           dict(response.headers), response.content, tags.get("identity", "unknown"))
+        self.inner.observe(
+            request.method,
+            str(request.url),
+            dict(request.headers),
+            response.status_code,
+            dict(response.headers),
+            response.content,
+            tags.get("identity", "unknown"),
+        )
 
     def findings(self) -> list[dict[str, Any]]:
-        return self.inner.findings()
+        return _once_per_field(self.inner.findings())
 
 
 async def _routes_in_scope(db: Any, repo_id: str, scan: dict[str, Any]) -> list[tuple[str, str]]:
@@ -70,18 +93,46 @@ async def run_access_suite(
 
     exposure = _ExposureAdapter()
     add_observer(http_client, exposure)
-    cfg = AccessRunConfig(base_url=base_url, routes=routes, primary_auth=primary_auth,
-                          secondary_auth=secondary_auth, admin_auth=admin_auth, is_production=is_production)
+    cfg = AccessRunConfig(
+        base_url=base_url,
+        routes=routes,
+        primary_auth=primary_auth,
+        secondary_auth=secondary_auth,
+        admin_auth=admin_auth,
+        is_production=is_production,
+    )
     with attack_context("authz_read"):
         result = await run_access_tests(cfg, http_client)
     await store_matrix(
-        db, repo_id=repo_id, scan_id=scan_id, cells=build_cells(result["observations"]),
-        commit_sha=scan.get("commit_sha"), partial=bool(scan.get("changed_files")),
+        db,
+        repo_id=repo_id,
+        scan_id=scan_id,
+        cells=build_cells(result["observations"]),
+        commit_sha=scan.get("commit_sha"),
+        partial=bool(scan.get("changed_files")),
     )
 
-    findings = result["findings"] + exposure.findings()
+    findings = result["findings"] + _not_already_proven(exposure.findings(), result["findings"])
     findings += _policy_findings(repo_path, findings)
-    return {"findings": findings, "summary": result["summary"], "context_facts": result.get("context_facts", [])}
+    return {
+        "findings": findings,
+        "summary": result["summary"],
+        "context_facts": result.get("context_facts", []),
+    }
+
+
+# Proofs that someone read an object they shouldn't: a secret in it is the same finding.
+_READ_PROOFS = frozenset({"FK-BL001", "FK-BL002", "FK-BL003", "FK-BL011", "FK-BL014"})
+
+
+def _not_already_proven(exposed: list[dict[str, Any]], proven: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A secret that one user reads from another's object is one finding, not one per object read."""
+    routes = [
+        re.compile(re.sub(r"\\\{[^}]+\\\}", "[^/]+", re.escape(str(f["file_path"]))) + "/?$")
+        for f in proven
+        if f.get("proof_outcome") == "confirmed" and f.get("test_id") in _READ_PROOFS
+    ]
+    return [f for f in exposed if not any(r.match(str(f.get("file_path"))) for r in routes)]
 
 
 def _policy_findings(repo_path: str | None, live_findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -91,9 +142,39 @@ def _policy_findings(repo_path: str | None, live_findings: list[dict[str, Any]])
     try:
         from engines.api_testing.policy import policy_findings
 
-        confirmed = [f for f in live_findings if f.get("proof_outcome") == "confirmed"
-                     and f.get("test_id", "").startswith(("FK-BL", "FK-MA"))]
+        confirmed = [
+            f
+            for f in live_findings
+            if f.get("proof_outcome") == "confirmed" and f.get("test_id", "").startswith(("FK-BL", "FK-MA"))
+        ]
         return policy_findings(repo_path, live_findings=confirmed or None)
     except Exception as exc:  # noqa: BLE001
         logger.warning("intended-policy extraction skipped: %s", exc)
         return []
+
+
+async def run_graphql_suite(
+    db: Any,
+    repo_id: str,
+    urls: list[str],
+    http_client: httpx.AsyncClient,
+    primary_auth: dict[str, Any],
+    secondary_auth: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    """The FK-GQL proof tests against every GraphQL endpoint found. The burst test is left out on production."""
+    from engines.api_testing.checks.graphql_tests import run_graphql_tests
+    from engines.api_testing.identities import Identity, IdentitySession, identity_from_auth_config
+
+    repo = await db.repositories.find_one({"id": repo_id}, {"_id": 0}) or {}
+    is_production = str(repo.get("target_environment") or "").lower() == "production"
+    a = IdentitySession(identity_from_auth_config("primary", primary_auth), http_client)
+    b = (
+        IdentitySession(identity_from_auth_config("secondary", secondary_auth), http_client)
+        if secondary_auth
+        else None
+    )
+    anon = IdentitySession(Identity("anonymous", role="anonymous"), http_client)
+    results = []
+    for url in urls:
+        results += await run_graphql_tests(url, a=a, b=b, anon=anon, is_production=is_production)
+    return [finding for result in results if (finding := result.to_finding())]

@@ -3,13 +3,15 @@ Scanner Health Check Utility
 Validates scanner availability at startup and provides health status reporting
 """
 
+import asyncio
+import logging
 import shutil
 import subprocess
-import logging
-import asyncio
-from typing import Dict, List, Optional, Any
 from dataclasses import dataclass, field
 from enum import Enum
+from typing import Any, Dict, List, Optional
+
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
@@ -136,9 +138,7 @@ def check_binary_tool(name: str, version_flag: str = "--version") -> ScannerHeal
     try:
         result = subprocess.run(
             [path, version_flag],
-            capture_output=True,
-            text=True,
-            timeout=10
+            capture_output=True, text=True, timeout=10, env=scanner_env()
         )
         version = result.stdout.strip() or result.stderr.strip()
         # Extract just the first line for cleaner output

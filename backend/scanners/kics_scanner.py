@@ -21,6 +21,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from utils.scanner_env import scanner_env
+
 _SEVERITY = {"CRITICAL": "critical", "HIGH": "high", "MEDIUM": "medium", "LOW": "low", "INFO": "info", "TRACE": "info"}
 _TIMEOUT_S = 900
 
@@ -83,7 +85,7 @@ class KICSScanner:
                 "--ignore-on-exit",
                 "results",
             ]
-            proc = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, text=True, timeout=_TIMEOUT_S)
+            proc = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, text=True, timeout=_TIMEOUT_S, env=scanner_env())
             report = Path(out_dir) / "results.json"
             if proc.returncode != 0 or not report.is_file():
                 raise RuntimeError(f"KICS exited {proc.returncode}: {proc.stderr[-300:]}")

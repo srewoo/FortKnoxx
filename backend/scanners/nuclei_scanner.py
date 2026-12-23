@@ -10,6 +10,7 @@ Detects:
 - Technology-specific vulnerabilities
 """
 
+import asyncio
 import json
 import logging
 import os
@@ -17,6 +18,7 @@ import subprocess
 from typing import Dict, List
 
 from scanners.problems import output_of, scan_problem
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +47,7 @@ async def scan(repo_path: str) -> List[Dict]:
             "-silent",
         ]
 
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        result = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, text=True, timeout=300, env=scanner_env())
 
         if not output_of(result, "Nuclei"):
             logger.info("Nuclei scan completed with no findings")
@@ -154,7 +156,8 @@ async def scan_url(target_url: str, templates: List[str], *, timeout_s: int = 60
     for tpl in templates:
         cmd += ["-t", os.path.join(root, tpl)]
     proc = await asyncio.create_subprocess_exec(
-        *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+        *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        env=scanner_env()
     )
     try:
         out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout_s)

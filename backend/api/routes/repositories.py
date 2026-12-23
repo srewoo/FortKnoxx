@@ -44,7 +44,11 @@ async def list_repositories(db=Depends(deps.get_db)) -> list[dict]:
             repo["created_at"] = datetime.fromisoformat(repo["created_at"])
 
         latest_scan = await db.scans.find_one(
-            {"repo_id": repo["id"], "status": {"$in": ["completed", "partial"]}},
+            {
+                "repo_id": repo["id"],
+                "status": {"$in": ["completed", "partial"]},
+                "scan_type": None,
+            },
             {
                 "_id": 0,
                 "security_score": 1,
@@ -86,6 +90,21 @@ class DastTargetRequest(BaseModel):
     openapi_url: str | None = Field(default=None, max_length=2048)
     # Production targets need a stored approval for every DAST/verify run.
     environment: Literal["development", "staging", "production"] = "staging"
+
+
+@router.get("/repositories/{repo_id}/dast-target")
+async def get_dast_target(repo_id: str, db=Depends(deps.get_db)) -> dict:
+    """The live application of a repository, as registered; ``target_url`` is null without one."""
+    repo = await db.repositories.find_one({"id": repo_id}, {"_id": 0})
+    if not repo:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    return {
+        "repo_id": repo_id,
+        "target_url": repo.get("target_url"),
+        "allow_private_dast": bool(repo.get("allow_private_dast")),
+        "openapi_url": repo.get("openapi_url"),
+        "target_environment": repo.get("target_environment"),
+    }
 
 
 @router.put("/repositories/{repo_id}/dast-target")
@@ -152,6 +171,7 @@ async def delete_repository(
         await db.compliance_issues.delete_many({"scan_id": {"$in": scan_ids}})
     await db.scans.delete_many({"repo_id": repo_id})
     await db.vulnerabilities.delete_many({"repo_id": repo_id})
+    await db.pull_request_findings.delete_many({"repo_id": repo_id})
 
     logger.info("Deleted repository %s and all associated data", repo_id)
 

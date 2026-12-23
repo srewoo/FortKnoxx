@@ -31,6 +31,7 @@ from urllib.parse import urlparse
 import httpx
 
 from services.scanner_broker import BrokerError, ScannerBrokerClient, broker_from_env
+from utils.scanner_env import scanner_env
 
 from .zap import (
     AuthConfig,
@@ -177,7 +178,7 @@ class ZAPDastScanner:
         cmd = local_sandbox_argv(name, workdir, self.docker_image) + list(ZAP_ARGS)
         try:
             proc = await asyncio.create_subprocess_exec(
-                *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+                *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=scanner_env()
             )
             try:
                 stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=config.timeout_seconds)
@@ -267,8 +268,7 @@ async def _docker_available() -> bool:
     try:
         proc = await asyncio.create_subprocess_exec(
             "docker", "info",
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=scanner_env(),
         )
         await proc.communicate()
         return proc.returncode == 0
@@ -292,7 +292,7 @@ def local_sandbox_argv(name: str, workdir: Path, image: str) -> list[str]:
 async def _docker_kill(name: str) -> None:
     try:
         proc = await asyncio.create_subprocess_exec(
-            "docker", "kill", name, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+            "docker", "kill", name, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=scanner_env()
         )
         await proc.communicate()
     except Exception as exc:
@@ -303,7 +303,7 @@ async def _ensure_image(image: str) -> None:
     try:
         proc = await asyncio.create_subprocess_exec(
             "docker", "image", "inspect", image,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=scanner_env(),
         )
         await proc.communicate()
         if proc.returncode == 0:
@@ -311,7 +311,7 @@ async def _ensure_image(image: str) -> None:
         logger.info("Pulling ZAP image %s", image)
         pull = await asyncio.create_subprocess_exec(
             "docker", "pull", image,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=scanner_env(),
         )
         await pull.communicate()
     except Exception as exc:

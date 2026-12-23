@@ -26,7 +26,7 @@ def _cond(actual: Any, expected: Any) -> bool:
     if not isinstance(expected, dict) or not any(k.startswith("$") for k in expected):
         if isinstance(actual, list) and not isinstance(expected, list):
             return expected in actual
-        return actual is not _MISSING and actual == expected
+        return expected is None if actual is _MISSING else actual == expected
     for op, val in expected.items():
         present = actual is not _MISSING
         if op == "$in" and not (present and (actual in val or (isinstance(actual, list) and set(actual) & set(val)))):

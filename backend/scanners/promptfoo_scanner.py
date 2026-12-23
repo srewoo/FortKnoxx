@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Dict, List
 
 from scanners.problems import json_of, scan_problem
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +48,7 @@ class PromptfooScanner:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=repo_path,
+                env=scanner_env(),
             )
             stdout, stderr = await proc.communicate()
             # Exit 100 means that some prompt tests failed.

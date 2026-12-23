@@ -18,6 +18,7 @@ import subprocess
 from typing import Dict, List
 
 from scanners.problems import json_of, scan_problem
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
@@ -106,7 +107,8 @@ class RadonScanner:
                 cmd,
                 capture_output=True,
                 text=True,
-                timeout=300
+                timeout=300,
+                env=scanner_env()
             )
 
             return self._parse_cc_results(json_of(result, "Radon CC") or {}, repo_path)
@@ -136,7 +138,8 @@ class RadonScanner:
                 cmd,
                 capture_output=True,
                 text=True,
-                timeout=300
+                timeout=300,
+                env=scanner_env()
             )
 
             return self._parse_mi_results(json_of(result, "Radon MI") or {}, repo_path)
@@ -165,7 +168,8 @@ class RadonScanner:
                 cmd,
                 capture_output=True,
                 text=True,
-                timeout=300
+                timeout=300,
+                env=scanner_env()
             )
 
             if result.stdout:

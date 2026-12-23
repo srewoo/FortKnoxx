@@ -15,7 +15,7 @@ from engines.api_testing.credential_store import CredentialCipher, public_view, 
 from engines.api_testing.identities import Identity, parse_recipe
 
 COLLECTION = "api_identities"
-_URL_FIELDS = ("login_url", "token_url")
+_URL_FIELDS = ("login_url", "token_url", "totp_url")
 
 
 class RecipeHostError(ValueError):

@@ -13,7 +13,6 @@ Both endpoints can coexist; this one is additive.
 from __future__ import annotations
 
 import logging
-import shutil
 import uuid
 from dataclasses import asdict
 
@@ -22,8 +21,10 @@ from pydantic import BaseModel
 
 from api import deps
 from services.autofix import generate_autofix
+from services.finding_store import locate
 from services.git_tokens import clone_token
-from services.scan_pipeline import clone_repository
+from services.scan_pipeline import CloneError, clone_repository
+from services.scan_pipeline.persist import cleanup
 from services.stored_secrets import UnreadableSecretError
 
 router = APIRouter(tags=["autofix"])
@@ -39,6 +40,12 @@ class AutofixRequest(BaseModel):
     model: str | None = None
 
 
+async def _scanned_ref(db, finding: dict, repo: dict) -> str | None:
+    """The commit the finding is about: its line numbers may be wrong in any other."""
+    scan = await db.scans.find_one({"id": finding.get("scan_id")}, {"_id": 0, "commit_sha": 1}) or {}
+    return scan.get("commit_sha") or repo.get("branch")
+
+
 @router.post("/autofix")
 async def create_autofix(
     payload: AutofixRequest,
@@ -50,9 +57,10 @@ async def create_autofix(
     if orchestrator is None:
         raise HTTPException(status_code=503, detail="LLM orchestrator not configured")
 
-    finding = await db.vulnerabilities.find_one({"id": payload.vulnerability_id}, {"_id": 0})
-    if not finding:
+    located = await locate(db, {"id": payload.vulnerability_id})
+    if not located:
         raise HTTPException(status_code=404, detail="Vulnerability not found")
+    finding = located[1]
     repo = await db.repositories.find_one({"id": finding.get("repo_id")}, {"_id": 0})
     if not repo:
         raise HTTPException(status_code=404, detail="Repository not found")
@@ -62,14 +70,15 @@ async def create_autofix(
         token = await clone_token(git, repo)
     except UnreadableSecretError as exc:
         raise HTTPException(status_code=409, detail=f"{exc}. Remove the repository and add it again") from exc
-    checkout = await clone_repository(
-        repo["url"],
-        token,
-        repo.get("branch"),
-        f"{repo['id']}-fix-{uuid.uuid4().hex[:8]}",
-    )
-    if not checkout:
-        raise HTTPException(status_code=502, detail="Failed to clone repository")
+    try:
+        checkout = await clone_repository(
+            repo["url"],
+            token,
+            await _scanned_ref(db, finding, repo),
+            f"{repo['id']}-fix-{uuid.uuid4().hex[:8]}",
+        )
+    except CloneError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
     try:
         result = await generate_autofix(
             finding,
@@ -80,5 +89,5 @@ async def create_autofix(
             model=payload.model,
         )
     finally:
-        shutil.rmtree(checkout, ignore_errors=True)
+        cleanup(checkout)
     return asdict(result)

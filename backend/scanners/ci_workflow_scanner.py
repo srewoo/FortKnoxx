@@ -24,6 +24,7 @@ from typing import Any
 
 from scanners.ci_rules_github import scan_github_workflow
 from scanners.ci_rules_gitlab_jenkins import scan_gitlab_ci, scan_jenkinsfile, scan_runner_tokens
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
@@ -95,7 +96,7 @@ class CIWorkflowScanner:
 
     async def _run_zizmor(self, repo_path: str) -> list[dict[str, Any]]:
         cmd = [self.zizmor_path, "--offline", "--format=sarif", repo_path]
-        proc = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, text=True, timeout=_TIMEOUT_S)
+        proc = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, text=True, timeout=_TIMEOUT_S, env=scanner_env())
         # With --format=sarif zizmor exits 0 on success, whatever it found.
         if proc.returncode != 0:
             raise RuntimeError(f"zizmor exited {proc.returncode}: {proc.stderr[-300:]}")

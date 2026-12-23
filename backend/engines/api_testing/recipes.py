@@ -21,7 +21,9 @@ from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from engines.api_testing.totp import decode_secret, totp
 
 _URL = Field(min_length=1, max_length=2048)
 _SECRET = Field(min_length=1, max_length=8192)
@@ -42,7 +44,25 @@ class CookieRecipe(_Recipe):
     cookie: str = _SECRET
 
 
-class JsonLogin(_Recipe):
+class _TwoFactor(_Recipe):
+    """Second factor. Without ``totp_url`` the code is sent along with the password."""
+
+    totp_secret: str | None = Field(default=None, min_length=8, max_length=256)
+    totp_field: str = Field(default="code", min_length=1, max_length=128)
+    totp_url: str | None = Field(default=None, max_length=2048)
+
+    @field_validator("totp_secret")
+    @classmethod
+    def _is_a_secret(cls, value: str | None) -> str | None:
+        if value is not None:
+            decode_secret(value)
+        return value
+
+    def code(self) -> dict[str, str]:
+        return {self.totp_field: totp(self.totp_secret)} if self.totp_secret else {}
+
+
+class JsonLogin(_TwoFactor):
     kind: Literal["json_login"]
     login_url: str = _URL
     username_field: str = "email"
@@ -52,9 +72,12 @@ class JsonLogin(_Recipe):
     token_path: str = Field(default="token", max_length=256, description="Dotted path, e.g. authentication.token")
     token_header: str = "Authorization"
     token_prefix: str = "Bearer "
+    # Some apps answer the password with a temporary token to send along with the code.
+    totp_token_path: str | None = Field(default=None, max_length=256)
+    totp_token_field: str | None = Field(default=None, max_length=128)
 
 
-class FormLogin(_Recipe):
+class FormLogin(_TwoFactor):
     kind: Literal["form_login"]
     login_url: str = _URL
     username_field: str = "username"
@@ -125,17 +148,41 @@ def _cookie_map(raw: str) -> dict[str, str]:
     return {k.strip(): v.strip() for k, v in pairs}
 
 
-async def _json_login(r: JsonLogin, client: httpx.AsyncClient) -> AuthMaterial:
-    resp = await client.post(r.login_url, json={r.username_field: r.username, r.password_field: r.password})
-    if resp.status_code >= 400:
-        raise LoginFailed(f"json_login: HTTP {resp.status_code}")
+def _json_of(resp: httpx.Response) -> Any:
     try:
-        token = _dig(resp.json(), r.token_path)
+        return resp.json()
     except ValueError as exc:
         raise LoginFailed("json_login: response is not JSON") from exc
+
+
+async def _json_second_step(r: JsonLogin, first: httpx.Response, client: httpx.AsyncClient) -> httpx.Response:
+    """Send the code. The first answer may well be a 401 that says a code is needed."""
+    body: dict[str, Any] = r.code()
+    if r.totp_token_path and r.totp_token_field:
+        temporary = _dig(_json_of(first), r.totp_token_path)
+        if not temporary:
+            raise LoginFailed(f"json_login: HTTP {first.status_code}, nothing at '{r.totp_token_path}'")
+        body[r.totp_token_field] = temporary
+    elif first.status_code >= 400:
+        raise LoginFailed(f"json_login: HTTP {first.status_code}")
+    cookies = "; ".join(f"{k}={v}" for k, v in first.cookies.items())
+    return await client.post(r.totp_url, json=body, headers={"Cookie": cookies} if cookies else None)
+
+
+async def _json_login(r: JsonLogin, client: httpx.AsyncClient) -> AuthMaterial:
+    has_second_step = bool(r.totp_secret and r.totp_url)
+    body = {r.username_field: r.username, r.password_field: r.password}
+    resp = await client.post(r.login_url, json=body if has_second_step else {**body, **r.code()})
+    cookies = dict(resp.cookies)
+    if has_second_step:
+        resp = await _json_second_step(r, resp, client)
+        cookies |= dict(resp.cookies)
+    if resp.status_code >= 400:
+        raise LoginFailed(f"json_login: HTTP {resp.status_code}")
+    token = _dig(_json_of(resp), r.token_path)
     if not isinstance(token, str) or not token:
         raise LoginFailed(f"json_login: no token at '{r.token_path}'")
-    return AuthMaterial(headers={r.token_header: f"{r.token_prefix}{token}"}, cookies=dict(resp.cookies),
+    return AuthMaterial(headers={r.token_header: f"{r.token_prefix}{token}"}, cookies=cookies,
                         expires_at=jwt_expiry(token))
 
 
@@ -151,9 +198,15 @@ async def _form_login(r: FormLogin, client: httpx.AsyncClient) -> AuthMaterial:
         if not match:
             raise LoginFailed(f"form_login: CSRF field '{r.csrf_field}' not found")
         data[r.csrf_field] = match.group(1)
-    cookie_header = {"Cookie": "; ".join(f"{k}={v}" for k, v in jar.items())} if jar else None
-    resp = await client.post(r.login_url, data=data, headers=cookie_header)
-    jar.update(resp.cookies)
+    steps = [(r.login_url, data if r.totp_url else {**data, **r.code()})]
+    if r.totp_secret and r.totp_url:
+        steps.append((r.totp_url, r.code()))
+    for url, form in steps:
+        cookie_header = {"Cookie": "; ".join(f"{k}={v}" for k, v in jar.items())} if jar else None
+        resp = await client.post(url, data=form, headers=cookie_header)
+        jar.update(resp.cookies)
+        if resp.status_code >= 400:
+            break
     if resp.status_code >= 400 or not jar:
         raise LoginFailed(f"form_login: HTTP {resp.status_code}, {len(jar)} cookies")
     return AuthMaterial(cookies=jar)

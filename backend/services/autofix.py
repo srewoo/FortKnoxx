@@ -34,6 +34,7 @@ from pathlib import Path
 from auth.principal import tenant_key
 from engines.triage.llm_evidence import check_diff_scope
 from services.result_safety import lint_llm_code
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +104,7 @@ def _git_apply_check(repo_path: str, diff_text: str) -> tuple[bool, str]:
             capture_output=True,
             text=True,
             timeout=15,
+            env=scanner_env(),
         )
         return proc.returncode == 0, proc.stderr.strip()
     except (FileNotFoundError, subprocess.TimeoutExpired) as exc:

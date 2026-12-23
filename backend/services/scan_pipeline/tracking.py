@@ -29,6 +29,7 @@ class ScanContext:
     api_keys: dict[str, Any] = field(default_factory=dict)
     custom_llm: Any = None  # EndpointConfig when a custom LLM API is saved
     categories: tuple[str, ...] = ()
+    cyclonedx: bytes | None = None  # filled in by Syft
 
 
 async def run_scanner_with_tracking(

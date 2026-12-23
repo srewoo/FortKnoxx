@@ -115,6 +115,35 @@ paths:
       responses:
         '204':
           description: Successful Response
+  /api/hooks/git/{hook_id}:
+    post:
+      tags:
+      - pull requests
+      summary: Receive
+      description: Authenticated by the webhook secret instead of an API token.
+      operationId: receive_api_hooks_git__hook_id__post
+      parameters:
+      - name: hook_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Hook Id
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Receive Api Hooks Git  Hook Id  Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/runners/enroll:
     post:
       tags:
@@ -342,6 +371,34 @@ paths:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
   /api/repositories/{repo_id}/dast-target:
+    get:
+      tags:
+      - repositories
+      summary: Get Dast Target
+      description: The live application of a repository, as registered; ``target_url`` is null without one.
+      operationId: get_dast_target_api_repositories__repo_id__dast_target_get
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Get Dast Target Api Repositories  Repo Id  Dast Target Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
     put:
       tags:
       - repositories
@@ -386,7 +443,7 @@ paths:
       tags:
       - scans
       summary: Start Scan
-      description: 'Start a security scan for a repository.
+      description: 'Queue a security scan of the latest code of a repository.
 
 
         ``tier``: ``fast`` (secrets, linters, Semgrep/Bandit/ESLint), ``deep``
@@ -445,6 +502,7 @@ paths:
       tags:
       - scans
       summary: List Scans For Repo
+      description: The repository's scans, or with ``scan_type=pull_request`` those of its pull requests.
       operationId: list_scans_for_repo_api_scans__repo_id__get
       parameters:
       - name: repo_id
@@ -453,6 +511,15 @@ paths:
         schema:
           type: string
           title: Repo Id
+      - name: scan_type
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - const: pull_request
+            type: string
+          - type: 'null'
+          title: Scan Type
       responses:
         '200':
           description: Successful Response
@@ -463,6 +530,38 @@ paths:
                 items:
                   $ref: '#/components/schemas/Scan'
                 title: Response List Scans For Repo Api Scans  Repo Id  Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/scans/{repo_id}/diff:
+    post:
+      tags:
+      - scans
+      summary: Start Diff Scan
+      description: Queue a scan that reports only what a branch or pull request changes.
+      operationId: start_diff_scan_api_scans__repo_id__diff_post
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DiffScanRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
         '422':
           description: Validation Error
           content:
@@ -656,40 +755,6 @@ paths:
                 type: object
                 additionalProperties: true
                 title: Response Verify Scan Findings Api Scans  Scan Id  Verify Post
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/scans/{repo_id}/diff:
-    post:
-      tags:
-      - scans
-      summary: Start Diff Scan
-      operationId: start_diff_scan_api_scans__repo_id__diff_post
-      parameters:
-      - name: repo_id
-        in: path
-        required: true
-        schema:
-          type: string
-          title: Repo Id
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/DiffScanRequest'
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
-                title: Response Start Diff Scan Api Scans  Repo Id  Diff Post
         '422':
           description: Validation Error
           content:
@@ -3175,6 +3240,258 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/repositories/{repo_id}/pull-request-checks:
+    get:
+      tags:
+      - pull requests
+      summary: Get Checks
+      operationId: get_checks_api_repositories__repo_id__pull_request_checks_get
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Get Checks Api Repositories  Repo Id  Pull Request Checks Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    post:
+      tags:
+      - pull requests
+      summary: Enable Checks
+      description: Create the webhook address and secret. The secret is shown once; calling again replaces both.
+      operationId: enable_checks_api_repositories__repo_id__pull_request_checks_post
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChecksRequest'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Enable Checks Api Repositories  Repo Id  Pull Request Checks Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      tags:
+      - pull requests
+      summary: Disable Checks
+      operationId: disable_checks_api_repositories__repo_id__pull_request_checks_delete
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/scans/detail/{scan_id}/sarif:
+    get:
+      tags:
+      - exports
+      summary: Get Sarif
+      description: SARIF 2.1.0, for GitHub code scanning and IDEs.
+      operationId: get_sarif_api_scans_detail__scan_id__sarif_get
+      parameters:
+      - name: scan_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Scan Id
+      - name: include_review
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+          title: Include Review
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Get Sarif Api Scans Detail  Scan Id  Sarif Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/sbom/{repo_id}/cyclonedx:
+    get:
+      tags:
+      - exports
+      summary: Get Cyclonedx
+      description: Every package of the last scan, as Syft wrote it.
+      operationId: get_cyclonedx_api_sbom__repo_id__cyclonedx_get
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/scans/detail/{scan_id}/vex:
+    get:
+      tags:
+      - exports
+      summary: Get Vex
+      description: OpenVEX statements for the vulnerable dependencies, with your team's decisions.
+      operationId: get_vex_api_scans_detail__scan_id__vex_get
+      parameters:
+      - name: scan_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Scan Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Get Vex Api Scans Detail  Scan Id  Vex Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/settings/defectdojo:
+    get:
+      tags:
+      - exports
+      summary: Get Defectdojo
+      operationId: get_defectdojo_api_settings_defectdojo_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Get Defectdojo Api Settings Defectdojo Get
+    put:
+      tags:
+      - exports
+      summary: Save Defectdojo
+      operationId: save_defectdojo_api_settings_defectdojo_put
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DefectDojoRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Save Defectdojo Api Settings Defectdojo Put
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      tags:
+      - exports
+      summary: Delete Defectdojo
+      operationId: delete_defectdojo_api_settings_defectdojo_delete
+      responses:
+        '204':
+          description: Successful Response
+  /api/scans/{scan_id}/exports/defectdojo:
+    post:
+      tags:
+      - exports
+      summary: Send To Defectdojo
+      description: Import the scan's findings into the saved DefectDojo engagement.
+      operationId: send_to_defectdojo_api_scans__scan_id__exports_defectdojo_post
+      parameters:
+      - name: scan_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Scan Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Send To Defectdojo Api Scans  Scan Id  Exports Defectdojo Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
 components:
   schemas:
     AIFixRequest:
@@ -3401,6 +3718,15 @@ components:
       required:
       - file
       title: Body_import_postman_api_repositories__repo_id__imports_postman_post
+    ChecksRequest:
+      properties:
+        scan_on_push:
+          type: boolean
+          title: Scan On Push
+          default: false
+      additionalProperties: false
+      type: object
+      title: ChecksRequest
     ConnectGitIntegrationRequest:
       properties:
         provider:
@@ -3482,24 +3808,67 @@ components:
       required:
       - target_url
       title: DastTargetRequest
+    DefectDojoRequest:
+      properties:
+        base_url:
+          type: string
+          maxLength: 2048
+          minLength: 8
+          title: Base Url
+        api_token:
+          type: string
+          maxLength: 512
+          minLength: 8
+          pattern: ^[\x21-\x7e]+$
+          title: Api Token
+        engagement_id:
+          type: integer
+          minimum: 1.0
+          title: Engagement Id
+      additionalProperties: false
+      type: object
+      required:
+      - base_url
+      - api_token
+      - engagement_id
+      title: DefectDojoRequest
     DiffScanRequest:
       properties:
+        base:
+          anyOf:
+          - type: string
+            maxLength: 255
+          - type: 'null'
+          title: Base
+          description: 'Target branch; default: the repository''s'
         branch:
           anyOf:
           - type: string
+            maxLength: 255
           - type: 'null'
           title: Branch
+          description: Branch with the changes
         commit_sha:
           anyOf:
           - type: string
+            pattern: ^[0-9a-f]{40}$
           - type: 'null'
           title: Commit Sha
-        changed_files:
-          items:
-            type: string
-          type: array
-          title: Changed Files
-          default: []
+          description: Commit with the changes
+        pull_request:
+          anyOf:
+          - type: integer
+            minimum: 1.0
+          - type: 'null'
+          title: Pull Request
+          description: Report the result on this pull request
+        profile:
+          anyOf:
+          - type: string
+            maxLength: 64
+          - type: 'null'
+          title: Profile
+      additionalProperties: false
       type: object
       title: DiffScanRequest
     EndpointRequest:
@@ -3599,6 +3968,10 @@ components:
             type: object
           - type: 'null'
           title: Secondary Auth Config
+        use_saved_identities:
+          type: boolean
+          title: Use Saved Identities
+          default: false
         probe_paths:
           anyOf:
           - items:
@@ -4083,6 +4456,27 @@ components:
             type: object
           type: array
           title: Status Reasons
+        error_message:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error Message
+        scan_type:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Scan Type
+        commit_sha:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Commit Sha
+        pull_request:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Pull Request
         profile:
           anyOf:
           - type: string
@@ -5261,6 +5655,17 @@ components:
           - type: boolean
           - type: 'null'
           title: Runtime Verified
+        evidence_level:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Evidence Level
+        evidence_bundle:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Evidence Bundle
         triage_status:
           anyOf:
           - type: string

@@ -3,6 +3,7 @@ Pyre Scanner - Python Type Checker by Meta
 Catches type-related security vulnerabilities in Python code
 """
 
+import asyncio
 import json
 import logging
 import os
@@ -10,6 +11,7 @@ import subprocess
 from typing import Dict, List
 
 from scanners.problems import json_of, scan_problem
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
@@ -68,12 +70,14 @@ async def _run_pyre_check(repo_path: str) -> List[Dict]:
             "check"
         ]
 
-        result = subprocess.run(
+        result = await asyncio.to_thread(
+            subprocess.run,
             cmd,
             cwd=repo_path,
             capture_output=True,
             text=True,
-            timeout=300
+            timeout=300,
+            env=scanner_env()
         )
 
         # Exit 1 means type errors were found.
@@ -135,7 +139,8 @@ def _is_pyre_installed() -> bool:
             ["pyre", "--version"],
             capture_output=True,
             text=True,
-            timeout=10
+            timeout=10,
+            env=scanner_env()
         )
         return result.returncode == 0
     except Exception:

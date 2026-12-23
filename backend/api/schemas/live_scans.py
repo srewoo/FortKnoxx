@@ -14,6 +14,8 @@ class GuardedDastScanRequest(BaseModel):
     max_crawl_pages: int = Field(default=100, ge=1, le=1000)
     auth_config: dict[str, Any] | None = None
     secondary_auth_config: dict[str, Any] | None = None
+    # Log in the repository's saved test users instead of sending login details along.
+    use_saved_identities: bool = False
     probe_paths: list[str] | None = None
     enable_zap: bool = False
     enable_nuclei: bool = False
@@ -37,12 +39,6 @@ class VerifyFindingRequest(BaseModel):
     verification_mode: str = "non_destructive"
     environment: str = "staging"
     authorization_id: str | None = None
-
-
-class DiffScanRequest(BaseModel):
-    branch: str | None = None
-    commit_sha: str | None = None
-    changed_files: list[str] = []
 
 
 class ApiScanRequest(BaseModel):

@@ -5,12 +5,13 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from fastapi import BackgroundTasks, HTTPException
+from fastapi import HTTPException
 
 from api import deps
 from api.routes import autofix, scan_start
+from services import scan_jobs
 from services.git_tokens import clone_token, connection_for_url, git_host
-from services.scan_pipeline.repo_clone import _auth_url
+from services.scan_pipeline.repo_clone import CloneError, auth_url
 from settings.models import GitIntegrationStatus, GitProvider
 from tests.api.memdb import MemDB
 
@@ -104,7 +105,7 @@ async def test_clone_token(repo, token):
     ],
 )
 def test_auth_url(url, token, expected):
-    assert _auth_url(url, token) == expected
+    assert auth_url(url, token) == expected
 
 
 @pytest.mark.asyncio
@@ -114,12 +115,16 @@ async def test_scan_clones_with_the_renewed_saved_token(monkeypatch):
 
     async def clone(_url, token, _branch, _name):
         used.append(token)
+        raise CloneError("stop here")
 
-    monkeypatch.setattr(scan_start, "clone_repository", clone)
+    monkeypatch.setattr(scan_jobs, "clone_repository", clone)
+    monkeypatch.setattr(deps.state, "git_integration_service", git)
     for token in ("cloud-token", "renewed"):
         git.tokens["cloud"] = token
-        with pytest.raises(HTTPException):
-            await scan_start.start_scan("gitlab_1", BackgroundTasks(), db=db, git=git)
+        await scan_start.start_scan("gitlab_1", db=db, git=git)
+        db.scans.docs[-1]["tenant_id"] = "default"
+        db.repositories.docs[0]["tenant_id"] = "default"
+        await scan_jobs.run_job(db, db.scans.docs[-1])
     assert used == ["cloud-token", "renewed"]
 
 
@@ -131,6 +136,7 @@ async def test_ai_fix_clones_with_the_saved_token(monkeypatch):
 
     async def clone(_url, token, _branch, _name):
         used.append(token)
+        raise CloneError("stop here")
 
     monkeypatch.setattr(autofix, "clone_repository", clone)
     payload = autofix.AutofixRequest(vulnerability_id="v1")

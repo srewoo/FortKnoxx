@@ -14,6 +14,8 @@ on:
       - "backend/**"
       - "frontend/**"
       - "apps/scanner-broker/**"
+      - "apps/cli/**"
+      - "apps/ci/**"
       - "scripts/**"
       - "docker-compose.yml"
       - "docs/api/**"
@@ -32,6 +34,10 @@ jobs:
     name: lint + type + tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      mongo:  # the scan queue's locking can only be tested on a real database
+        image: mongo:7
+        ports: ["27017:27017"]
     defaults:
       run:
         working-directory: backend
@@ -78,6 +84,7 @@ jobs:
         env:
           MONGO_URL: mongodb://localhost:27017
           DB_NAME: fortknoxx_ci
+          FORTKNOXX_TEST_MONGO_URL: mongodb://localhost:27017
         run: |
           pytest -q -p no:cacheprovider --maxfail=5 --cov=. --cov-report=term --cov-fail-under=65
 
@@ -91,6 +98,21 @@ jobs:
           DB_NAME: fortknoxx_ci
         run: |
           python scripts/export_openapi.py --check
+
+  cli:
+    name: command line tool
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        python: ["3.9", "3.13"]  # the oldest version it promises to support, and a current one
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install pytest
+      - run: pytest -q apps/cli/tests
 
   scanner-broker:
     # The only service allowed the Docker socket: its policy tests are the

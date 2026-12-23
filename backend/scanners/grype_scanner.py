@@ -3,10 +3,13 @@ Grype Scanner - Container and Dependency Vulnerability Scanner
 Free and open-source vulnerability scanner from Anchore
 """
 
+import asyncio
 import json
 import logging
 import shutil
 import subprocess
+
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
@@ -55,11 +58,13 @@ class GrypeScanner:
                 "--quiet"
             ]
 
-            result = subprocess.run(
+            result = await asyncio.to_thread(
+                subprocess.run,
                 cmd,
                 capture_output=True,
                 text=True,
-                timeout=600
+                timeout=600,
+                env=scanner_env()
             )
 
             if result.returncode == 0 or result.returncode == 1:  # 1 means vulnerabilities found

@@ -38,6 +38,7 @@ async def create_webhook(
         "url": verified_url,
         "events": payload.events,
         "secret": payload.secret,
+        "allow_private": payload.allow_private,
         "status": "active",
         "created_at": datetime.now(UTC).isoformat(),
     }

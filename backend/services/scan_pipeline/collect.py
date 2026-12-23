@@ -125,11 +125,13 @@ async def refresh_route_inventory(db: Any, ctx: ScanContext) -> None:
         logger.warning("API route inventory refresh failed: %s", exc)
 
 
-async def run_all(db: Any, ctx: ScanContext) -> dict[str, list]:
+async def run_all(db: Any, ctx: ScanContext, *, is_main_branch: bool = True) -> dict[str, list]:
+    """``is_main_branch`` False: the code isn't merged, so the repository's records stay as they are."""
     results: dict[str, list] = {}
     for spec in ALL_SCANNERS:
         results[spec.name] = await run_spec(spec, ctx)
-    await refresh_route_inventory(db, ctx)
+    if is_main_branch:
+        await refresh_route_inventory(db, ctx)
     results[DATAFLOW_DETECTOR] = await run_dataflow_detector(ctx)
     from . import canary
 

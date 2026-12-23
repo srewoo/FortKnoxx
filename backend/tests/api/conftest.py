@@ -133,6 +133,7 @@ class FakeDB:
         self.vulnerabilities = FakeCollection("vulnerabilities")
         self.quality_issues = FakeCollection("quality_issues")
         self.compliance_issues = FakeCollection("compliance_issues")
+        self.pull_request_findings = FakeCollection("pull_request_findings")
 
 
 class FakeMongoClient:

@@ -73,6 +73,8 @@ class Vulnerability(BaseModel):
     param: str | None = None
     evidence: str | None = None
     runtime_verified: bool | None = None
+    evidence_level: str | None = None  # engines/triage/evidence_level.py
+    evidence_bundle: dict[str, Any] | None = None  # masked requests that prove it
     # Human triage lifecycle (SIE §9.2) — owned by services.finding_triage.
     triage_status: str | None = None
     triage_owner: str | None = None
@@ -101,6 +103,14 @@ class Vulnerability(BaseModel):
             return v[0] if v else None
         return v
 
+    @field_validator("evidence", mode="before")
+    @classmethod
+    def normalize_evidence(cls, v):
+        # Live checks store details; one of them must not hide the whole list.
+        if isinstance(v, dict):
+            return ", ".join(f"{key}: {value}" for key, value in v.items())
+        return v if v is None else str(v)
+
     @field_validator("severity", mode="before")
     @classmethod
     def normalize_severity(cls, v):
@@ -124,6 +134,10 @@ class Scan(BaseModel):
     status: str = "queued"
     # Explicit per-scanner verdict for PARTIAL / FAILED scans (SIE §7.7).
     status_reasons: list[dict[str, Any]] = Field(default_factory=list)
+    error_message: str | None = None
+    scan_type: str | None = None
+    commit_sha: str | None = None
+    pull_request: dict[str, Any] | None = None
     profile: str | None = None
     started_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     completed_at: datetime | None = None

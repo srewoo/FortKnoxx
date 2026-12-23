@@ -8,8 +8,10 @@ Decides, per outgoing request, whether it may leave and where it connects:
   that first resolved public returns a private, loopback, link-local or
   metadata address, the request is blocked (DNS rebinding).
 * **Token-bucket rate limit** per host.
-* **Back-off on a 5xx spike** — when most recent responses from a host are
-  server errors, pause before sending more (exponential, capped).
+* **Back-off on overload**: when most recent responses from a host say it
+  can't keep up, pause before sending more (exponential, capped). That is a
+  429, 502, 503 or 504, and a 500 from a path that worked before. Some apps
+  answer every unknown path with a 500; those only slow the scan down.
 * **Kill switch** — ``stop()`` blocks every further request of the scan.
 
 Every allow/block decision is logged as one JSON line.
@@ -33,6 +35,7 @@ from services.target_guard import _is_blocked_ip
 logger = logging.getLogger("fortknoxx.egress")
 
 Resolver = Callable[[str, int], list[str]]
+OVERLOADED = frozenset({429, 502, 503, 504})
 METADATA_IPS = {"169.254.169.254", "fd00:ec2::254", "100.100.100.200"}
 
 
@@ -88,6 +91,8 @@ class EgressPolicy:
     spike_ratio: float = 0.5
     backoff_s: float = 2.0
     max_backoff_s: float = 60.0
+    error_pause_s: float = 0.2
+    _worked: set[tuple[str, str]] = field(default_factory=set)
     resolver: Resolver = system_resolver
     clock: Callable[[], float] = time.monotonic
     sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep
@@ -96,6 +101,7 @@ class EgressPolicy:
     _pins: dict[str, tuple[str, bool]] = field(default_factory=dict)
     _buckets: dict[str, TokenBucket] = field(default_factory=dict)
     _recent: dict[str, deque] = field(default_factory=dict)
+    _errors: dict[str, deque] = field(default_factory=dict)
     _penalty: dict[str, float] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -150,18 +156,26 @@ class EgressPolicy:
         penalty = self._penalty.get(host, 0.0)
         if penalty:
             self.stats["backoffs"] += 1
-            self._log("backoff", host, "5xx spike", seconds=penalty)
+            self._log("backoff", host, "server errors", seconds=penalty)
             await self.sleep(penalty)
         await bucket.acquire()
         self.stats["allowed"] += 1
 
-    def after_response(self, host: str, status: int) -> None:
+    def after_response(self, host: str, status: int, path: str = "") -> None:
         host = host.lower()
-        recent = self._recent.setdefault(host, deque(maxlen=self.spike_window))
-        recent.append(status >= 500)
-        spiking = len(recent) >= max(5, self.spike_window // 2) and sum(recent) / len(recent) >= self.spike_ratio
+        if status < 400 and len(self._worked) < 5000:
+            self._worked.add((host, path))
+        is_overloaded = status in OVERLOADED or (status >= 500 and (host, path) in self._worked)
         current = self._penalty.get(host, 0.0)
-        if spiking:
-            self._penalty[host] = min(self.max_backoff_s, current * 2 if current else self.backoff_s)
-        elif current and status < 500:
+        if self._is_spiking(self._recent, host, is_overloaded):
+            grown = current * 2 if current >= self.backoff_s else self.backoff_s
+            self._penalty[host] = min(self.max_backoff_s, grown)
+        elif self._is_spiking(self._errors, host, status >= 500 and not is_overloaded):
+            self._penalty[host] = self.error_pause_s
+        elif status < 500 and not is_overloaded:
             self._penalty[host] = 0.0
+
+    def _is_spiking(self, history: dict[str, deque], host: str, is_bad: bool) -> bool:
+        recent = history.setdefault(host, deque(maxlen=self.spike_window))
+        recent.append(is_bad)
+        return len(recent) >= max(5, self.spike_window // 2) and sum(recent) / len(recent) >= self.spike_ratio

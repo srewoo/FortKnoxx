@@ -134,6 +134,8 @@ def identity_from_auth_config(name: str, cfg: dict[str, Any] | None, role: str =
     """Adapt a per-scan ``auth_config`` (bearer_token / cookie / headers / user_id) to an Identity."""
     if not cfg:
         return Identity(name=name, role="anonymous")
+    if isinstance(cfg.get("identity"), Identity):  # a saved test user, who can log in again
+        return replace(cfg["identity"], name=name, role=role)
     headers: dict[str, str] = {}
     if cfg.get("bearer_token"):
         headers["Authorization"] = f"Bearer {cfg['bearer_token']}"

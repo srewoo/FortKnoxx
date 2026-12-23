@@ -18,6 +18,7 @@ import shutil
 from pathlib import Path
 
 from scanners.problems import scan_problem
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +64,7 @@ class LicenseScanner:
                 *cmd,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
+                env=scanner_env(),
             )
             stdout, _ = await proc.communicate()
             packages = json.loads(stdout.decode() or "[]")
@@ -84,6 +86,7 @@ class LicenseScanner:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=repo_path,
+                env=scanner_env(),
             )
             stdout, _ = await proc.communicate()
             packages = json.loads(stdout.decode() or "{}")

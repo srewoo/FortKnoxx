@@ -12,6 +12,8 @@ import shutil
 import subprocess
 import tempfile
 
+from utils.scanner_env import scanner_env
+
 logger = logging.getLogger(__name__)
 
 
@@ -66,7 +68,7 @@ def _run_batch(repo_path: str, files: list[str]) -> list[dict]:
             "--disable-docker",
             "--enable-git-history=false",
         ]
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=600, env=scanner_env())
         if not os.path.exists(report):
             raise RuntimeError(f"Horusec wrote no report (rc {result.returncode}): {_error_text(result)}")
         with open(report) as handle:
@@ -144,7 +146,7 @@ async def scan(repo_path: str) -> list[dict]:
 def _is_horusec_installed() -> bool:
     """Check if Horusec is installed"""
     try:
-        result = subprocess.run(["horusec", "version"], capture_output=True, text=True, timeout=10)
+        result = subprocess.run(["horusec", "version"], capture_output=True, text=True, timeout=10, env=scanner_env())
         return result.returncode == 0
     except Exception:
         return False

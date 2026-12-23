@@ -16,11 +16,13 @@ import fcntl
 import logging
 import re
 import shutil
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Any
 
 from services.scan_pipeline.repo_clone import clone_base_dir
+from services.scan_queue import checkout_name
 from services.scan_state import ACTIVE_STATUSES, ScanState
 
 logger = logging.getLogger(__name__)
@@ -41,11 +43,16 @@ def acquire_lock(base: Path) -> IO[str] | None:
     return handle
 
 
-def remove_checkouts(base: Path, before: datetime) -> int:
-    """Delete the checkouts of ended scans; ones made since ``before`` are in use."""
+def remove_checkouts(base: Path, before: datetime, in_use: frozenset[str] = frozenset()) -> int:
+    """Delete the checkouts of ended scans; ones made since ``before`` are in use.
+
+    ``in_use``: names of checkouts that a separate worker process is working with.
+    """
     removed = 0
     for path in base.iterdir():
         is_checkout = path.is_dir() and not path.is_symlink() and _CHECKOUT.search(path.name)
+        if path.name.endswith(tuple(in_use)):  # may have the tenant in front
+            continue
         if is_checkout and path.stat().st_mtime < before.timestamp():
             shutil.rmtree(path, ignore_errors=True)
             removed += 1
@@ -55,8 +62,8 @@ def remove_checkouts(base: Path, before: datetime) -> int:
 async def end_interrupted_scans(db: Any, before: datetime) -> int:
     """Mark scans started before ``before`` as failed, in all tenants, and free their repositories."""
     active = {"$in": list(ACTIVE_STATUSES)}
-    # Runners execute their jobs elsewhere, and "diff" scans are only recorded here.
-    in_server = {"status": active, "execution": {"$ne": "runner"}, "scan_type": {"$ne": "diff"}}
+    # Runners execute their jobs elsewhere, and queued scans (services/scan_queue.py) resume by themselves.
+    in_server = {"status": active, "execution": {"$ne": "runner"}, "job": {"$exists": False}}
     ended = await db.scans.update_many(
         {**in_server, "started_at": {"$lt": before.isoformat()}},
         {
@@ -70,7 +77,8 @@ async def end_interrupted_scans(db: Any, before: datetime) -> int:
     # Repositories first: a scan is stored before its repository is marked, so
     # one that starts right now can't look like a repository without a scan.
     marked = await db.repositories.find({"scan_status": active}).to_list(None)
-    running = {(s.get("tenant_id"), s["repo_id"]) for s in await db.scans.find(in_server).to_list(None)}
+    others = {"status": active, "scan_type": {"$ne": "pull_request"}}
+    running = {(s.get("tenant_id"), s["repo_id"]) for s in await db.scans.find(others).to_list(None)}
     for repo in marked:
         if (repo.get("tenant_id"), repo["id"]) not in running:
             await db.repositories.update_one(
@@ -87,7 +95,9 @@ async def recover(db: Any, started: datetime, *, retry_seconds: float = _RETRY_S
         logger.info("Another FortKnoxx server is still finishing its scans; checking again shortly")
         await asyncio.sleep(retry_seconds)
     ended = await end_interrupted_scans(db, started)
-    removed = await asyncio.to_thread(remove_checkouts, base, started)
+    leased = {"status": {"$in": list(ACTIVE_STATUSES)}, "lease.until": {"$gt": time.time()}}
+    in_use = frozenset(checkout_name(scan) for scan in await db.scans.find(leased).to_list(None))
+    removed = await asyncio.to_thread(remove_checkouts, base, started, in_use)
     if ended or removed:
         logger.warning("Ended %d scans cut off by a restart, removed %d checkouts", ended, removed)
     return lock

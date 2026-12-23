@@ -26,6 +26,7 @@ from engines.api_testing.canary import CANARY, CanaryRegistry
 from engines.api_testing.context import ContextEngine, Resource, _json, _owner_value, _unwrap, collection_of
 from engines.api_testing.identities import IdentitySession
 from engines.api_testing.proof import ProofTest, Run, Verdict, is_real_success
+from engines.api_testing.safe_get import is_safe_to_open
 
 _CREDENTIAL_KEYS = re.compile(r"^(?:password|passwd|pass_hash|password_hash|hash|salt|secret|api_?key|token|"
                               r"access_token|refresh_token|totp_secret|otp_secret)$", re.IGNORECASE)
@@ -65,7 +66,7 @@ def owner_signal(resp, owner: str, engine: ContextEngine, registry: CanaryRegist
 def read_cases(engine: ContextEngine, routes: list[tuple[str, str]], base_url: str) -> list[ReadCase]:
     """Fill each ID-bearing GET template with owned resource ids or owners' user ids."""
     base, cases = base_url.rstrip("/") + "/", []
-    for template in sorted({t for m, t in routes if m in ("GET", "ANY") and "{" in t}):
+    for template in sorted({t for m, t in routes if m in ("GET", "ANY") and "{" in t and is_safe_to_open(t)}):
         names = re.findall(r"\{([^}]+)\}", template)
         kinds = {n: engine.params.get((template, n)) for n in names}
         if len(names) == 1 and kinds[names[0]] == "user_id":
@@ -103,6 +104,9 @@ def build_read_test(case: ReadCase, attacker: str, sessions: dict[str, IdentityS
         resp, step = await act("attack", attacker_s, "GET", case.url)
         verdict = owner_signal(resp, case.owner, engine, registry, view.get("text"), private)
         view["creds"] = credential_fields(resp.text) if verdict.passed else []
+        if verdict.passed and private is not True and verdict.kind != "marker" and not view["creds"]:
+            # Naming its owner doesn't make an object private: it may be a post everyone may read.
+            test.max_outcome = "likely"
         return Run([step], verdict=verdict)
 
     is_anon = attacker == "anonymous"

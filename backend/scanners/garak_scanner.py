@@ -13,12 +13,12 @@ Install:
 import asyncio
 import json
 import logging
-import os
 import shutil
 import tempfile
 from pathlib import Path
 
 from scanners.problems import scan_problem
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +62,7 @@ class GarakScanner:
                     *cmd,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
-                    env={**os.environ, **(env or {})},
+                    env={**scanner_env(), **(env or {})},
                 )
                 _, stderr = await proc.communicate()
             except Exception as exc:

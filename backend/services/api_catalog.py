@@ -18,44 +18,22 @@ Shadow and Zombie need production traffic and are deliberately absent (ADR-011).
 
 from __future__ import annotations
 
+import asyncio
 import re
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
-import yaml
-
+from services.api_specs import repository_operations
 from services.coverage_ledger import ROUTE_COLLECTION
 
 CODE, SPEC, HARVESTED = "api_code_routes", "api_spec_routes", "api_harvested_routes"
 IMPORTED = "api_imported_routes"  # HAR / Postman / listen-proxy captures (task 4.9)
-_HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
 _PARAM = re.compile(r"\{[^}]+\}")
 
 
 def normalise(template: str) -> str:
     """Compare routes across sources: every parameter is ``{id}``, no trailing slash."""
     return _PARAM.sub("{id}", template.rstrip("/") or "/")
-
-
-def spec_operations(doc: dict[str, Any]) -> list[tuple[str, str]]:
-    """``(METHOD, template)`` for every operation of an OpenAPI 3 / Swagger 2 document."""
-    base = str(doc.get("basePath") or "").rstrip("/")
-    ops = []
-    for path, item in (doc.get("paths") or {}).items():
-        for method in (item or {}) if isinstance(item, dict) else {}:
-            if method.lower() in _HTTP_METHODS:
-                ops.append((method.upper(), f"{base}{path}"))
-    return ops
-
-
-def load_spec_file(path: str | None) -> list[tuple[str, str]]:
-    if not path:
-        return []
-    try:
-        return spec_operations(yaml.safe_load(Path(path).read_text()) or {})
-    except (OSError, yaml.YAMLError, AttributeError):
-        return []
 
 
 async def _replace(db: Any, collection: str, repo_id: str, docs: list[dict[str, Any]]) -> None:
@@ -67,13 +45,12 @@ async def _replace(db: Any, collection: str, repo_id: str, docs: list[dict[str, 
 async def refresh_code_routes(db: Any, repo_id: str, repo_path: str) -> dict[str, int]:
     """Re-extract source routes and spec operations from a fresh checkout."""
     from engines.api_testing.routes import extract_routes
-    from scanners.schemathesis_scanner import _autodetect_spec
 
     routes = extract_routes(repo_path)
     await _replace(db, CODE, repo_id, [
         {"method": r.method, "template": r.template, "file": r.file, "line": r.line,
          "framework": r.framework, "guards": list(r.guards)} for r in routes])
-    spec = load_spec_file(_autodetect_spec(repo_path))
+    spec = await asyncio.to_thread(repository_operations, repo_path)
     await _replace(db, SPEC, repo_id, [{"method": m, "template": t} for m, t in spec])
     return {"code_routes": len(routes), "spec_routes": len(spec)}
 

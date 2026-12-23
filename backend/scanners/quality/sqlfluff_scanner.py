@@ -3,6 +3,7 @@ SQLFluff Scanner - SQL code quality and security analysis
 Detects SQL injection patterns, unsafe queries, and code quality issues
 """
 
+import asyncio
 import json
 import logging
 import os
@@ -10,6 +11,7 @@ import subprocess
 from typing import Dict, List
 
 from scanners.problems import json_of, scan_problem
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +57,7 @@ async def scan(repo_path: str) -> List[Dict]:
         ]
         cmd.extend(sql_files)
 
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        result = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, text=True, timeout=300, env=scanner_env())
 
         # Exit 1 means violations were found.
         findings = json_of(result, "SQLFluff", ok=(0, 1)) or []

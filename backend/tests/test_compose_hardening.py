@@ -43,7 +43,7 @@ def test_no_service_is_privileged_or_shares_host_namespaces(services):
             assert svc.get(key) != "host", f"{name}: {key}=host"
 
 
-@pytest.mark.parametrize("name", ["backend", "scanner-broker"])
+@pytest.mark.parametrize("name", ["backend", "scan-worker", "scanner-broker"])
 def test_backend_and_broker_are_hardened(services, name):
     svc = services[name]
     assert svc.get("read_only") is True

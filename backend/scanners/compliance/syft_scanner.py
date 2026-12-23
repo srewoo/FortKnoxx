@@ -16,10 +16,13 @@ import logging
 import os
 import shutil
 import subprocess
+import tempfile
+from pathlib import Path
 from typing import Dict, List
 
 from scanners.compliance.license_findings import license_findings
 from scanners.problems import json_of, scan_problem
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +45,7 @@ class SyftScanner:
 
     def __init__(self):
         self.tool_path = shutil.which("syft")
+        self.cyclonedx: bytes | None = None  # the same package list for other tools
 
     async def is_available(self) -> bool:
         """Check if syft is installed"""
@@ -62,19 +66,21 @@ class SyftScanner:
             logger.warning("Syft not available, skipping SBOM generation")
             return {}
 
+        format_map = {
+            "json": "json",
+            "spdx": "spdx-json",
+            "cyclonedx": "cyclonedx-json"
+        }
+        output_fmt = format_map.get(output_format, "json")
+        copy = tempfile.NamedTemporaryFile(prefix="fkx-sbom-", suffix=".json", delete=False)
+        copy.close()
         try:
-            format_map = {
-                "json": "json",
-                "spdx": "spdx-json",
-                "cyclonedx": "cyclonedx-json"
-            }
-
-            output_fmt = format_map.get(output_format, "json")
-
             cmd = [
                 self.tool_path,
                 f"dir:{repo_path}",
                 "-o", output_fmt,
+                "-o", f"cyclonedx-json={copy.name}",
+                "--source-name", "repository",  # not the path of our checkout
                 "--quiet"
             ]
 
@@ -86,10 +92,12 @@ class SyftScanner:
                 timeout=600,
                 # go.mod has no licenses. Gosec and govulncheck have already downloaded the
                 # modules, so look there; asking the registries takes many minutes.
-                env={**os.environ, "SYFT_GOLANG_SEARCH_LOCAL_MOD_CACHE_LICENSES": "true"},
+                env={**scanner_env(), "SYFT_GOLANG_SEARCH_LOCAL_MOD_CACHE_LICENSES": "true"},
             )
 
-            return json_of(result, "Syft") or {}
+            document = json_of(result, "Syft") or {}
+            self.cyclonedx = Path(copy.name).read_bytes() if document else None
+            return document
 
         except subprocess.TimeoutExpired:
             scan_problem("Syft SBOM generation timed out")
@@ -97,6 +105,8 @@ class SyftScanner:
         except Exception as e:
             scan_problem(f"Syft scan error: {str(e)}")
             return {}
+        finally:
+            Path(copy.name).unlink(missing_ok=True)
 
     async def scan(self, repo_path: str) -> List[Dict]:
         """

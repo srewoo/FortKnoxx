@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import uuid
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 
@@ -17,7 +17,6 @@ from api import deps
 from api.schemas import Scan
 from api.schemas.live_scans import (
     ApiScanRequest,
-    DiffScanRequest,
     GuardedDastScanRequest,
     ReconScanRequest,
     VerifyFindingRequest,
@@ -29,6 +28,8 @@ from services.approvals import ApprovalError, require_approval
 from services.attack_chain import correlate_attack_chains, correlate_repo_attack_graph
 from services.coverage_ledger import build_coverage_ledger
 from services.dast_orchestrator import run_dast_scan
+from services.live_identities import LiveIdentityError, log_in
+from services.pull_requests.publish import publish_ended
 from services.recon_guard import validate_nuclei_templates
 from services.release_gate import DEFAULT_POLICY
 from services.scan_state import ScanState, is_terminal, normalize_status, scanner_runs_from_details
@@ -55,9 +56,12 @@ def _hydrate_dates(scan: dict) -> dict:
 @router.get("/scans/{repo_id}", response_model=list[Scan])
 async def list_scans_for_repo(
     repo_id: str,
+    scan_type: Literal["pull_request"] | None = None,
     db=Depends(deps.get_db),
 ) -> list[dict]:
-    scans = await db.scans.find({"repo_id": repo_id}, {"_id": 0}).sort("started_at", -1).to_list(1000)
+    """The repository's scans, or with ``scan_type=pull_request`` those of its pull requests."""
+    kind = scan_type or {"$ne": "pull_request"}
+    scans = await db.scans.find({"repo_id": repo_id, "scan_type": kind}, {"_id": 0}).sort("started_at", -1).to_list(1000)
     return [_hydrate_dates(s) for s in scans]
 
 
@@ -84,6 +88,7 @@ async def delete_scan(
     await db.vulnerabilities.delete_many({"scan_id": scan_id})
     await db.quality_issues.delete_many({"scan_id": scan_id})
     await db.compliance_issues.delete_many({"scan_id": scan_id})
+    await db.pull_request_findings.delete_many({"scan_id": scan_id})
     return {"message": "Scan deleted successfully"}
 
 
@@ -167,6 +172,13 @@ async def start_guarded_dast_scan(
         db, repo, claimed_environment=None, authorization_id=payload.authorization_id, action="dast"
     )
 
+    users = {"primary": payload.auth_config, "secondary": payload.secondary_auth_config,
+             "admin": payload.admin_auth_config}  # fmt: skip
+    if payload.use_saved_identities:
+        try:
+            users |= await log_in(db, repo, verified_url)
+        except LiveIdentityError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
     scan_id = str(uuid.uuid4())
     scan_doc = {
         "id": scan_id,
@@ -189,8 +201,8 @@ async def start_guarded_dast_scan(
         scan_type="dast",
         profile=payload.profile,
         max_crawl_pages=payload.max_crawl_pages,
-        auth_config=payload.auth_config,
-        secondary_auth_config=payload.secondary_auth_config,
+        auth_config=users["primary"],
+        secondary_auth_config=users["secondary"],
         probe_paths=payload.probe_paths,
         enable_zap=payload.enable_zap,
         enable_nuclei=payload.enable_nuclei,
@@ -200,7 +212,7 @@ async def start_guarded_dast_scan(
         enable_jwt_tampering=payload.enable_jwt_tampering,
         enable_write_access=payload.enable_write_access,
         enable_access_suite=payload.enable_access_suite,
-        admin_auth_config=payload.admin_auth_config,
+        admin_auth_config=users["admin"],
         templates=payload.nuclei_templates,
         openapi_url=repo.get("openapi_url"),
         allow_private=payload.allow_private,
@@ -242,13 +254,24 @@ async def _enforce_production_approval(
 
 
 @router.post("/scans/{scan_id}/cancel")
-async def cancel_scan(scan_id: str, db=Depends(deps.get_db)) -> dict[str, Any]:
+async def cancel_scan(
+    scan_id: str,
+    background_tasks: BackgroundTasks,
+    db=Depends(deps.get_db),
+    git=Depends(deps.get_git_integration),
+) -> dict[str, Any]:
     scan = await db.scans.find_one({"id": scan_id}, {"_id": 0})
     if not scan:
         raise HTTPException(status_code=404, detail="Scan not found")
     if is_terminal(scan.get("status")):
         return {"scan_id": scan_id, "status": normalize_status(scan.get("status")).value, "changed": False}
-    await db.scans.update_one({"id": scan_id}, {"$set": {"status": "cancelled"}})
+    now = datetime.now(UTC).isoformat()
+    ended = {"status": "cancelled", "completed_at": now, "error_message": "The scan was cancelled"}
+    await db.scans.update_one({"id": scan_id}, {"$set": ended})
+    if scan.get("pull_request"):
+        background_tasks.add_task(publish_ended, db, git, scan)
+    if (scan.get("job") or {}).get("kind") == "repository":
+        await db.repositories.update_one({"id": scan["repo_id"]}, {"$set": {"scan_status": "cancelled"}})
     await db.scan_jobs.update_many({"scan_id": scan_id}, {"$set": {"status": "cancelled"}})
     return {"scan_id": scan_id, "status": "cancelled", "changed": True}
 
@@ -290,38 +313,6 @@ async def verify_scan_findings(
         "queued_finding_ids": payload.finding_ids,
         "verification_mode": payload.verification_mode,
         "status": "pending_validation",
-    }
-
-
-@router.post("/scans/{repo_id}/diff")
-async def start_diff_scan(
-    repo_id: str,
-    payload: DiffScanRequest,
-    db=Depends(deps.get_db),
-) -> dict[str, Any]:
-    repo = await db.repositories.find_one({"id": repo_id}, {"_id": 0})
-    if not repo:
-        raise HTTPException(status_code=404, detail="Repository not found")
-    scan_id = str(uuid.uuid4())
-    await db.scans.insert_one(
-        {
-            "id": scan_id,
-            "repo_id": repo_id,
-            "status": "queued",
-            "scan_type": "diff",
-            "tier": "fast",
-            "branch": payload.branch,
-            "commit_sha": payload.commit_sha,
-            "changed_files": payload.changed_files,
-            "started_at": datetime.now(UTC).isoformat(),
-        }
-    )
-    return {
-        "scan_id": scan_id,
-        "repo_id": repo_id,
-        "status": "queued",
-        "scan_type": "diff",
-        "changed_files_count": len(payload.changed_files),
     }
 
 
@@ -384,7 +375,7 @@ async def get_attack_surface(repo_id: str, db=Depends(deps.get_db)) -> dict[str,
     if not repo:
         raise HTTPException(status_code=404, detail="Repository not found")
     latest_scan = await db.scans.find_one(
-        {"repo_id": repo_id},
+        {"repo_id": repo_id, "scan_type": None},
         {"_id": 0, "id": 1, "status": 1, "security_score": 1, "vulnerabilities_count": 1},
     )
     return {

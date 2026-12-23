@@ -20,7 +20,9 @@ from api.routes import (
     autofix,
     catalog,
     custom_llm,
+    exports,
     findings,
+    git_hooks,
     health,
     identities,
     ingest,
@@ -79,6 +81,8 @@ AUTHENTICATED = (
     tokens,
     tenants,
     access_matrix,
+    git_hooks,
+    exports,
 )
 
 
@@ -88,6 +92,8 @@ def build_routers() -> tuple[APIRouter, APIRouter]:
     public_router = APIRouter(prefix="/api")
     public_router.include_router(health.router)
     public_router.include_router(auth_session.public_router)
+    # Webhooks from GitHub and GitLab carry a secret per repository.
+    public_router.include_router(git_hooks.public_router)
     # Runner endpoints authenticate with enrollment / per-runner tokens instead.
     public_router.include_router(runners.router)
     for module in AUTHENTICATED:

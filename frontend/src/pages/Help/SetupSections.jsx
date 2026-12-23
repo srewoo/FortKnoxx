@@ -7,15 +7,13 @@ const { maxFindingsSentToLlm } = facts;
 const link = "underline underline-offset-4 hover:no-underline";
 const API = process.env.REACT_APP_BACKEND_URL || "http://localhost:8000";
 
-const CI_EXAMPLE = `# Start a scan. The answer contains the scan_id.
-curl -X POST "${API}/api/scans/REPO_ID?profile=standard" \\
-  -H "Authorization: Bearer $FORTKNOXX_TOKEN"
+const CI_EXAMPLE = `export FORTKNOXX_URL=${API}   # and FORTKNOXX_TOKEN
 
-# Repeat until "status" is completed, partial or failed.
-curl "${API}/api/scans/detail/SCAN_ID" -H "Authorization: Bearer $FORTKNOXX_TOKEN"
+# Only what a branch changes compared with main
+python3 fortknoxx.py diff REPO_ID --base main --commit $(git rev-parse HEAD)
 
-# "passed" tells your pipeline whether to continue.
-curl "${API}/api/scans/detail/SCAN_ID/gate" -H "Authorization: Bearer $FORTKNOXX_TOKEN"`;
+# The whole repository, with a SARIF file for GitHub code scanning
+python3 fortknoxx.py scan REPO_ID --profile standard --sarif fortknoxx.sarif`;
 
 export function Scanners() {
   return (
@@ -72,9 +70,14 @@ export function Pipelines() {
     <Section id="ci" title="Use it in a pipeline">
       <p>
         Create an API token in <Link to="/settings" className={link}>Settings</Link> and store it as a secret in your CI
-        system. Then start a scan, wait for it, and ask the release gate for the verdict:
+        system. Then run the script <Code>apps/cli/fortknoxx.py</Code>. It ends with 0 if the gate passed, 1 if it
+        did not, and 2 if there is no verdict. Ready-made steps for GitHub and GitLab are in <Code>apps/ci</Code>.
       </p>
       <CodeBlock>{CI_EXAMPLE}</CodeBlock>
+      <p>
+        To get the result directly on a pull or merge request without a pipeline, open the repository and choose the tab
+        Pull Requests or Merge Requests.
+      </p>
       <Facts
         caption="Scan profiles"
         head={["Profile", "Use it for", "Gate fails on"]}

@@ -20,6 +20,7 @@ import subprocess
 from pathlib import Path
 
 from scanners.problems import cap, scan_problem
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
@@ -113,7 +114,8 @@ class PylintScanner:
                 capture_output=True,
                 text=True,
                 timeout=300,
-                cwd=repo_path
+                cwd=repo_path,
+                env=scanner_env()
             )
 
             # Exit status is a bitmask of message types (1-31); 32 means a usage error.

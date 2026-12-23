@@ -12,6 +12,7 @@ import subprocess
 
 from scanners.git_history import fetch_history, merge_copies, place
 from scanners.problems import scan_problem
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +70,8 @@ class TruffleHogScanner:
                 cmd,
                 capture_output=True,
                 text=True,
-                timeout=1200  # the history of a large repository takes a while
+                timeout=1200,
+                env=scanner_env()  # the history of a large repository takes a while
             )
 
         except subprocess.TimeoutExpired as exc:

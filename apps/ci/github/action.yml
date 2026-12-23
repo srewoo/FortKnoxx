@@ -1,0 +1,39 @@
+name: FortKnoxx
+description: Scan a pull request, or else the repository's branch as set in FortKnoxx
+inputs:
+  url:
+    description: Address of your FortKnoxx server
+    required: true
+  token:
+    description: FortKnoxx API token with the developer role for this repository
+    required: true
+  repo-id:
+    description: The repository's id in FortKnoxx (shown in its page address)
+    required: true
+  sarif-file:
+    description: Where to write the findings, for github/codeql-action/upload-sarif
+    default: fortknoxx.sarif
+  timeout:
+    description: Seconds to wait for the scan
+    default: "1800"
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      # Values go through the environment: a branch name must never become shell code.
+      env:
+        FORTKNOXX_URL: ${{ inputs.url }}
+        FORTKNOXX_TOKEN: ${{ inputs.token }}
+        REPO_ID: ${{ inputs.repo-id }}
+        SARIF: ${{ inputs.sarif-file }}
+        TIMEOUT: ${{ inputs.timeout }}
+        CLI: ${{ github.action_path }}/../../cli/fortknoxx.py
+        BASE: ${{ github.event.pull_request.base.ref }}
+        HEAD: ${{ github.event.pull_request.head.sha }}
+        NUMBER: ${{ github.event.pull_request.number }}
+      run: |
+        if [ -n "$NUMBER" ]; then
+          python3 "$CLI" diff "$REPO_ID" --base "$BASE" --commit "$HEAD" --pull-request "$NUMBER" --sarif "$SARIF" --timeout "$TIMEOUT"
+        else
+          python3 "$CLI" scan "$REPO_ID" --sarif "$SARIF" --timeout "$TIMEOUT"
+        fi

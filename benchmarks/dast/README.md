@@ -37,25 +37,46 @@ main list after collapsing duplicates, and anything the ground truth doesn't
 vouch for counts against it. Hardening findings (headers, cookie flags) are
 reported separately.
 
-## Status (2026-12-22): incomplete
+## Status (2026-12-23)
 
-A first baseline of the code at `57ecc1c`, in-process probes only (no ZAP):
+In-process probes only (no ZAP). "Before" is commit `fa1973d`; "after" adds the
+fixes below. crAPI has not been run.
 
-| App | Tier A | Tier B | Main list |
-| --- | --- | --- | --- |
-| VAmPI | 0/2 | 0/5 | 3 findings, all hardening |
-| NodeGoat | 2/10 | 0/6 | 5 findings: 2 real, 3 hardening |
-| Juice Shop, crAPI | not finished | not finished | |
+| App | Tier B before | Tier B after | Main-list precision after (with hardening) | Time |
+| --- | --- | --- | --- | ---: |
+| VAmPI | 0/5 | 2/5 | 0.40 (1.00) | < 1 s |
+| Juice Shop | did not finish | 5/16 | 0.46 (0.64) | 76 s |
+| NodeGoat (**held out**) | 0/6 | 0/6 | 0.40 (1.00) | 3 s |
 
-In the VAmPI run, route extraction found no routes in its source (connexion
-apps declare them in an OpenAPI file the extractor did not pick up), so the
-access suite had nothing to test.
+Tier A: VAmPI 0/2, Juice Shop 0/10, NodeGoat 2/10, before and after.
 
-**The plan's targets (Juice Shop Tier B ≥ 8/16, NodeGoat Tier B ≥ 3/6,
-main-list precision ≥ 60%) are not met and not measured.** Also open from
-task 3.5: value tampering (FK-BL013), response-only field injection
-(FK-MA002), signature-strip and `crit` token checks, and wiring the existing
-post-logout check into scans.
+What was wrong:
+
+* The request throttle took every 500 for a server in trouble and waited up to a
+  minute per request. Juice Shop answers any unknown path with a 500, so the
+  scan never ended. Only 429, 502, 503 and 504 now raise the pause.
+* API descriptions were looked for in the repository's root and a few fixed
+  names only, so VAmPI had no known routes at all.
+* Discovery opened every GET route, including VAmPI's `/createdb`, which resets
+  the database. Addresses that name an action are now left alone, also by the
+  crawler (`engines/api_testing/safe_get.py`).
+* Objects addressed by a name (`/books/{title}`) had no known identity.
+* New check FK-BL014: a normal user can list other people's accounts.
+* New check FK-MA002: a user grants themselves a privileged field on create
+  (Juice Shop `register-admin`: `POST /api/Users` with `role: admin`). It
+  creates a privileged account, so it never runs on a `production` target.
+* The richer GraphQL tests (`checks/graphql_tests.py`: cross-user authorisation,
+  alias/batch amplification, depth, schema-suggestion leak) now run in a scan
+  when two identities are set. None of these four apps has GraphQL, so the
+  numbers above are unchanged by it.
+
+**The targets (Juice Shop Tier B at least 8/16, NodeGoat at least 3/6, main-list
+precision at least 60%) are not met.** The held-out app did not improve, so the
+gains above may not carry over to other applications. Known gaps: server-rendered
+pages (NodeGoat), changing another user's object through a sub-route
+(`PUT /users/{name}/password`), value tampering
+(FK-BL013), response-only field injection (FK-MA002), signature-strip and
+`crit` token checks, and the post-logout check.
 
 ## Safety
 

@@ -15,6 +15,8 @@ import httpx
 
 from engines.api_testing.ledger import tagged
 from engines.api_testing.probe_confirm import confirm_probe_findings
+from engines.api_testing.safe_get import is_safe_to_open
+from engines.api_testing.scan_access import run_graphql_suite
 from engines.api_testing.scan_support import (  # noqa: F401 — schemathesis_identities re-exported
     new_request_ledger,
     record_route_coverage,
@@ -151,7 +153,7 @@ async def crawl_same_origin(
                         parsed = urlparse(nxt)
                         if (
                             parsed.scheme in {"http", "https"}
-                            and parsed.netloc.lower() == origin_netloc
+                            and parsed.netloc.lower() == origin_netloc and is_safe_to_open(f"{parsed.path}?{parsed.query}")
                             and not any(nxt.lower().endswith(ext) for ext in (".css", ".js", ".png", ".jpg", ".gif", ".ico", ".svg"))
                         ):
                             pat = _normalize_url_pattern(nxt)
@@ -571,6 +573,8 @@ async def run_dast_scan(
                 gql_total.extend(
                     await tagged("graphql", gql.scan(gql_url, headers=auth_headers or None, http_client=http_client))
                 )
+            if auth_config:
+                gql_total.extend(await run_graphql_suite(db, repo_id, discovery["graphql_urls"], http_client, auth_config, secondary_auth_config))
             raw_findings.extend(gql_total)
             scanner_runs.append(
                 {
@@ -683,12 +687,8 @@ async def run_dast_scan(
                 }
             },
         )
-        await dispatch_webhook_event(
-            db,
-            "scan.completed",
-            {"scan_id": scan_id, "repo_id": repo_id, "status": final_status, "findings": len(stamped)},
-            http_client=http_client,
-        )
+        _ev = {"scan_id": scan_id, "repo_id": repo_id, "status": final_status, "findings": len(stamped)}
+        await dispatch_webhook_event(db, "scan.completed", _ev)
         return {
             "scan_id": scan_id,
             "status": final_status,

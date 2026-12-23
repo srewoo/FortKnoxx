@@ -9,8 +9,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from services import scan_queue
 from services.scan_state import ScanState, derive_terminal_status, scanner_runs_from_details
 from services.scoring import calculate_compliance_score, calculate_quality_score, security_score_for
+from utils import checkout_remotes
 
 from .refine import Refined
 
@@ -23,7 +25,7 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def _iso_dates(docs: list[dict]) -> list[dict]:
+def iso_dates(docs: list[dict]) -> list[dict]:
     for doc in docs:
         if isinstance(doc.get("created_at"), datetime):
             doc["created_at"] = doc["created_at"].isoformat()
@@ -38,7 +40,7 @@ async def store_findings(db: Any, refined: Refined, quality: list[dict], complia
         (db.compliance_issues, compliance),
     ):
         if docs:
-            await collection.insert_many(_iso_dates(docs))
+            await collection.insert_many(iso_dates(docs))
 
 
 def _licenses_checked(report: Any) -> bool:
@@ -95,23 +97,45 @@ def count_files(repo_path: str) -> int:
 
 
 def cleanup(repo_path: str) -> None:
+    checkout_remotes.forget(repo_path)
     if os.path.exists(repo_path):
         shutil.rmtree(repo_path, ignore_errors=True)
 
 
+def count_severities(findings: list[dict]) -> dict[str, int]:
+    counts = dict.fromkeys(("critical", "high", "medium", "low"), 0)
+    for finding in findings:
+        severity = str(finding.get("severity") or "").lower()
+        counts[severity] = counts.get(severity, 0) + 1
+    return counts
+
+
+async def _end(db: Any, scan_id: str, update: dict) -> None:
+    """The last write of a scan. Raises ScanTakenAway if it was cancelled or given to another worker."""
+    await scan_queue.write(db, scan_id, {**update, "lease": None})
+
+
+async def finish_scan(db: Any, scan_id: str, completion: dict) -> None:
+    await _end(db, scan_id, completion)
+
+
 async def mark_ended(
-    db: Any, repo_id: str, scan_id: str, state: str, message: str, report: Any = None
+    db: Any, repo_id: str | None, scan_id: str, state: str, message: str, report: Any = None
 ) -> None:
-    """Terminal write for a scan that did not finish normally (timeout or error)."""
+    """Terminal write for a scan that did not finish normally (timeout or error).
+
+    ``repo_id`` None: a pull request scan, which says nothing about the repository's status.
+    """
     update = {"status": state, "completed_at": _now(), "error_message": message}
     if report is not None:
         update["execution_report"] = report.to_dict()
-    await db.scans.update_one({"id": scan_id}, {"$set": update})
-    await db.repositories.update_one({"id": repo_id}, {"$set": {"scan_status": state}})
+    await _end(db, scan_id, update)
+    if repo_id is not None:
+        await db.repositories.update_one({"id": repo_id}, {"$set": {"scan_status": state}})
 
 
 async def finish(db: Any, repo_id: str, scan_id: str, completion: dict) -> None:
-    await db.scans.update_one({"id": scan_id}, {"$set": completion})
+    await _end(db, scan_id, completion)
     await db.repositories.update_one(
         {"id": repo_id}, {"$set": {"last_scan": _now(), "scan_status": completion["status"]}}
     )

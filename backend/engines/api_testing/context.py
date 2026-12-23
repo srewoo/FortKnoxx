@@ -18,11 +18,13 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
 OWNER_KEYS = ("UserId", "userId", "user_id", "ownerId", "owner_id", "OwnerId", "customerId", "customer_id",
-              "accountId", "account_id", "owner", "author_id", "authorId", "createdBy", "created_by")
+              "accountId", "account_id", "owner", "author_id", "authorId", "createdBy", "created_by",
+              "user", "author")
 ID_KEYS = ("id", "_id", "uuid", "Id", "ID")
 SELF_PATHS = re.compile(r"/(?:me|whoami|current(?:[-_]?user)?|profile|account|dashboard)/?$", re.IGNORECASE)
 _PARAM = re.compile(r"\{([^}]+)\}")
@@ -61,11 +63,22 @@ def _unwrap(doc: Any) -> Any:
         if inner is None:
             break
         doc = inner
-    return doc
+    return _wrapped_list(doc)
 
 
-def _id_of(obj: dict[str, Any]) -> str | None:
-    return next((str(obj[k]) for k in ID_KEYS if obj.get(k) not in (None, "")), None)
+def _wrapped_list(doc: Any) -> Any:
+    """``{"books": [{…}], "total": 2}`` is a listing whatever its key is called."""
+    if not isinstance(doc, dict) or len(doc) > 4 or _id_of(doc) is not None:
+        return doc
+    lists = [v for v in doc.values() if isinstance(v, list) and v and all(isinstance(o, dict) for o in v)]
+    others = [v for v in doc.values() if isinstance(v, dict | list) and v not in lists]
+    return lists[0] if len(lists) == 1 and not others else doc
+
+
+def _id_of(obj: dict[str, Any], keys: tuple[str, ...] = ()) -> str | None:
+    """``keys``: names the item route uses, such as ``slug``; they win over a generic ``id``."""
+    found = (obj.get(k) for k in (*keys, *ID_KEYS))
+    return next((str(v) for v in found if isinstance(v, str | int) and v != ""), None)
 
 
 def _owner_value(obj: dict[str, Any]) -> str | None:
@@ -83,6 +96,17 @@ def collection_of(template: str) -> str:
     return re.sub(r"/\{[^}]+\}$", "", template.rstrip("/")) or "/"
 
 
+def natural_keys(templates: Iterable[str]) -> dict[str, tuple[str, ...]]:
+    """Collection to the property its item route is addressed by: ``/books/{title}`` gives ``title``."""
+    out: dict[str, tuple[str, ...]] = {}
+    for template in sorted(set(templates)):
+        match = re.search(r"/\{([^}]+)\}/?$", template)
+        if match and match.group(1) not in ID_KEYS:
+            collection = collection_of(template)
+            out[collection] = (*out.get(collection, ()), match.group(1))
+    return out
+
+
 def param_values(template: str, path: str) -> dict[str, str]:
     names = _PARAM.findall(template)
     regex = "^" + _PARAM.sub("([^/]+)", re.escape(template).replace(r"\{", "{").replace(r"\}", "}")) + "/?$"
@@ -98,6 +122,8 @@ class ContextEngine:
     params: dict[tuple[str, str], str] = field(default_factory=dict)
     produced: dict[str, tuple[str, str]] = field(default_factory=dict)  # value → (template, key)
     edges: set[tuple[str, str, str, str]] = field(default_factory=set)
+    item_keys: dict[str, tuple[str, ...]] = field(default_factory=dict)  # see natural_keys
+    bodies: dict[tuple[str, str], str] = field(default_factory=dict)  # (route, identity) → listing received
 
     def add_self(self, identity: str, *values: Any) -> None:
         self.self_values.setdefault(identity, set()).update(str(v) for v in values if v not in (None, ""))
@@ -120,17 +146,20 @@ class ContextEngine:
         if method == "GET" and SELF_PATHS.search(path) and isinstance(doc, dict):
             self.add_self(identity, _id_of(doc), doc.get("email"), doc.get("username"))
         collection = collection_of(template)
+        keys = self.item_keys.get(collection, ())
         objects = doc if isinstance(doc, list) else [doc] if isinstance(doc, dict) else []
+        if method == "GET" and isinstance(doc, list) and "{" not in template:
+            self.bodies[(template, identity)] = body
         if method == "GET" and isinstance(doc, list):
             self.listings.setdefault((collection, identity), set()).update(
-                i for o in objects if isinstance(o, dict) and (i := _id_of(o)))
+                i for o in objects if isinstance(o, dict) and (i := _id_of(o, keys)))
         for obj in objects:
             if isinstance(obj, dict):
                 self._learn_object(identity, method, template, collection, obj, is_list=isinstance(doc, list))
 
     def _learn_object(self, identity: str, method: str, template: str, collection: str,
                       obj: dict[str, Any], *, is_list: bool) -> None:
-        rid = _id_of(obj)
+        rid = _id_of(obj, self.item_keys.get(collection, ()))
         if rid is None:
             return
         for key, value in obj.items():

@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Dict, List
 
 from scanners.problems import cap, json_of, scan_problem
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
@@ -100,7 +101,7 @@ class PipAuditScanner:
                 "--format", "json",
                 "--progress-spinner", "off",
             ]  # fmt: skip
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=300, cwd=work)
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=300, cwd=work, env=scanner_env())
         # Exit 1 means vulnerabilities were found.
         return json_of(result, "pip-audit", ok=(0, 1)) or {}
 

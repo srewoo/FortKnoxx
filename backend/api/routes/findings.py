@@ -27,6 +27,7 @@ from api import deps
 from engines.triage.evidence_gate import CONFIRMED_QUERY, NEEDS_REVIEW
 from api.schemas import Vulnerability
 from services.finding_shape import complete_finding
+from services.scan_verdict import findings_by_scan_id
 from services.scoring import calculate_compliance_score, calculate_quality_score
 
 router = APIRouter(tags=["findings"])
@@ -67,16 +68,13 @@ async def list_vulnerabilities_for_scan(
     db=Depends(deps.get_db),
 ) -> list[dict]:
     """Evidence-backed findings; ``include_review=true`` adds the review tier."""
-    query = {"scan_id": scan_id} if include_review else {"scan_id": scan_id, **CONFIRMED_QUERY}
-    vulns = await db.vulnerabilities.find(query, {"_id": 0}).to_list(10000)
-    return _readable(vulns)
+    return _readable(await findings_by_scan_id(db, scan_id, {} if include_review else CONFIRMED_QUERY))
 
 
 @router.get("/vulnerabilities/{scan_id}/review", response_model=list[Vulnerability])
 async def list_review_findings_for_scan(scan_id: str, db=Depends(deps.get_db)) -> list[dict]:
     """Heuristic / location-less leads held back by the evidence gate."""
-    vulns = await db.vulnerabilities.find({"scan_id": scan_id, "triage_tier": NEEDS_REVIEW}, {"_id": 0}).to_list(10000)
-    return _readable(vulns)
+    return _readable(await findings_by_scan_id(db, scan_id, {"triage_tier": NEEDS_REVIEW}))
 
 
 @router.get("/vulnerabilities/repo/{repo_id}", response_model=list[Vulnerability])
@@ -202,7 +200,7 @@ async def get_sbom(
     db=Depends(deps.get_db),
 ) -> dict[str, Any]:
     latest_scan = await db.scans.find_one(
-        {"repo_id": repo_id, "status": "completed"},
+        {"repo_id": repo_id, "status": "completed", "scan_type": None},
         {"_id": 0},
         sort=[("started_at", -1)],
     )

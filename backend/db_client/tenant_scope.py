@@ -29,7 +29,7 @@ REPO_FIELD: dict[str, str] = {
     "approvals": "scope.repo_id",
     **dict.fromkeys(
         (
-            "scans", "vulnerabilities", "quality_issues", "compliance_issues", "unified_scans", "scan_jobs",
+            "scans", "vulnerabilities", "pull_request_findings", "sboms", "quality_issues", "compliance_issues", "unified_scans", "scan_jobs",
             "finding_triage_events", "coverage_routes", "api_code_routes", "api_spec_routes",
             "api_harvested_routes", "api_imported_routes", "api_identities", "access_matrices",
         ),

@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from api import deps
 from api.routes import runners as runner_routes
+from api.routes import scan_start as scan_start_routes
 from api.routes import scans as scan_routes
 from api.routes import webhooks as webhook_routes
 from tests.api.memdb import MemDB
@@ -45,11 +46,13 @@ def sie_db():
 def sie_client(sie_db):
     app = FastAPI()
     api_router = APIRouter(prefix="/api")
+    api_router.include_router(scan_start_routes.router)
     api_router.include_router(scan_routes.router)
     api_router.include_router(webhook_routes.router)
     api_router.include_router(runner_routes.router)
     app.include_router(api_router)
     app.dependency_overrides[deps.get_db] = lambda: sie_db
+    app.dependency_overrides[deps.get_git_integration] = lambda: None
     app.dependency_overrides[deps.get_system_db] = lambda: sie_db
     with TestClient(app) as c:
         yield c
@@ -81,9 +84,11 @@ def test_diff_api_scan_and_attack_surface(sie_client, sie_db):
         }
     )
 
-    d_resp = sie_client.post("/api/scans/r-1/diff", json={"branch": "feat/auth", "changed_files": ["auth.py"]})
+    d_resp = sie_client.post("/api/scans/r-1/diff", json={"branch": "feat/auth"})
     assert d_resp.status_code == 200
-    assert d_resp.json()["scan_type"] == "diff"
+    assert d_resp.json()["scan_type"] == "pull_request"
+    assert sie_client.post("/api/scans/r-1/diff", json={"base": "main"}).status_code == 400
+    assert sie_client.post("/api/scans/r-1/diff", json={"branch": "--output=x"}).status_code == 400
 
     assert sie_client.post("/api/scans/r-1/api-scan", json={"target_url": "http://127.0.0.1:8080"}).status_code == 400
 

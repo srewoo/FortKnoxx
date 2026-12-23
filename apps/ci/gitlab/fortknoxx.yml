@@ -1,0 +1,27 @@
+# Include this file in your .gitlab-ci.yml and set these CI/CD variables:
+#   FORTKNOXX_URL      address of your FortKnoxx server
+#   FORTKNOXX_TOKEN    masked; an API token with the developer role for this repository
+#   FORTKNOXX_REPO_ID  the repository's id in FortKnoxx (shown in its page address)
+#   FORTKNOXX_CLI_URL  where the job can download apps/cli/fortknoxx.py
+#   FORTKNOXX_CLI_SHA256  its checksum: the script sees the token
+fortknoxx:
+  stage: test
+  image: python:3.12-slim
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - python3 -c "import os,urllib.request as u; open('fortknoxx.py','wb').write(u.urlopen(os.environ['FORTKNOXX_CLI_URL']).read())"
+    - echo "$FORTKNOXX_CLI_SHA256  fortknoxx.py" | sha256sum -c -
+    - |
+      if [ -n "$CI_MERGE_REQUEST_IID" ]; then
+        # In merged-results pipelines CI_COMMIT_SHA is a temporary commit.
+        python3 fortknoxx.py diff "$FORTKNOXX_REPO_ID" --base "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" \
+          --commit "${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}" \
+          --pull-request "$CI_MERGE_REQUEST_IID" --sarif fortknoxx.sarif
+      else
+        python3 fortknoxx.py scan "$FORTKNOXX_REPO_ID" --sarif fortknoxx.sarif
+      fi
+  artifacts:
+    when: always
+    paths: [fortknoxx.sarif]

@@ -16,6 +16,7 @@ import subprocess
 from typing import Dict, List
 
 from scanners.problems import json_of, scan_problem
+from utils.scanner_env import cloud_env
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +41,7 @@ class KubeBenchScanner:
                 *cmd,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
+                env=cloud_env(),
             )
             stdout, stderr = await proc.communicate()
             result = subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)

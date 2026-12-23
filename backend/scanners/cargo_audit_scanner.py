@@ -3,6 +3,7 @@ Cargo Audit Scanner - Rust Security Advisory Database
 Audits Cargo.lock files for crates with security vulnerabilities
 """
 
+import asyncio
 import json
 import logging
 import os
@@ -10,6 +11,7 @@ import subprocess
 from typing import Dict, List
 
 from scanners.problems import scan_problem
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
@@ -45,11 +47,13 @@ async def scan(repo_path: str) -> List[Dict]:
             "--file", cargo_lock
         ]
 
-        result = subprocess.run(
+        result = await asyncio.to_thread(
+            subprocess.run,
             cmd,
             capture_output=True,
             text=True,
-            timeout=120
+            timeout=120,
+            env=scanner_env(),
         )
 
         # cargo-audit returns non-zero when vulnerabilities found
@@ -156,7 +160,8 @@ def _is_cargo_audit_installed() -> bool:
             ["cargo", "audit", "--version"],
             capture_output=True,
             text=True,
-            timeout=10
+            timeout=10,
+            env=scanner_env(),
         )
         return result.returncode == 0
     except Exception:

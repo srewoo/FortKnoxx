@@ -33,6 +33,7 @@ from urllib.parse import urljoin, urlparse
 import defusedxml.ElementTree as ET  # scanner output can carry hostile data
 
 from scanners.problems import scan_problem
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
@@ -142,7 +143,8 @@ class SchemathesisScanner:
             for name, value in (headers or {}).items():
                 cmd += ["--header", f"{name}: {value}"]
             proc = await asyncio.create_subprocess_exec(
-                *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+                *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                env=scanner_env()
             )
             try:
                 out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout_s)

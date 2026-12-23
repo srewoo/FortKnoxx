@@ -11,6 +11,8 @@ from typing import Any
 from engines.triage.placeholder_secrets import is_test_file, only_harmless_values
 from engines.triage.secret_tier import secret_format
 from scanners.problems import scan_problem
+from utils import checkout_remotes
+from utils.scanner_env import scanner_env
 
 _FETCH_TIMEOUT_S = 900
 # Checksums look like keys to a pattern.
@@ -23,14 +25,20 @@ _CHECKSUM_FILE = re.compile(
 def fetch_history(repo_path: str) -> None:
     """Scans clone only the latest commit; fetch the others. Without them only the current code is checked."""
 
+    remote = checkout_remotes.find(repo_path)
+    env = scanner_env(**(remote.env if remote else {}))
+
     def git(*args: str) -> subprocess.CompletedProcess[str]:
         cmd = ["git", "-C", repo_path, *args]
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=_FETCH_TIMEOUT_S)  # noqa: S603
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=_FETCH_TIMEOUT_S, env=env)  # noqa: S603
 
     if git("rev-parse", "--is-shallow-repository").stdout.strip() != "true":
         return
+    if remote and not remote.has_wanted_history:
+        return
+    source = [remote.url, remote.ref] if remote else ["origin"]
     try:
-        result = git("fetch", "--unshallow", "--quiet", "origin")
+        result = git("fetch", "--unshallow", "--quiet", *source)
     except subprocess.TimeoutExpired:
         scan_problem("The Git history was not checked for secrets: downloading it took too long")
         return

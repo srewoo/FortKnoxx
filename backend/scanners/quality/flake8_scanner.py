@@ -16,6 +16,8 @@ import os
 import shutil
 import subprocess
 
+from utils.scanner_env import scanner_env
+
 logger = logging.getLogger(__name__)
 
 
@@ -109,7 +111,7 @@ class Flake8Scanner:
             if config_file and os.path.exists(config_file):
                 cmd.insert(1, f"--config={config_file}")
 
-            result = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, text=True, timeout=300)
+            result = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, text=True, timeout=300, env=scanner_env())
             # rc 1 = violations found; anything else with no output is a crash.
             if result.returncode not in (0, 1):
                 raise RuntimeError(f"flake8 exited {result.returncode}: {result.stderr[:300]}")

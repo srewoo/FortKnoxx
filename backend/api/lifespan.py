@@ -38,7 +38,7 @@ def create_mongo() -> tuple[Any, Any]:
     return client, client[name]
 
 
-async def _bind_services(client: Any, db: Any) -> None:
+async def bind_services(client: Any, db: Any) -> None:
     from db_client.tenant_scope import TenantDatabase
     from engines.api_testing.indexes import ensure_api_testing_indexes
     from llm.tenant_orchestrator import TenantOrchestrator
@@ -118,15 +118,21 @@ def build_lifespan(client: Any, db: Any):
         except Exception as exc:  # noqa: BLE001
             logger.critical("MongoDB connection failed: %s (check MONGO_URL)", exc)
             raise SystemExit(1) from exc
-        await _bind_services(client, db)
+        await bind_services(client, db)
         await _scanner_health()
         pg_loaded = _start_postgres()
         from services.finding_triage import run_expiry_sweeper
         from services.scan_recovery import start_recovery
+        from services.scan_worker import ScanWorker, configured_workers
 
         recovery = start_recovery(db)
+        worker = ScanWorker(db, slots=slots) if (slots := configured_workers()) else None
+        if worker:
+            await worker.start()
         sweeper = asyncio.create_task(run_expiry_sweeper(db))
         yield
+        if worker:
+            await worker.stop()
         sweeper.cancel()
         recovery.cancel()
         if pg_loaded:

@@ -17,6 +17,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from utils.scanner_env import scanner_env
+
 logger = logging.getLogger(__name__)
 
 _BACKEND_ROOT = Path(__file__).resolve().parents[2]
@@ -47,7 +49,9 @@ def resolve_semgrep() -> str | None:
         if not path or not os.path.exists(path):
             continue
         try:
-            probe = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=30)  # noqa: S603
+            probe = subprocess.run(
+                [path, "--version"], capture_output=True, text=True, timeout=30, env=scanner_env()
+            )  # noqa: S603
             if probe.returncode == 0:
                 logger.info("Semgrep resolved to %s", path)
                 return path
@@ -86,7 +90,7 @@ def _gitleaks_into(repo_path: str, output_file: str) -> list[dict]:
         "json",
         "--no-git",
     ]
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)  # noqa: S603,S607
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=300, env=scanner_env())  # noqa: S603,S607
     # Exit 1 means "leaks found". It always writes a report, also when it is empty.
     if result.returncode not in (0, 1) or not os.path.exists(output_file):
         raise RuntimeError(f"Gitleaks exited {result.returncode} without a report: {result.stderr[-300:]}")
@@ -103,7 +107,7 @@ async def run_gitleaks_scan(repo_path: str) -> list[dict]:
 
 def _trivy(repo_path: str) -> list[dict]:
     cmd = ["trivy", "fs", "--format", "json", "--quiet", repo_path]
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)  # noqa: S603,S607
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=600, env=scanner_env())  # noqa: S603,S607
     if result.returncode != 0:
         raise RuntimeError(f"Trivy exited {result.returncode}: {result.stderr[:300]}")
     if not result.stdout.strip():
@@ -136,7 +140,7 @@ def parse_checkov(stdout: str) -> list[dict]:
 
 def _checkov(repo_path: str) -> list[dict]:
     cmd = ["checkov", "-d", repo_path, "-o", "json", "--quiet"]
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)  # noqa: S603,S607
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=600, env=scanner_env())  # noqa: S603,S607
     # Exit 1 = failed checks found; >1 = Checkov itself broke.
     if result.returncode not in (0, 1):
         raise RuntimeError(f"Checkov exited {result.returncode}: {result.stderr[:300]}")

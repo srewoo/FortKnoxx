@@ -53,6 +53,13 @@ def _on_path(binary: str):
     return lambda: shutil.which(binary) is not None
 
 
+async def _syft(ctx: ScanContext) -> list:
+    scanner = SyftScanner()
+    issues = await scanner.scan(ctx.repo_path)
+    ctx.cyclonedx = scanner.cyclonedx
+    return issues
+
+
 def _cls(name: str, flag: str, cls: type, timeout: int = DEFAULT_TIMEOUT_S) -> ScannerSpec:
     """Class-based scanner with ``scan(repo_path)`` and ``async is_available()``."""
     return ScannerSpec(
@@ -168,5 +175,5 @@ COMPLIANCE_SCANNERS: tuple[ScannerSpec, ...] = (
     _cls("pip_audit", "enable_pip_audit", PipAuditScanner),
     _cls("npm_audit", "enable_npm_audit", NpmAuditScanner),
     _cls("osv_scanner", "enable_osv_scanner", OSVScanner),
-    _cls("syft", "enable_syft", SyftScanner),
+    ScannerSpec("syft", "enable_syft", _syft, available=instance_available(SyftScanner)),
 )

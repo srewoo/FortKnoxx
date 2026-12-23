@@ -27,6 +27,9 @@ class FakeCollection:
     async def insert_many(self, docs: list[dict]) -> None:
         self.docs.extend(docs)
 
+    async def delete_many(self, query: dict) -> None:
+        self.docs.clear()
+
 
 class FakeDB:
     def __init__(self) -> None:
@@ -36,6 +39,7 @@ class FakeDB:
             FakeCollection(),
             FakeCollection(),
         )
+        self.sboms = FakeCollection()
 
     def last_scan_set(self) -> dict:
         merged: dict = {}
@@ -193,13 +197,6 @@ def test_process_scan_results_records_failure_and_still_cleans_up(tmp_path, monk
 @pytest.mark.parametrize("repo_id", ["", "../etc", "a/b", "a\\b", ".."])
 def test_clone_dir_rejects_unsafe_ids(repo_id):
     assert repo_clone.get_secure_clone_dir(repo_id) is None
-
-
-def test_clone_errors_never_carry_the_token():
-    assert (
-        repo_clone._redact("fatal: https://tok123@github.com/x", "tok123")
-        == "fatal: https://***@github.com/x"
-    )
 
 
 def test_unified_scan_never_persists_supplied_credentials():

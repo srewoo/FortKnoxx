@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from engines.triage.evidence_level import evidence_level
 from services.normalisation import map_to_owasp
 
 
@@ -21,6 +22,7 @@ def complete_finding(raw: dict[str, Any], scanner_name: str = "Unknown") -> dict
     line = raw.get("line_start") or 0
     return {
         **raw,
+        "evidence_level": evidence_level(raw),
         "title": title,
         "description": description,
         "category": category,

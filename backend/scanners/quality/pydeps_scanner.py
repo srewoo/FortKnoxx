@@ -3,12 +3,14 @@ Pydeps Scanner - Python dependency and architecture analysis
 Detects circular dependencies, architectural issues, and design problems
 """
 
+import asyncio
 import logging
 import os
 import subprocess
 from typing import Dict, List
 
 from scanners.problems import output_of, scan_problem
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
@@ -62,12 +64,14 @@ async def scan(repo_path: str) -> List[Dict]:
                     "--cluster",  # Group by package
                 ]
 
-                result = subprocess.run(
+                result = await asyncio.to_thread(
+                    subprocess.run,
                     cmd,
                     cwd=os.path.dirname(package_path),
                     capture_output=True,
                     text=True,
-                    timeout=120
+                    timeout=120,
+                    env=scanner_env()
                 )
 
                 output_of(result, f"pydeps ({package_name})")

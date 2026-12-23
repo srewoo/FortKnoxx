@@ -20,12 +20,14 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urljoin
 
 import httpx
 
 from engines.api_testing import canary as canary_mod
-from engines.api_testing.checks import bfla, bl_read, bl_write
-from engines.api_testing.context import ContextEngine
+from engines.api_testing.checks import account_list, bfla, bl_read, bl_write
+from engines.api_testing.checks.mass_assignment import privilege_mass_assignment_proof
+from engines.api_testing.context import ContextEngine, natural_keys
 from engines.api_testing.discovery_pass import explore
 from engines.api_testing.http import add_observer
 from engines.api_testing.identities import Identity, IdentitySession, identity_from_auth_config
@@ -54,7 +56,9 @@ def _sessions(cfg: AccessRunConfig, client: httpx.AsyncClient) -> dict[str, Iden
         "anonymous": IdentitySession(Identity("anonymous", role="anonymous"), client),
     }
     if cfg.admin_auth:
-        out["admin"] = IdentitySession(identity_from_auth_config("admin", cfg.admin_auth, role="admin"), client)
+        out["admin"] = IdentitySession(
+            identity_from_auth_config("admin", cfg.admin_auth, role="admin"), client
+        )
     return out
 
 
@@ -81,8 +85,12 @@ def _observations(results: list[ProofResult]) -> list[dict[str, str]]:
     return out
 
 
-def _build_grid(cfg: AccessRunConfig, engine: ContextEngine, sessions: dict[str, IdentitySession],
-                registry: canary_mod.CanaryRegistry | None) -> list[ProofTest]:
+def _build_grid(
+    cfg: AccessRunConfig,
+    engine: ContextEngine,
+    sessions: dict[str, IdentitySession],
+    registry: canary_mod.CanaryRegistry | None,
+) -> list[ProofTest]:
     """The fixed access grid, as ProofTests. Deterministic — not model discretion."""
     tests: list[ProofTest] = []
     users = _real_users(sessions)
@@ -96,8 +104,22 @@ def _build_grid(cfg: AccessRunConfig, engine: ContextEngine, sessions: dict[str,
     # Writes: owner is primary, attacker is secondary (both must exist).
     if {"primary", "secondary"} <= set(sessions):
         owner_id = next(iter(engine.self_values.get("primary", {""})), None)
-        tests += bl_write.write_tests(cfg.routes, cfg.base_url, sessions["primary"], sessions["secondary"], owner_id)
-        tests += bl_write.profile_update_tests(engine, cfg.routes, cfg.base_url, sessions, "primary", "secondary")
+        tests += bl_write.write_tests(
+            cfg.routes, cfg.base_url, sessions["primary"], sessions["secondary"], owner_id
+        )
+        tests += bl_write.profile_update_tests(
+            engine, cfg.routes, cfg.base_url, sessions, "primary", "secondary"
+        )
+    # Mass assignment of a privileged field, as a normal user. It creates objects, so not on production.
+    if not cfg.is_production and "primary" in sessions:
+        base = cfg.base_url.rstrip("/") + "/"
+        for coll in bl_write.writable_collections(cfg.routes):
+            tests.append(
+                privilege_mass_assignment_proof(
+                    urljoin(base, coll.lstrip("/")), creator=sessions["primary"], template=coll
+                )
+            )
+    tests += account_list.account_list_tests(engine, engine.bodies, cfg.base_url, sessions)
     return tests[:MAX_TESTS]
 
 
@@ -111,7 +133,9 @@ async def _bfla_tests(cfg: AccessRunConfig, sessions: dict[str, IdentitySession]
         return []
     tests = []
     for template in candidates:
-        test = bfla.bfla_test(template, cfg.base_url, sessions.get("admin"), user, sessions["anonymous"], catch_all)
+        test = bfla.bfla_test(
+            template, cfg.base_url, sessions.get("admin"), user, sessions["anonymous"], catch_all
+        )
         test.cell = (f"GET {template}", "other_user")
         tests.append(test)
     return tests
@@ -120,7 +144,7 @@ async def _bfla_tests(cfg: AccessRunConfig, sessions: dict[str, IdentitySession]
 async def run_access_tests(cfg: AccessRunConfig, client: httpx.AsyncClient) -> dict[str, Any]:
     """Run the full access grid; returns findings plus a summary."""
     sessions = _sessions(cfg, client)
-    engine = ContextEngine()
+    engine = ContextEngine(item_keys=natural_keys(t for _, t in cfg.routes))
 
     registry: canary_mod.CanaryRegistry | None = None
     if cfg.seed_canaries and not cfg.is_production:
@@ -130,11 +154,17 @@ async def run_access_tests(cfg: AccessRunConfig, client: httpx.AsyncClient) -> d
             await sessions[name].ensure()
             for coll in bl_write.writable_collections(cfg.routes)[:5]:
                 seeded = await canary_mod.seed(
-                    registry, sessions[name], cfg.base_url.rstrip("/") + "/" + coll.lstrip("/"))
+                    registry, sessions[name], cfg.base_url.rstrip("/") + "/" + coll.lstrip("/")
+                )
                 if seeded is not None:  # the scan owns these objects: a known cross-user read target
                     engine.add_self(name, sessions[name].identity.user_id)
-                    engine._claim(seeded.collection_url.replace(cfg.base_url.rstrip("/"), "") or coll,
-                                  seeded.rid, name, "created_by", 0.9)
+                    engine._claim(
+                        seeded.collection_url.replace(cfg.base_url.rstrip("/"), "") or coll,
+                        seeded.rid,
+                        name,
+                        "created_by",
+                        0.9,
+                    )
 
     await explore(engine, sessions, cfg.base_url, cfg.routes)
 
@@ -142,9 +172,11 @@ async def run_access_tests(cfg: AccessRunConfig, client: httpx.AsyncClient) -> d
     results: list[ProofResult] = [await run_proof(t) for t in tests]
     findings = [f for r in results if (f := r.to_finding())]
     guessable = bfla.guessable_id_findings(engine)
-    bola_collections = {f.get("file_path", "").rsplit("/{", 1)[0]
-                        for f in findings if f.get("proof_outcome") == "confirmed"
-                        and f.get("test_id", "").startswith("FK-BL")}
+    bola_collections = {
+        f.get("file_path", "").rsplit("/{", 1)[0]
+        for f in findings
+        if f.get("proof_outcome") == "confirmed" and f.get("test_id", "").startswith("FK-BL")
+    }
     for lead in guessable:
         if lead.get("collection") in bola_collections:
             lead.update(proof_outcome="confirmed", runtime_verified=True)

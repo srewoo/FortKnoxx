@@ -352,6 +352,45 @@ Secrets (LLM keys, cloud creds, kubeconfig) are read from the encrypted API-key
 store or ambient environment — never stored in `scanner_settings`. Enabling a
 scanner without its context is safe: it logs a skip and the scan continues.
 
+### Pull request checks
+
+Open a repository, choose **Pull Requests** (GitLab: **Merge Requests**) and
+switch the checks on. Add the address and secret shown there as a webhook on
+GitHub or GitLab. Every pull request is then scanned, and FortKnoxx sets a commit
+status, keeps one summary comment up to date and comments on the lines to fix.
+
+* Only problems the pull request adds can fail the check. Unknown problems in
+  older code of the changed files are listed, but never block.
+* An incomplete scan is reported as an error, not as passed.
+* A pull request can't mute its own problems: its changes to known scanner
+  settings (`.fortknoxx/ignore.yml`, `.semgrepignore`, `.npmrc` and others) are
+  undone for the scan, and comments it adds such as `nosemgrep` have no effect.
+* A person can dismiss a finding on the scan's page, which updates the check.
+  The developer role may do this; `GET /api/findings/{id}/history` shows who did.
+* The repository's Git token must be allowed to write commit statuses and
+  comments (GitHub: Commit statuses and Pull requests, write; GitLab: `api`).
+
+In a pipeline, use `apps/cli/fortknoxx.py` (only needs Python) or the ready-made
+steps in `apps/ci`. Other tools can read SARIF
+(`GET /api/scans/detail/{id}/sarif`), CycloneDX (`/api/sbom/{repo}/cyclonedx`)
+and OpenVEX (`/api/scans/detail/{id}/vex`).
+
+### Live tests of a running app
+
+Open a repository and choose **Live Testing**. Enter the address of a test
+installation, add at least two normal test users (and an administrator, if you
+have one) and start the test. It checks whether one user can reach what belongs to
+another, shows who can reach what, and lets you approve that state; later scans fail
+the release gate if more opens up.
+
+* Users can sign in through a JSON API, a login form, a fixed header or a cookie,
+  also with two-factor codes (TOTP). Their details are stored encrypted. Logins
+  through an external identity provider or with JavaScript are not supported.
+* Every finding says how it is known: **Proven** (the effect was seen), **Tested
+  live**, **Traced in code**, or a **Rule match**.
+* The test creates data. It leaves out the riskiest checks on a target marked as
+  production, and every test there needs an approval.
+
 ### Live DAST against a running app
 
 ```bash

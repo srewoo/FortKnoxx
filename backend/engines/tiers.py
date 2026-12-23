@@ -24,6 +24,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
+from utils.scanner_env import scanner_env
+
 logger = logging.getLogger(__name__)
 
 # ScannerSettings flag names that participate in the FAST tier.
@@ -98,6 +100,7 @@ def _git_diff_lines(repo_path: str, base_ref: str = "HEAD~1") -> int:
             stderr=subprocess.DEVNULL,
             text=True,
             timeout=10,
+            env=scanner_env(),
         )
     except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
         return -1

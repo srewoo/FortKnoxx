@@ -3,6 +3,7 @@ Bandit Scanner - Python Security Linter
 Free and open-source tool for finding common security issues in Python code
 """
 
+import asyncio
 import logging
 import os
 import shutil
@@ -10,6 +11,7 @@ import subprocess
 from typing import Dict, List, Optional
 
 from scanners.problems import json_of, scan_problem
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
@@ -70,11 +72,13 @@ class BanditScanner:
             ]
 
             # Bandit returns non-zero when issues found, which is expected
-            result = subprocess.run(
+            result = await asyncio.to_thread(
+                subprocess.run,
                 cmd,
                 capture_output=True,
                 text=True,
-                timeout=300
+                timeout=300,
+                env=scanner_env(),
             )
 
             # Exit 1 means issues were found.

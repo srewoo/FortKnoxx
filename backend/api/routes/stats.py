@@ -26,7 +26,7 @@ async def get_repository_stats(
 ) -> dict[str, Any]:
     try:
         latest_scan = await db.scans.find_one(
-            {"repo_id": repo_id, "status": "completed"},
+            {"repo_id": repo_id, "status": "completed", "scan_type": None},
             {"_id": 0},
             sort=[("started_at", -1)],
         )
@@ -48,7 +48,7 @@ async def get_repository_stats(
 
         scan_history = (
             await db.scans.find(
-                {"repo_id": repo_id, "status": "completed"},
+                {"repo_id": repo_id, "status": "completed", "scan_type": None},
                 {
                     "_id": 0,
                     "id": 1,

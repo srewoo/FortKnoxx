@@ -4,13 +4,15 @@ Integrates tfsec, terrascan, checkov for Terraform/CloudFormation/Kubernetes sec
 """
 
 import asyncio
-import subprocess
 import json
 import logging
-from typing import List, Dict, Optional, Any
+import subprocess
 from dataclasses import dataclass
-from pathlib import Path
 from enum import Enum
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
@@ -172,8 +174,7 @@ class IaCScanner:
         try:
             process = await asyncio.create_subprocess_exec(
                 *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=scanner_env()
             )
 
             stdout, stderr = await process.communicate()
@@ -239,8 +240,7 @@ class IaCScanner:
         try:
             process = await asyncio.create_subprocess_exec(
                 *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=scanner_env()
             )
 
             stdout, stderr = await process.communicate()
@@ -303,8 +303,7 @@ class IaCScanner:
             try:
                 process = await asyncio.create_subprocess_exec(
                     *cmd,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE
+                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=scanner_env()
                 )
 
                 stdout, stderr = await process.communicate()

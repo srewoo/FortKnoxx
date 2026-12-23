@@ -21,6 +21,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from utils.scanner_env import scanner_env
+
 logger = logging.getLogger(__name__)
 
 _TIMEOUT_S = 240
@@ -128,7 +130,7 @@ def _hidden_by_build_tags(stdout: str) -> bool:
 
 def _run(cmd: list[str], module: Path, overlay: str) -> subprocess.CompletedProcess[str]:
     env = {
-        **os.environ,
+        **scanner_env(),
         "GOFLAGS": f"{os.environ.get('GOFLAGS', '')} -overlay={overlay}".strip(),
         "GOTOOLCHAIN": "local",
         "GIT_TERMINAL_PROMPT": "0",

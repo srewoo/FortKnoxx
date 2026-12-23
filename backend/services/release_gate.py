@@ -68,6 +68,8 @@ def evaluate_gate(
                     "id": f.get("id"),
                     "title": f.get("title"),
                     "severity": _severity(f),
+                    "file_path": f.get("file_path"),
+                    "line_start": f.get("line_start"),
                     "kev": bool(f.get("kev")),
                     "triage_status": effective_status(f, now).value,
                 }

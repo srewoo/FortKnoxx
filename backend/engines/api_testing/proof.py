@@ -101,6 +101,7 @@ class ProofResult:
     reason: str
     steps: list[Step]
     attack_passes: int = 0
+    kind: str | None = None  # what the oracle saw, see Verdict.kind
 
     def to_finding_evidence(self) -> dict[str, Any]:
         return build_evidence(self.steps)
@@ -127,6 +128,7 @@ class ProofResult:
             "detected_by": "FortKnoxx Proof Protocol",
             "proof_outcome": self.outcome,
             "proof_reason": self.reason,
+            "proof_kind": self.kind,
             "runtime_verified": confirmed,
             "evidence_bundle": build_evidence(self.steps),
             **({} if confirmed else {"triage_tier": "needs_review"}),
@@ -146,14 +148,15 @@ async def run_proof(test: ProofTest) -> ProofResult:
         if control.verdict and control.verdict.passed:
             return ProofResult(test, "informational", "invalid_oracle: oracle passed on the negative control",
                                steps)
-        passes = 0
+        passes, kind = 0, None
         for _ in range(max(1, test.repeats)):
             attack = await test.attack()
             steps += attack.steps
-            passes += bool(attack.verdict and attack.verdict.passed)
+            if attack.verdict and attack.verdict.passed:
+                passes, kind = passes + 1, attack.verdict.kind
         if passes == test.repeats and test.max_outcome == "confirmed":
             return ProofResult(test, "confirmed", f"oracle passed {passes}/{test.repeats}, control failed",
-                               steps, passes)
+                               steps, passes, kind)
         if passes == test.repeats:
             return ProofResult(test, "likely", f"oracle passed {passes}/{test.repeats}; capped: {test.description}",
                                steps, passes)

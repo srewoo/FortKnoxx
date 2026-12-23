@@ -43,9 +43,10 @@ async def _target_repo(request: Request, rule: Rule, principal: Principal) -> st
         collection, object_id = "vulnerabilities", _param(request, "finding_id", "vulnerability_id")
     else:
         return _param(request, "repo_id", "asset_id")
-    doc = await _raw_db()[collection].find_one(
-        {"id": object_id, "tenant_id": principal.tenant_id}, {"_id": 0, "repo_id": 1}
-    )
+    query, wanted = {"id": object_id, "tenant_id": principal.tenant_id}, {"_id": 0, "repo_id": 1}
+    doc = await _raw_db()[collection].find_one(query, wanted)
+    if doc is None and rule.target == FINDING:
+        doc = await _raw_db().pull_request_findings.find_one(query, wanted)
     if doc is None:
         raise _NOT_FOUND
     return doc.get("repo_id")

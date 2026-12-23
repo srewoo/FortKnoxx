@@ -14,7 +14,8 @@ from api.routes import catalog as catalog_routes
 from engines.api_testing.egress import EgressPolicy
 from engines.api_testing.http import build_client
 from engines.api_testing.ledger import ATTACK_CLASSES, RequestLedger, attack_context, heuristic_template
-from services.api_catalog import build_catalog, normalise, spec_operations
+from services.api_catalog import build_catalog, normalise
+from services.api_specs import spec_operations
 from services.coverage_ledger import persist_route_coverage, route_coverage_report
 from tests.api.memdb import MemDB
 

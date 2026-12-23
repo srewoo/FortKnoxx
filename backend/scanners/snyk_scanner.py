@@ -4,19 +4,23 @@ Provides superior vulnerability database coverage
 Free tier available with 200 tests/month
 """
 
+import asyncio
 import json
 import logging
 import os
 import subprocess
+from contextvars import ContextVar
 from typing import Dict, List
 
 from scanners.problems import json_of, scan_problem
 from scanners.snyk_deps import parse_output
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
 # Store token for use across functions
-_snyk_token = None
+# Per scan: two scans can run at once, for different tenants.
+_snyk_token: ContextVar[str | None] = ContextVar("snyk_token", default=None)
 
 
 async def scan(repo_path: str, snyk_token: str = None) -> List[Dict]:
@@ -33,7 +37,6 @@ async def scan(repo_path: str, snyk_token: str = None) -> List[Dict]:
         repo_path: Path to repository
         snyk_token: Snyk API token for authentication
     """
-    global _snyk_token
     try:
         # Check if snyk is installed
         if not _is_snyk_installed():
@@ -41,7 +44,7 @@ async def scan(repo_path: str, snyk_token: str = None) -> List[Dict]:
             return []
 
         # Store token for use in scan functions
-        _snyk_token = snyk_token
+        _snyk_token.set(snyk_token)
 
         # Authenticate if token provided
         if snyk_token:
@@ -79,7 +82,8 @@ def _is_snyk_installed() -> bool:
             ["snyk", "--version"],
             capture_output=True,
             text=True,
-            timeout=10
+            timeout=10,
+            env=scanner_env()
         )
         return result.returncode == 0
     except Exception:
@@ -98,7 +102,7 @@ def _authenticate_snyk(token: str) -> bool:
     """
     try:
         # Set environment variable for Snyk authentication
-        env = os.environ.copy()
+        env = scanner_env()
         env['SNYK_TOKEN'] = token
 
         # Authenticate using snyk auth command
@@ -135,11 +139,12 @@ async def _scan_dependencies(repo_path: str) -> List[Dict]:
         ]
 
         # Prepare environment with token if available
-        env = os.environ.copy()
-        if _snyk_token:
-            env['SNYK_TOKEN'] = _snyk_token
+        env = scanner_env()
+        if token := _snyk_token.get():
+            env['SNYK_TOKEN'] = token
 
-        result = subprocess.run(
+        result = await asyncio.to_thread(
+            subprocess.run,
             cmd,
             cwd=repo_path,
             capture_output=True,
@@ -175,11 +180,12 @@ async def _scan_code(repo_path: str) -> List[Dict]:
         ]
 
         # Prepare environment with token if available
-        env = os.environ.copy()
-        if _snyk_token:
-            env['SNYK_TOKEN'] = _snyk_token
+        env = scanner_env()
+        if token := _snyk_token.get():
+            env['SNYK_TOKEN'] = token
 
-        result = subprocess.run(
+        result = await asyncio.to_thread(
+            subprocess.run,
             cmd,
             cwd=repo_path,
             capture_output=True,

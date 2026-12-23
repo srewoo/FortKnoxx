@@ -116,6 +116,28 @@ def test_should_back_off_after_5xx_spike_and_recover():
     assert policy._penalty["app.example.com"] == 0.0  # recovered after successes
 
 
+def test_plain_500s_slow_a_scan_down_only_a_little():
+    """Some apps answer every unknown path with a 500; the scan must still finish."""
+    policy = _policy(rate_per_s=1000, burst=1000)
+    _run(policy, lambda r: httpx.Response(500), [f"https://app.example.com/{i}" for i in range(100)])
+    assert policy.stats["backoffs"] > 0
+    assert policy._penalty["app.example.com"] <= 0.2
+
+
+def test_a_path_that_worked_and_now_fails_counts_as_overload():
+    """Many apps answer 500, not 503, when their database can't keep up."""
+    policy = _policy(rate_per_s=1000, burst=1000)
+    statuses = iter([200] + [500] * 30)
+    _run(policy, lambda r: httpx.Response(next(statuses)), ["https://app.example.com/orders"] * 31)
+    assert policy._penalty["app.example.com"] == policy.max_backoff_s
+
+
+def test_overload_answers_keep_raising_the_pause():
+    policy = _policy(rate_per_s=1000, burst=1000)
+    _run(policy, lambda r: httpx.Response(429), [f"https://app.example.com/{i}" for i in range(30)])
+    assert policy._penalty["app.example.com"] == policy.max_backoff_s
+
+
 def test_should_never_carry_one_responses_cookies_into_the_next_request():
     """Guard for _NoPersistCookies: a Set-Cookie for user A must not reach user B."""
     seen = _run(_policy(), lambda r: httpx.Response(200, headers={"Set-Cookie": "sid=userA"}),

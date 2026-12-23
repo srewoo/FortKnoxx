@@ -17,6 +17,8 @@ import os
 import shutil
 from typing import Dict, List
 
+from utils.scanner_env import scanner_env
+
 logger = logging.getLogger(__name__)
 
 
@@ -43,6 +45,7 @@ class OSVScanner:
                 *cmd,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
+                env=scanner_env(),
             )
             stdout, stderr = await proc.communicate()
         except OSError as exc:

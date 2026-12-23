@@ -8,12 +8,14 @@ and gracefully returns ``[]`` when the binary is missing, the repo has
 no Ruby sources, or anything goes wrong.
 """
 
+import asyncio
 import logging
 import os
 import subprocess
 from typing import Dict, List
 
 from scanners.problems import json_of, scan_problem
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
@@ -51,11 +53,13 @@ async def scan(repo_path: str) -> List[Dict]:
             repo_path,
         ]
 
-        result = subprocess.run(
+        result = await asyncio.to_thread(
+            subprocess.run,
             cmd,
             capture_output=True,
             text=True,
             timeout=300,
+            env=scanner_env(),
         )
 
         data = json_of(result, "Brakeman") or {}
@@ -104,6 +108,7 @@ def _is_brakeman_installed() -> bool:
             capture_output=True,
             text=True,
             timeout=10,
+            env=scanner_env(),
         )
         return result.returncode == 0
     except Exception:

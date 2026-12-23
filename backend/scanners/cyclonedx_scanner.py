@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Dict, List
 
 from scanners.problems import scan_problem
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +57,7 @@ class CycloneDXScanner:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=repo_path,
+                env=scanner_env(),
             )
             stdout, stderr = await proc.communicate()
             if proc.returncode != 0 or not stdout:

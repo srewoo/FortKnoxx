@@ -12,7 +12,7 @@ export default function ScanCard({ deleteScan, navigate, scan }) {
           <div className="flex-1">
             <div className="flex items-center gap-3 mb-2">
               <Activity className="h-5 w-5" />
-              <span className="font-semibold">Scan ID: {scan.id.slice(0, 8)}</span>
+              <span className="font-semibold">{scan.scan_type === "dast" ? "Live test" : "Scan"} {scan.id.slice(0, 8)}</span>
               <Badge variant={scan.status === "completed" ? "default" : ["running", "queued", "normalizing"].includes(scan.status) ? "outline" : "secondary"} data-testid={`scan-status-${scan.id}`}>
                 {["running", "queued", "normalizing"].includes(scan.status) && <Clock className="h-3 w-3 mr-1 animate-spin" />}
                 {scan.status}
@@ -42,6 +42,7 @@ export default function ScanCard({ deleteScan, navigate, scan }) {
                 })}
               </div>
             )}
+            {scan.error_message && <p className="text-sm text-destructive" data-testid={`scan-error-${scan.id}`}>{scan.error_message}</p>}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-4">
               <div>
                 <div className="text-sm text-muted-foreground">Total Issues</div>

@@ -3,6 +3,7 @@ CodeQL Scanner Integration
 Advanced semantic code analysis using GitHub's CodeQL
 """
 
+import asyncio
 import json
 import logging
 import os
@@ -12,6 +13,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from scanners.problems import scan_problem
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
@@ -132,11 +134,10 @@ class CodeQLScanner:
         ]
 
         try:
-            result = subprocess.run(
+            result = await asyncio.to_thread(subprocess.run,
                 cmd,
-                capture_output=True,
-                text=True,
-                timeout=600  # 10 minutes
+                capture_output=True, text=True,
+                timeout=600, env=scanner_env()  # 10 minutes
             )
 
             if result.returncode == 0:
@@ -171,11 +172,10 @@ class CodeQLScanner:
         ]
 
         try:
-            result = subprocess.run(
+            result = await asyncio.to_thread(subprocess.run,
                 cmd,
-                capture_output=True,
-                text=True,
-                timeout=600
+                capture_output=True, text=True,
+                timeout=600, env=scanner_env()
             )
 
             if result.returncode == 0:

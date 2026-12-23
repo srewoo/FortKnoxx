@@ -15,6 +15,7 @@ import shutil
 import subprocess
 
 from scanners import njsscan_engine
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
@@ -121,6 +122,7 @@ def _is_njsscan_installed() -> bool:
             capture_output=True,
             text=True,
             timeout=10,
+            env=scanner_env(),
         )
         return result.returncode == 0
     except Exception:

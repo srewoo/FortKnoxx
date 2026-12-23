@@ -14,6 +14,7 @@ from urllib.parse import urljoin
 from engines.api_testing.context import ContextEngine, collection_of
 from engines.api_testing.identities import Exchange, IdentitySession
 from engines.api_testing.ledger import attack_context
+from engines.api_testing.safe_get import is_safe_to_open
 
 _ID_CLAIMS = ("sub", "id", "user_id", "userId", "uid", "email")
 MAX_DISCOVERY_REQUESTS = 300
@@ -42,7 +43,7 @@ async def explore(engine: ContextEngine, sessions: dict[str, IdentitySession], b
     for name, session in users.items():
         await session.ensure()
         engine.add_self(name, session.identity.user_id, *jwt_self_values(session))
-    flat = sorted({t for m, t in routes if m in ("GET", "ANY") and "{" not in t},
+    flat = sorted({t for m, t in routes if m in ("GET", "ANY") and "{" not in t and is_safe_to_open(t)},
                   key=lambda t: (not engine_self_like(t), t))
     with attack_context("discovery"):
         for template in flat:
@@ -65,7 +66,8 @@ def engine_self_like(template: str) -> bool:
 
 async def _visit_owned_items(engine: ContextEngine, users: dict[str, IdentitySession], base: str,
                              routes: list[tuple[str, str]], budget: int) -> int:
-    items = sorted({t for m, t in routes if m in ("GET", "ANY") and t.count("{") == 1 and t.rstrip("/").endswith("}")})
+    items = sorted({t for m, t in routes if m in ("GET", "ANY") and t.count("{") == 1 and t.rstrip("/").endswith("}")
+                    and is_safe_to_open(t)})
     sent = 0
     for template in items:
         collection = collection_of(template)

@@ -7,6 +7,7 @@ from typing import Any
 
 from engines.triage.advisories import is_dependency
 from engines.triage.placeholder_secrets import is_secret_finding
+from services.finding_store import COLLECTIONS
 from services.finding_triage import TriageStatus as T
 
 _CARRIED = (
@@ -41,7 +42,10 @@ async def load_decisions(db: Any, repo_id: str | None = None) -> list[dict[str, 
     query: dict[str, Any] = {"triage_updated_at": {"$exists": True}, "fingerprint": {"$exists": True}}
     if repo_id:
         query["repo_id"] = repo_id
-    rows = await db.vulnerabilities.find(query, _FIELDS).sort("triage_updated_at", -1).to_list(_MAX_DECISIONS)
+    rows: list[dict[str, Any]] = []
+    for name in COLLECTIONS:
+        rows += await db[name].find(query, _FIELDS).sort("triage_updated_at", -1).to_list(_MAX_DECISIONS)
+    rows.sort(key=lambda row: str(row["triage_updated_at"]), reverse=True)
     latest: dict[str, dict[str, Any]] = {}
     for row in rows:
         latest.setdefault(row["fingerprint"], row)

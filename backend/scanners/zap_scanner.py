@@ -10,6 +10,7 @@ import subprocess
 from typing import Dict, List
 
 from scanners.problems import scan_problem
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
@@ -258,7 +259,8 @@ def _is_zap_installed() -> bool:
             ["which", "zap-baseline.py"],
             capture_output=True,
             text=True,
-            timeout=10
+            timeout=10,
+            env=scanner_env()
         )
         if result.returncode == 0:
             return True
@@ -268,7 +270,8 @@ def _is_zap_installed() -> bool:
             ["which", "zaproxy"],
             capture_output=True,
             text=True,
-            timeout=10
+            timeout=10,
+            env=scanner_env()
         )
         return result.returncode == 0
     except Exception:

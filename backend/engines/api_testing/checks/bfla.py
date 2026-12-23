@@ -19,6 +19,7 @@ from engines.api_testing.actions import act
 from engines.api_testing.context import ContextEngine, _json
 from engines.api_testing.identities import IdentitySession
 from engines.api_testing.proof import ProofTest, Run, Verdict, is_real_success
+from engines.api_testing.safe_get import is_safe_to_open
 
 ADMINISH = re.compile(r"(?:^|/|_|-)(?:admin|administration|manage(?:ment)?|internal|staff|ops|debug|metrics)"
                       r"(?:$|/|_|-)", re.IGNORECASE)
@@ -34,7 +35,7 @@ def _shape(text: str) -> tuple[str, ...] | None:
 def candidate_routes(routes: list[tuple[str, str]], guards: dict[tuple[str, str], list[str]]) -> list[str]:
     out = set()
     for method, template in routes:
-        if method not in ("GET", "ANY") or "{" in template:
+        if method not in ("GET", "ANY") or "{" in template or not is_safe_to_open(template):
             continue
         if ADMINISH.search(template) or any("admin" in g.lower() or "role" in g.lower()
                                             for g in guards.get((method, template), [])):

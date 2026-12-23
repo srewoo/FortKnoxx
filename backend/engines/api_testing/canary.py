@@ -96,7 +96,7 @@ class CanaryRegistry:
                                                        "may be a shared listing by design."),
                 "file_path": hit["path"], "url": hit["path"], "line_start": 1, "line_end": 1,
                 "detected_by": "FortKnoxx Canary", "runtime_verified": confirmed,
-                "proof_outcome": "confirmed" if confirmed else "likely",
+                "proof_outcome": "confirmed" if confirmed else "likely", "proof_kind": "marker",
                 "evidence_bundle": hit["evidence"],
                 **({} if confirmed else {"triage_tier": "needs_review"}),
             })

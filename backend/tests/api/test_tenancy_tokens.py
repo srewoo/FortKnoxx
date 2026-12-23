@@ -160,48 +160,61 @@ def test_autofix_uses_its_own_checkout_and_no_caller_path(client, db, monkeypatc
     assert not checkout.exists()  # removed even though the fix failed
 
 
-def test_background_scans_keep_the_callers_tenant(client, db, monkeypatch):
-    """Settings and provider keys follow the current caller, also after the response is sent."""
-    from api.routes import scan_start
+def _run_queued(db):
+    from services import scan_jobs, scan_queue
+
+    async def run():
+        while scan := await scan_queue.claim(db, "test:1"):
+            await scan_jobs.run_job(db, scan)
+
+    asyncio.run(run())
+
+
+def test_queued_scans_run_as_the_callers_tenant(client, db, monkeypatch):
+    """Settings and provider keys follow the tenant that asked for the scan."""
     from auth.principal import current_tenant
+    from services import scan_jobs
 
     seen = []
 
     async def clone(*_):
         return "/nonexistent"
 
+    async def commit(_path):
+        return "c" * 40
+
     async def scan(scoped, repo_id, scan_id, path, **_):
-        await asyncio.sleep(0)
-        await scoped.scans.update_one({"id": scan_id}, {"$set": {"status": "running"}})
+        await scoped.scans.update_one({"id": scan_id}, {"$set": {"status": "completed"}})
         seen.append((current_tenant(), await scoped.repositories.find_one({"id": "repo-3"})))
 
-    monkeypatch.setattr(scan_start, "clone_repository", clone)
-    monkeypatch.setattr(scan_start, "process_scan_with_timeout", scan)
+    monkeypatch.setattr(scan_jobs, "clone_repository", clone)
+    monkeypatch.setattr(scan_jobs, "head_commit", commit)
+    monkeypatch.setattr(scan_jobs, "process_scan_with_timeout", scan)
     for tenant, repo in (("acme", "repo-1"), ("globex", "repo-3")):
         dev = _issue(db, tenant, UserRole.DEVELOPER, repos=[repo])
         assert client.post(f"/api/scans/{repo}", headers=dev).status_code == 200
+        _run_queued(db)
     assert [t for t, _ in seen] == ["acme", "globex"]
-    assert seen[0][1] is None  # acme's background job cannot read globex's repository
-    assert {(d["tenant_id"], d["status"]) for d in db.scans.docs if d["status"] == "running"} == {
-        ("acme", "running"),
-        ("globex", "running"),
-    }
+    assert seen[0][1] is None  # acme's scan cannot read globex's repository
 
 
 def test_scans_use_only_their_own_tenants_saved_git_token(client, db, monkeypatch):
-    from api.routes import scan_start
+    from services import scan_jobs
+    from services.scan_pipeline import CloneError
 
     used = []
 
     async def clone(_url, token, *_):
         used.append(token)
+        raise CloneError("stop here")
 
-    monkeypatch.setattr(scan_start, "clone_repository", clone)
+    monkeypatch.setattr(scan_jobs, "clone_repository", clone)
     for repo in db.repositories.docs:
         repo.update(access_token=None, added_via="git_integration")
     saved = {"provider": "github", "name": "GitHub", "is_connected": True}
     db.git_integrations.docs.append({**saved, "tenant_id": "acme", "access_token": "acme-token"})
     for tenant, repo in (("globex", "repo-3"), ("acme", "repo-1")):
         dev = _issue(db, tenant, UserRole.DEVELOPER, repos=[repo])
-        assert client.post(f"/api/scans/{repo}", headers=dev).status_code == 502
+        assert client.post(f"/api/scans/{repo}", headers=dev).status_code == 200
+        _run_queued(db)
     assert used == [None, "acme-token"]

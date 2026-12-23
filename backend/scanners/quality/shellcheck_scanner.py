@@ -18,6 +18,7 @@ import subprocess
 from pathlib import Path
 
 from scanners.problems import cap, json_of, scan_problem
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
@@ -142,7 +143,8 @@ class ShellCheckScanner:
                 cmd,
                 capture_output=True,
                 text=True,
-                timeout=60
+                timeout=60,
+                env=scanner_env()
             )
 
             return self._parse_results(json_of(result, "ShellCheck", ok=(0, 1)) or {}, repo_path)

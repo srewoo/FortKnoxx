@@ -1,10 +1,12 @@
 import { useEffect } from "react";
+import LiveTesting from "./LiveSection";
 import { Ai, Pipelines, Privacy, Scanners, Troubleshooting } from "./SetupSections";
 import { FirstScan, Results } from "./UsingSections";
 
 const CONTENTS = [
   ["first-scan", "Run your first scan"],
   ["results", "Read the results"],
+  ["live-testing", "Test a running application"],
   ["scanners", "Scanners"],
   ["ai", "AI features"],
   ["privacy", "What leaves your server"],
@@ -37,6 +39,7 @@ export default function Help() {
         <div>
           <FirstScan />
           <Results />
+          <LiveTesting />
           <Scanners />
           <Ai />
           <Privacy />

@@ -62,7 +62,7 @@ class GuardedTransport(httpx.AsyncBaseTransport):
                 request.extensions = {**request.extensions, "sni_hostname": host}
             request.url = request.url.copy_with(host=address)
         response = await self.inner.handle_async_request(request)
-        self.policy.after_response(host, response.status_code)
+        self.policy.after_response(host, response.status_code, f"{method} {path}")
         if self.ledger is not None:  # task 2.3: the ledger records what was actually sent
             self.ledger.record(method, path, response.status_code)
         if self.observers:

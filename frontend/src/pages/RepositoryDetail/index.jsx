@@ -5,6 +5,8 @@ import { API } from "@/lib/api";
 import { getErrorMessage } from "@/lib/errors";
 import axios from "axios";
 import { toast } from "sonner";
+import LiveTestingTab from "./LiveTesting";
+import PullRequestsTab from "./PullRequestsTab";
 import RepositoryHeader from "./RepositoryHeader";
 import RepositoryStats from "./RepositoryStats";
 import ScanHistoryTab from "./ScanHistoryTab";
@@ -114,12 +116,20 @@ const RepositoryDetail = () => {
       <RepositoryStats stats={stats} />
 
       <Tabs defaultValue="scans" className="w-full">
-        <TabsList className="grid w-full grid-cols-2">
+        <TabsList className="grid w-full grid-cols-2 h-auto md:grid-cols-4">
           <TabsTrigger value="scans" data-testid="scans-tab">Scan History</TabsTrigger>
+          <TabsTrigger value="pull-requests" data-testid="pull-requests-tab">
+            {repository.provider === "gitlab" ? "Merge Requests" : "Pull Requests"}
+          </TabsTrigger>
+          <TabsTrigger value="live-testing" data-testid="live-testing-tab">Live Testing</TabsTrigger>
           <TabsTrigger value="analysis" data-testid="analysis-tab">Security Analysis</TabsTrigger>
         </TabsList>
 
         <ScanHistoryTab deleteScan={deleteScan} navigate={navigate} scans={scans} />
+
+        <PullRequestsTab provider={repository.provider} repoId={repoId} />
+
+        <LiveTestingTab repoId={repoId} />
 
         <SecurityAnalysisTab stats={stats} />
       </Tabs>

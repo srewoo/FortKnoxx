@@ -3,12 +3,14 @@ Gosec Scanner - Go Security Checker
 Inspects Go source code for security problems
 """
 
+import asyncio
 import json
 import logging
 import os
 import subprocess
 
 from scanners.problems import scan_problem
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
@@ -45,12 +47,14 @@ async def scan(repo_path: str) -> list[dict]:
             "./..."
         ]
 
-        result = subprocess.run(
+        result = await asyncio.to_thread(
+            subprocess.run,
             cmd,
             cwd=repo_path,
             capture_output=True,
             text=True,
-            timeout=300
+            timeout=300,
+            env=scanner_env()
         )
 
         # Exit 1 means issues found. No JSON plus stderr is a crash (e.g. gosec built
@@ -107,7 +111,8 @@ def _is_gosec_installed() -> bool:
             ["gosec", "--version"],
             capture_output=True,
             text=True,
-            timeout=10
+            timeout=10,
+            env=scanner_env()
         )
         return result.returncode == 0
     except Exception:

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from scanners.problems import json_of, scan_problem
+from utils.scanner_env import cloud_env
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +48,7 @@ class KubeHunterScanner:
                     *cmd,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
+                    env=cloud_env(),
                 )
                 stdout, stderr = await proc.communicate()
                 report_path.write_bytes(stdout)

@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Dict, List
 
 from scanners.problems import json_of, scan_problem
+from utils.scanner_env import scanner_env
 
 logger = logging.getLogger(__name__)
 
@@ -178,7 +179,8 @@ class HadolintScanner:
                 cmd,
                 capture_output=True,
                 text=True,
-                timeout=60
+                timeout=60,
+                env=scanner_env()
             )
 
             return self._parse_results(json_of(result, "Hadolint", ok=(0, 1)) or [], repo_path)

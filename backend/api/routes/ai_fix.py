@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from api import deps
 from api.schemas import AIFixRequest
+from services.finding_store import locate
 from services.result_safety import lint_llm_code
 
 router = APIRouter(tags=["ai"])
@@ -30,9 +31,10 @@ async def get_ai_fix_recommendation(
     db=Depends(deps.get_db),
     settings_manager=Depends(deps.get_settings_manager),
 ):
-    vuln = await db.vulnerabilities.find_one({"id": request.vulnerability_id}, {"_id": 0})
-    if not vuln:
+    located = await locate(db, {"id": request.vulnerability_id})
+    if not located:
         raise HTTPException(status_code=404, detail="Vulnerability not found")
+    vuln = located[1]
     orchestrator = _orchestrator(db, settings_manager)
     # Unknown or legacy model ids are migrated to the provider's current default.
     model = request.model or orchestrator.get_default_model(request.provider)

@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 from typing import Any, Protocol
 
-SECRET_FIELDS = frozenset({"password", "value", "token", "cookie", "client_secret", "api_key"})
+SECRET_FIELDS = frozenset({"password", "value", "token", "cookie", "client_secret", "api_key", "totp_secret"})
 _PREFIX = "fernet:v1:"
 
 

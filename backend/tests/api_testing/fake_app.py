@@ -39,7 +39,12 @@ class FakeApp:
             owner = str(body.get("UserId")) if "mass_assignment" in self.flaws and body.get("UserId") else user
             nid = str(self.next_id)
             self.next_id += 1
-            self.notes[nid] = {**body, "id": nid, "UserId": owner}
+            # A safe app stores only fields it owns; a client "role" is never persisted
+            # unless "privilege_mass_assignment" is in the flaws.
+            stored = {k: body[k] for k in ("comment", "title", "text") if k in body}
+            if "privilege_mass_assignment" in self.flaws and body.get("role"):
+                stored["role"] = body["role"]
+            self.notes[nid] = {**stored, "id": nid, "UserId": owner, "role": stored.get("role", "user")}
             return httpx.Response(201, json={"data": self.notes[nid]})
         if item:
             return self._item(request, user, item.group(1))
