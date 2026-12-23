@@ -14,8 +14,9 @@ _CONCRETE_ID = re.compile(r"^(?:\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{4,}|[0-9a-
 _BL = re.compile(r"FK-BL0*(\d+)", re.I)
 
 
-_SAMPLE_DIRS = frozenset({"static", "assets", "public", "docs", "doc", "example", "examples", "sample", "samples",
-                          "snippets", "fixtures", "templates", "codefixes"})
+# Not "public", "static" or "templates": frameworks keep running code there (Laravel's public/index.php).
+_SAMPLE_DIRS = frozenset({"docs", "doc", "example", "examples", "sample", "samples", "snippets", "fixtures",
+                          "codefixes"})
 
 
 def is_sample_file(path: str) -> bool:

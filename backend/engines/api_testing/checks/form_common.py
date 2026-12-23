@@ -13,28 +13,28 @@ from engines.api_testing.evidence import Step
 from engines.api_testing.html_forms import CSRF_NAME, Field, Form, parse_page
 from engines.api_testing.identities import IdentitySession
 from engines.api_testing.proof import ProofTest, Verdict, is_real_success
+from engines.api_testing.safe_get import ACCOUNT_FIELD as _ACCOUNT_FIELD
+from engines.api_testing.safe_get import HAS_SIDE_EFFECT as _SIDE_EFFECT
 
 _MARKER_LENGTH = 12
-# Changing these could lock the test user out.
-_ACCOUNT_FIELD = re.compile(r"user.?name|login|e?mail|phone|mobile|passw|pwd|role|otp|token", re.IGNORECASE)
-# Submitting these does something outside the record: moves money, writes to people, ends the session.
-_SIDE_EFFECT = re.compile(
-    r"pay|transfer|invite|send|message|contact|checkout|order|purchase|subscri|log.?in|log.?out"
-    r"|sign.?(?:in|up|out)|regist|reset|passw|card|cvv|iban|amount",
-    re.IGNORECASE,
-)
 
 
 def new_marker() -> str:
     return f"fkx-{secrets.token_hex(4)}"
 
 
+_SECRET = re.compile(r"passw|pwd|otp|secret", re.IGNORECASE)
+
+
 def harmless(form: Form) -> bool:
-    # A blank password/account field is left blank, so its name alone does not make the form risky;
-    # a filled one would resubmit a secret, and action words in the path, label or other fields still count.
-    names = [f.name for f in form.fields if f.value or not _ACCOUNT_FIELD.search(f.name)]
-    words = " ".join([form.path, form.label, *names])
-    return form.submits <= 1 and not _SIDE_EFFECT.search(words) and all(f.kind != "file" for f in form.fields)
+    # Account fields (e-mail, role, a blank password) are sent back as they are and never chosen for the edit, so
+    # their names say nothing about the form. A filled-in secret is different: it would be submitted again.
+    names = [f.name for f in form.fields if not _ACCOUNT_FIELD.search(f.name)]
+    resends_secret = any(_SECRET.search(f.name) and f.value for f in form.fields)
+    acts = _SIDE_EFFECT.search(" ".join([form.path, form.label, *names]))
+    return (
+        form.submits <= 1 and not acts and not resends_secret and all(f.kind != "file" for f in form.fields)
+    )
 
 
 def writable(field: Field) -> bool:

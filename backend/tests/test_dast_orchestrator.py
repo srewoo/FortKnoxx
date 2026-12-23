@@ -26,6 +26,9 @@ class _MemCol:
 
         return _Cursor()
 
+    async def find_one(self, query=None, projection=None):
+        return next((dict(d) for d in self.docs if all(d.get(k) == v for k, v in (query or {}).items())), None)
+
     async def insert_many(self, docs):
         self.docs.extend(dict(d) for d in docs)
 
@@ -114,7 +117,7 @@ async def test_dast_orchestrator_passes_auth_zap_and_schemathesis(monkeypatch):
                                               "reached_2xx": 1, "ratio": 0.5}},
             }
 
-    db = SimpleNamespace(scans=_MemCol(), vulnerabilities=_MemCol(), webhooks=_MemCol())
+    db = SimpleNamespace(scans=_MemCol(), vulnerabilities=_MemCol(), webhooks=_MemCol(), repositories=_MemCol())
     db.scans.docs.append({"id": "scan-auth", "repo_id": "repo-1", "status": "queued"})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
@@ -207,7 +210,7 @@ async def test_run_dast_scan_invokes_nosql_jwt_and_write_probes(monkeypatch):
     def handler(request):
         return httpx.Response(200, text="home")
 
-    db = SimpleNamespace(scans=_MemCol(), vulnerabilities=_MemCol(), webhooks=_MemCol())
+    db = SimpleNamespace(scans=_MemCol(), vulnerabilities=_MemCol(), webhooks=_MemCol(), repositories=_MemCol())
     db.scans.docs.append({"id": "s-probes", "repo_id": "r1", "status": "queued"})
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         await run_dast_scan(
@@ -251,7 +254,7 @@ async def test_graphql_proof_suite_is_experimental(monkeypatch, flag, runs):
             return httpx.Response(200, json={"data": {"__typename": "Query"}})
         return httpx.Response(200, text="<html>app</html>")
 
-    db = SimpleNamespace(scans=_MemCol(), vulnerabilities=_MemCol(), webhooks=_MemCol())
+    db = SimpleNamespace(scans=_MemCol(), vulnerabilities=_MemCol(), webhooks=_MemCol(), repositories=_MemCol())
     db.scans.docs.append({"id": "g1", "repo_id": "r", "status": "queued"})
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         await run_dast_scan(db, scan_id="g1", repo_id="r", target_url="https://staging.example.com",

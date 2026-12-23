@@ -92,6 +92,11 @@ async def protected_candidates(db: Any, repo_id: str, found: list[str], limit: i
     return list(dict.fromkeys([*found, *safe]))[:limit]
 
 
+async def is_production(db: Any, repo_id: str) -> bool:
+    repo = await db.repositories.find_one({"id": repo_id}, {"_id": 0}) or {}
+    return str(repo.get("target_environment") or "").lower() == "production"
+
+
 def run_status(scanner: Any) -> dict[str, str]:
     """Ledger fields for a scanner that records ``last_status`` ("completed", "skipped: why", "failed: why")."""
     status, _, reason = str(getattr(scanner, "last_status", "completed")).partition(": ")

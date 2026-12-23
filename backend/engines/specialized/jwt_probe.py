@@ -235,12 +235,18 @@ class JwtProbe:
         key = crack_hs256(token)
         if key:
             forged = forge_hs256(token, key, escalate={"role": "admin", "isAdmin": True})
-            resp = await self._req(client, url, forged) if forged else None
-            accepted = resp is not None and resp.status_code == 200
+            accepted = False
+            for target in targets if forged else []:
+                resp = await self._req(client, target, forged)
+                if resp is not None and resp.status_code == 200:
+                    accepted, url = True, target
+                    break
+            # The secret itself stays out of the finding: findings travel to reports, comments and other tools.
+            shown = f"{len(key)} characters, in the built-in list of common placeholder secrets"
             out.append(_finding(
                 url, "Weak Signing Key", "CWE-326",
-                f"The JWT HS256 signature is signed with a brute-forceable secret ('{key}'); an attacker can "
+                f"The JWT HS256 signature is signed with a guessable secret ({shown}); an attacker can "
                 f"mint arbitrary tokens. A re-signed admin token was {'accepted' if accepted else 'minted'} "
-                f"against {url}.",
-                f"HS256 key='{key}'"))
+                f"against {url}. Replace the secret with a long random value.",
+                f"HS256 secret guessed ({shown})"))
         return out

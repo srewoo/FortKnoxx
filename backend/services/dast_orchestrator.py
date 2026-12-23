@@ -19,6 +19,7 @@ from engines.api_testing.request_seeds import request_seeds
 from engines.api_testing.safe_get import is_safe_to_open
 from engines.api_testing.scan_access import run_graphql_suite
 from engines.api_testing.scan_support import (  # noqa: F401 — schemathesis_identities re-exported
+    is_production,
     new_request_ledger,
     protected_candidates,
     record_route_coverage,
@@ -593,15 +594,16 @@ async def run_dast_scan(
 
             zap = zap_scanner or ZAPDastScanner()
             spec = openapi_url or (discovery["openapi_urls"][0] if discovery["openapi_urls"] else None)
-            spec = spec or spec_file(repo_path)  # not served by the application: use the repository's own
-            zap_mode = "baseline" if profile in {"passive", "safe"} else "full"
+            zap_mode, is_prod = "baseline" if profile in {"passive", "safe"} else "full", await is_production(db, repo_id)
+            # The repository's own description when the application serves none: ZAP requests every operation in it.
+            spec = spec or (spec_file(repo_path) if zap_mode == "full" and not is_prod else None)
             zap_findings = await zap.scan_target(
                 target_url,
                 scan_type=zap_mode,
                 api_spec_path=spec,
                 auth_config=auth_config,
                 seed_urls=_seed_urls(target_url, harvested),
-                seed_requests=request_seeds(target_url, repo_path, writes=zap_mode == "full"),
+                seed_requests=request_seeds(target_url, repo_path, writes=zap_mode == "full" and not is_prod),
                 enable_dom_xss=enable_dom_xss,
                 enable_beta_rules=enable_dom_xss or enable_nosql,
             )

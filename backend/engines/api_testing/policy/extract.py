@@ -62,6 +62,11 @@ class _Locator:
         return []
 
 
+def handler_locator(repo_path: str) -> _Locator:
+    """For other modules that need a route's handler source."""
+    return _Locator(RepoFiles(repo_path))
+
+
 def _guard_evidence(route: Route, sig: Signals) -> None:
     for g in route.guards:
         if PUBLIC.search(g):

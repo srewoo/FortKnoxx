@@ -28,11 +28,14 @@ class FormApp:
         ignores_id: bool = False,
         frozen_after: int | None = None,
         delete_links: bool = False,
+        open_edit: bool = False,
     ) -> None:
         self.checks_owner, self.shared, self.ignores_id = checks_owner, shared, ignores_id
         self.frozen_after = frozen_after  # refuse every profile edit after this many
         self.delete_links = delete_links  # Rails style: a link that the page's script submits
+        self.open_edit = open_edit  # any signed-in user may open (and so, by design, edit) any note
         self.bios = {"2": "likes tea", "3": "likes coffee"}
+        self.cities = {"2": "Oslo", "3": "Pune"}
         self.notes = {"17": ("2", "milk & bread"), "18": ("3", "call bank")}
         self.next_id, self.posts, self.edits = 19, [], 0
 
@@ -61,7 +64,8 @@ class FormApp:
             bio = self.bios["2" if self.shared else who]
             return (
                 f'<form method="post" action="/profile/{who}">{token}<input name="username" value="u{who}">'
-                f'<textarea name="bio">{escape(bio)}</textarea><button>Save</button></form>'
+                f'<textarea name="bio">{escape(bio)}</textarea><input name="city" value="{self.cities[who]}">'
+                "<button>Save</button></form>"
             )
         if parts == ["notes"] and self.delete_links:
             rows = "".join(
@@ -81,7 +85,7 @@ class FormApp:
             )
             return f'<form method="post" action="/notes">{token}<input name="text"><button>Add</button></form>{rows}'
         note = self.notes.get(parts[1]) if parts[0] == "notes" and len(parts) == 3 else None
-        if note is None or (note[0] != who and not self.shared):
+        if note is None or (note[0] != who and not self.shared and not self.open_edit):
             return None
         return (
             f'<form method="post">{token}<input name="text" value="{escape(note[1])}"><input type="submit" '
@@ -98,6 +102,7 @@ class FormApp:
             if self.checks_owner and target != who:
                 return httpx.Response(403, html="<p>no</p>")
             self.bios["2" if self.shared else target] = data["bio"]
+            self.cities[target] = data["city"]
             return done
         if parts == ["notes"]:
             self.notes[str(self.next_id)] = (who, data["text"])

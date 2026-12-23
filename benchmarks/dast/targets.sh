@@ -25,7 +25,9 @@ up() {
             docker run --rm -v fkx-bench-work:/w alpine chown 1000:1000 /w
             token="$(openssl rand -hex 24)"  # throwaway: kept only as a label on this container
             sock_gid="$(docker run --rm -v /var/run/docker.sock:/s alpine stat -c %g /s)"
-            docker run -d --rm --name fkx-bench-broker --network "$NET" --label "fkx.token=$token" \
+            # On its own network: the apps under test are exploitable by design and must not reach it.
+            docker network create fkx-bench-ctl >/dev/null 2>&1 || docker network inspect fkx-bench-ctl >/dev/null
+            docker run -d --rm --name fkx-bench-broker --network fkx-bench-ctl --label "fkx.token=$token" \
                 --read-only --cap-drop=ALL --security-opt=no-new-privileges:true --tmpfs /tmp \
                 --group-add 1000 --group-add "$sock_gid" \
                 -e BROKER_TOKEN_HASHES="$(printf %s "$token" | shasum -a 256 | cut -d' ' -f1)" \
@@ -49,7 +51,7 @@ up() {
 down() {
     case "$1" in
         mongo) docker rm -f fkx-bench-mongo ;;
-        broker) docker rm -f fkx-bench-broker; docker volume rm fkx-bench-work ;;
+        broker) docker rm -f fkx-bench-broker; docker volume rm fkx-bench-work; docker network rm fkx-bench-ctl ;;
         juice_shop) docker rm -f fkx-juice ;;
         vampi) docker rm -f fkx-vampi ;;
         nodegoat) docker rm -f fkx-nodegoat fkx-nodegoat-db ;;

@@ -53,3 +53,21 @@ def test_should_hand_the_requests_to_zap():
     )
     (job,) = (j for j in plan["jobs"] if j["type"] == "requestor")
     assert job["requests"] == [seed]
+
+
+RISKY = """
+const express = require('express')
+const app = express()
+app.put('/api/users/:id', (req, res) => { save(req.body.email, req.body.role) })
+app.post('/api/users/:id/password', (req, res) => { set(req.body.newPassword) })
+app.post('/api/withdraw', (req, res) => { move(req.body.amount, req.body.iban) })
+app.post('/api/profile', (req, res) => { save(req.body.email) })
+app.post('/api/notes', (req, res) => { add(req.body.text) })
+app.post('/api/login', (req, res) => { check(req.body.email, req.body.password) })
+"""
+
+
+def test_should_send_bodies_only_where_nothing_existing_can_change(tmp_path):
+    (tmp_path / "server.js").write_text(RISKY)
+    sent = sorted(s["url"] for s in request_seeds("http://app.test", str(tmp_path), writes=True))
+    assert sent == ["http://app.test/api/login", "http://app.test/api/notes"]

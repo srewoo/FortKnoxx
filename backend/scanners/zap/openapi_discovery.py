@@ -81,14 +81,20 @@ async def fetch_retargeted(spec_url: str | None, target_url: str) -> str | None:
 
     if not spec_url or urlparse(spec_url)[:2] != urlparse(target_url)[:2]:
         return None
+    body = bytearray()
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.get(spec_url)
-    except (httpx.HTTPError, httpx.InvalidURL):
+        async with httpx.AsyncClient(timeout=15.0) as client, client.stream("GET", spec_url) as resp:
+            if resp.status_code != 200:
+                return None
+            async for chunk in resp.aiter_bytes():
+                body += chunk
+                if len(body) > _MAX_SPEC_BYTES:
+                    logger.warning("API description at %s is over %d bytes: not handed to ZAP", spec_url, _MAX_SPEC_BYTES)
+                    return None
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:
+        logger.warning("API description at %s could not be fetched: %s", spec_url, type(exc).__name__)
         return None
-    if resp.status_code != 200 or len(resp.content) > _MAX_SPEC_BYTES:
-        return None
-    return retarget_text(resp.text, target_url)
+    return retarget_text(body.decode(errors="replace"), target_url)
 
 
 async def discover_openapi_spec_url(target_url: str, *, timeout: float = 8.0) -> str | None:

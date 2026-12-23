@@ -13,6 +13,8 @@ from urllib.parse import urlsplit
 
 import yaml
 
+from engines.api_testing.safe_get import WIPES_STATE_URL
+
 logger = logging.getLogger(__name__)
 
 _METHODS = frozenset({"get", "post", "put", "patch", "delete"})
@@ -22,6 +24,7 @@ _MAX_BYTES, _MAX_SPECS, _HEAD = 10_000_000, 50, 4096
 # The version key stands near the top; checking it first avoids parsing every YAML file.
 _VERSION = re.compile(r"""^\s*\{?\s*["']?(?:openapi|swagger)["']?\s*:\s*["']?[23]\.""", re.MULTILINE)
 _LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_WIPES = re.compile(WIPES_STATE_URL)
 
 
 def _candidates(root: Path) -> Iterator[Path]:
@@ -109,9 +112,38 @@ def retarget_text(text: str, target_url: str) -> str | None:
     )
 
 
+_MAX_NODES = 400_000
+
+
+def _fits(node: Any, budget: list[int]) -> bool:
+    """Walks the document as it will be written out. YAML aliases make a few hundred bytes expand without end."""
+    budget[0] -= 1
+    if budget[0] < 0:
+        return False
+    children = node.values() if isinstance(node, dict) else node if isinstance(node, list) else ()
+    return all(_fits(child, budget) for child in children)
+
+
+def _one_target(paths: dict[str, Any]) -> dict[str, Any]:
+    """Without addresses that wipe the application by name, and without servers of their own."""
+    kept = {}
+    for path, item in paths.items():
+        if _WIPES.match(str(path)):
+            continue
+        if isinstance(item, dict):
+            item = {
+                k: ({a: b for a, b in v.items() if a != "servers"} if isinstance(v, dict) else v)
+                for k, v in item.items()
+                if k != "servers"
+            }
+        kept[path] = item
+    return kept
+
+
 def _retarget(doc: dict[str, Any] | None, target_url: str) -> str | None:
-    if doc is None:
+    if doc is None or not _fits(doc, [_MAX_NODES]):
         return None
+    doc = {**doc, "paths": _one_target(doc["paths"])}
     target, base = urlsplit(target_url), _base_path(doc)
     if "swagger" in doc:
         doc = {**doc, "host": target.netloc, "schemes": [target.scheme], "basePath": base or "/"}

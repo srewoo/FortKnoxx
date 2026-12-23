@@ -71,3 +71,24 @@ def test_should_rewrite_a_fetched_spec_and_refuse_one_from_another_host(monkeypa
         is None
     )
     assert asyncio.run(openapi_discovery.fetch_retargeted(None, "http://app:5000")) is None
+
+
+def test_should_refuse_a_description_that_expands_without_end():
+    from services.api_specs import retarget_text
+
+    levels = "\n".join(f"l{i}: &l{i} [{', '.join(f'*l{i - 1}' for _ in range(9))}]" for i in range(1, 9))
+    bomb = f'openapi: 3.0.0\nl0: &l0 ["x"]\n{levels}\npaths:\n  /a: {{get: {{x: *l8}}}}\n'
+    assert len(bomb) < 1000 and retarget_text(bomb, "http://app:5000") is None
+
+
+def test_should_drop_wiping_addresses_and_nested_servers_from_a_description():
+    import json
+
+    from services.api_specs import retarget_text
+
+    spec = (
+        "openapi: 3.0.0\npaths:\n  /createdb: {get: {}}\n  /users:\n    servers: [{url: 'http://other'}]\n"
+        "    get: {servers: [{url: 'http://other'}], summary: list}\n"
+    )
+    out = json.loads(retarget_text(spec, "http://app:5000"))
+    assert list(out["paths"]) == ["/users"] and "other" not in json.dumps(out)

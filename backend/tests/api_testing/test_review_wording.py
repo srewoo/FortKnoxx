@@ -118,3 +118,19 @@ async def test_should_name_what_the_application_would_not_delete():
         test = cross_user_update_proof("http://app.test/things", owner=a, attacker=b)
         await run_proof(test)
     assert test.left_data and "Please remove: http://app.test/things/9" in test.description
+
+
+def test_should_keep_anti_forgery_tokens_out_of_stored_pages():
+    from engines.api_testing.evidence import record
+    from engines.api_testing.identities import Exchange
+
+    page = (
+        '<meta name="csrf-token" content="SECRET1"><form><input type="hidden" name="authenticity_token" value="SECRET2">'
+        '<input value="SECRET3" name="_csrf"><input name="city" value="Oslo"></form>'
+    )
+    step = record("baseline", "primary", Exchange("GET", "http://app.test/p"), httpx.Response(200, text=page))
+    assert "SECRET" not in step.body_excerpt and 'value="Oslo"' in step.body_excerpt
+    plain = record(
+        "baseline", "primary", Exchange("GET", "http://app.test/p"), httpx.Response(200, json={"a": 1})
+    )
+    assert plain.body_excerpt == '{"a":1}'

@@ -26,6 +26,10 @@ def _body(resp) -> dict[str, Any]:
     return doc if isinstance(doc, dict) else {}
 
 
+def missing(what: str) -> Verdict:
+    return Verdict(False, "read_back", what)
+
+
 def _names(resp, rid: str, marker: str) -> bool:
     """The listing holds the object ``rid`` and that object carries ``marker``."""
     try:
@@ -33,7 +37,17 @@ def _names(resp, rid: str, marker: str) -> bool:
     except ValueError:
         return False
     rows = doc.get("data", doc) if isinstance(doc, dict) else doc
+    rows = rows if isinstance(rows, list) else []
     return any(isinstance(o, dict) and str(o.get("id")) == str(rid) and marker in str(o) for o in rows or [])
+
+
+async def _owner_sees(t: _Tracker, owner: IdentitySession, rid: str, marker: str) -> tuple[bool, list]:
+    """Does the owner's own read of ``rid`` show ``marker``? Falls back to the owner's list when the item page errors."""
+    read, step = await act("read_back", owner, "GET", t.item(rid))
+    if read is None or read.status_code < 500:
+        return is_real_success(read) and marker in read.text, [step]
+    listing, l_step = await act("read_back", owner, "GET", t.collection_url)
+    return is_real_success(listing) and _names(listing, rid, marker), [step, l_step]
 
 
 class _Tracker:
@@ -100,22 +114,15 @@ def cross_user_update_proof(
         # Every text field carries the marker: which of them the object keeps differs per application.
         body = {k: marker if isinstance(v, str) else v for k, v in _BENIGN.items()}
         _, w_step = await act(label, writer, "PUT", t.item(rid), body)
-        read, r_step = await act("read_back", owner, "GET", t.item(victim_rid))
-        steps = [w_step, r_step]
-        if read is not None and read.status_code >= 500:  # the item page is broken: look in the owner's list
-            read, l_step = await act("read_back", owner, "GET", t.collection_url)
-            steps.append(l_step)
-            hit = is_real_success(read) and _names(read, victim_rid, marker)
-        else:
-            hit = is_real_success(read) and marker in read.text
-        return Run(steps, verdict=Verdict(hit, "read_back", f"marker {'visible' if hit else 'absent'}"))
+        hit, steps = await _owner_sees(t, owner, victim_rid, marker)
+        return Run(
+            [w_step, *steps], verdict=Verdict(hit, "read_back", f"marker {'visible' if hit else 'absent'}")
+        )
 
     async def control() -> Run:
         b_rid, _, step = await t.create("setup", attacker)
         if not b_rid:
-            return Run(
-                [step], verdict=Verdict(False, "read_back", "attacker could not create a control object")
-            )
+            return Run([step], verdict=missing("attacker could not create a control object"))
         run = await _overwrite_then_read("control", attacker, b_rid, state["a_rid"])
         return Run([step, *run.steps], verdict=run.verdict)
 
@@ -160,10 +167,8 @@ def cross_user_delete_proof(
         _, d_step = await act(label, deleter, "DELETE", t.item(rid))
         read, r_step = await act("read_back", owner, "GET", t.item(rid))
         gone = read is not None and read.status_code in (404, 410)
-        return Run(
-            [setup, d_step, r_step],
-            verdict=Verdict(gone, "read_back", f"owner read-back HTTP {getattr(read, 'status_code', None)}"),
-        )
+        seen = f"owner read-back HTTP {getattr(read, 'status_code', None)}"
+        return Run([setup, d_step, r_step], verdict=Verdict(gone, "read_back", seen))
 
     async def control() -> Run:
         # Same check, legitimate request: nobody deletes; the object must still be there.

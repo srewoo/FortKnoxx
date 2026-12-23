@@ -65,7 +65,8 @@ class _Delete:
             return Run([*steps, fresh], verdict=missing("the page offers this delete to everyone"))
         wrote = await self.attacker.submit("attack", form, form.payload(_tokens(forms)))
         body, _, read = await self.owner.open("read_back")
-        gone = body is not None and marker not in body
+        # The record made first must still be listed: an error page has neither, and proves nothing.
+        gone = body is not None and marker not in body and self.made[0][0] in body
         return Run(
             [*steps, fresh, wrote, read],
             verdict=Verdict(gone, "read_back", "the owner's record is gone" if gone else "still there"),

@@ -115,6 +115,14 @@ FEATURES: dict[str, Feature] = {
     "feature:oob_server": Feature(X, note="apps/oob-server"),
     "feature:oauth_checks": Feature(X, note="engines/api_testing/checks/oauth_*; not wired into scans"),
     "feature:graphql_checks": Feature(X, note="gql_* checks; a scan runs them only with FORTKNOXX_EXPERIMENTAL=graphql_checks"),
+    "feature:form_write_checks": Feature(
+        X, note="FK-BL015/016 change data through HTML forms and are proven on a fake app only; "
+        "a scan runs them only with FORTKNOXX_EXPERIMENTAL=form_write_checks"
+    ),
+    "feature:request_seeds": Feature(
+        S, ("test:tests/api_testing/test_request_seeds.py",),
+        note="requests for ZAP built from handler source; bodies only in an attacking scan off production",
+    ),
     "feature:llm_api_checks": Feature(X, note="engines/api_testing/checks/llm_*; not wired into scans"),
 }
 

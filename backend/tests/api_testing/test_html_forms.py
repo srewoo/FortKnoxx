@@ -69,6 +69,16 @@ def test_should_leave_forms_with_side_effects_alone(inner):
     assert not harmless(_form(inner))
 
 
+@pytest.mark.parametrize("attrs", ["/wallet/withdraw", "/donate", "/posts/7/share", "/account/deactivate"])
+def test_should_leave_forms_alone_whose_address_names_an_action(attrs):
+    assert not harmless(_form('<input name="note" value="x">', f'method="post" action="{attrs}"'))
+
+
+@pytest.mark.parametrize("label", ["Notify support", "Deactivate account", "Approve", "Publish"])
+def test_should_leave_forms_alone_whose_button_names_an_action(label):
+    assert not harmless(_form(f'<input name="note" value="x"><button>{label}</button>'))
+
+
 def test_should_allow_an_account_form_with_a_blank_password_box():
     form = _form(
         '<input name="first_name" value="Al"><input type="email" name="email" value="al@x.test">'

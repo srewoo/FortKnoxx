@@ -7,12 +7,24 @@ from dataclasses import dataclass
 
 from engines.api_testing.checks.form_common import User, find, finish, harmless, missing, new_marker, writable
 from engines.api_testing.form_pages import Page, route_of
-from engines.api_testing.html_forms import Form
+from engines.api_testing.html_forms import CSRF_NAME, Form
 from engines.api_testing.identities import IdentitySession
 from engines.api_testing.proof import ProofTest, Run, Verdict
 
 logger = logging.getLogger(__name__)
 MAX_EDITS = 8
+
+
+_NOT_KEPT = frozenset({"hidden", "submit", "password", "file"})
+
+
+def _kept(form: Form) -> dict[str, str]:
+    """The values a user sees in the form and that must be the same again afterwards."""
+    return {f.name: f.value for f in form.fields if f.kind not in _NOT_KEPT and not CSRF_NAME.search(f.name)}
+
+
+def _same(now: Form, before: Form) -> bool:
+    return all(now.value(name) == value for name, value in _kept(before).items())
 
 
 def _refind(forms: list[Form], like: Form) -> Form | None:
@@ -33,6 +45,7 @@ class _Edit:
         self.original: Form | None = None
         self.own_marker = ""
         self.leftover = False
+        self.test: ProofTest | None = None
 
     async def baseline(self) -> Run:
         _, forms, seen = await self.owner.open("baseline")
@@ -49,7 +62,12 @@ class _Edit:
         body, _, shared = await self.owner.open("baseline")
         # A page both users change is shared on purpose: there is nothing to test.
         works = works and body is not None and self.own_marker not in body
-        return Run([seen, before, wrote, after, shared], ok=works)
+        _, forms, offered = await User(self.attacker.session, self.owner.url).open("baseline")
+        if find(forms, self.theirs) is not None and self.test is not None:
+            # The application shows the attacker this record's edit form: editing it may be allowed (a team's
+            # shared records). Only a person can tell, so this is never reported as proven.
+            self.test.max_outcome = "likely"
+        return Run([seen, before, wrote, after, shared, offered], ok=works)
 
     async def control(self) -> Run:  # the attacker's edit of their OWN record must not reach the owner
         body, _, step = await self.owner.open("control")
@@ -85,12 +103,14 @@ class _Edit:
         now = _refind(forms, form)
         if now is None:
             return False
-        if now.value(self.field) == form.value(self.field):
+        if _same(now, form):
             return True
-        await user.submit("cleanup", now, now.payload(**{self.field: form.value(self.field) or ""}))
+        await user.submit(
+            "cleanup", now, now.payload(**_kept(form))
+        )  # every field: the attack sends them all
         _, forms, _ = await user.open("cleanup")
         now = _refind(forms, form)
-        return now is not None and now.value(self.field) == form.value(self.field)
+        return now is not None and _same(now, form)
 
 
 def _edit_field(theirs: Form, mine: Form) -> str | None:
@@ -140,4 +160,5 @@ def edit_tests(
                 case,
                 form.effective_method,
             )
+            case.test = tests[target]
     return list(tests.values())[:MAX_EDITS]

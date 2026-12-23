@@ -11,6 +11,7 @@ from __future__ import annotations
 import difflib
 import hashlib
 import json
+import re
 import shlex
 from dataclasses import dataclass
 from typing import Any
@@ -45,7 +46,23 @@ def record(label: str, identity: str, exchange: Exchange, resp: httpx.Response |
     if "set-cookie" in {k.lower() for k in headers}:
         headers = {k: ("<masked>" if k.lower() == "set-cookie" else v) for k, v in headers.items()}
     return Step(label, identity, _masked(exchange), resp.status_code if resp is not None else None,
-                headers, body[:_BODY_LIMIT], hashlib.sha256(body.encode()).hexdigest())
+                headers, _scrub(body[:_BODY_LIMIT]), hashlib.sha256(body.encode()).hexdigest())
+
+
+_TOKEN_TAG = re.compile(r"<(?:input|meta)\b[^>]*>", re.IGNORECASE)
+_TOKEN_ATTR = re.compile(r"""\b(value|content)\s*=\s*(["'])[^"']*\2""", re.IGNORECASE)
+_NAME_ATTR = re.compile(r"""\bname\s*=\s*["']?([^"'\s>]+)""", re.IGNORECASE)
+
+
+def _scrub(page: str) -> str:
+    """A page excerpt without its anti-forgery tokens: they are session secrets while the session lives."""
+    def clean(tag: re.Match[str]) -> str:
+        name = _NAME_ATTR.search(tag.group(0))
+        if not name or not CSRF_NAME.search(name.group(1)):
+            return tag.group(0)
+        return _TOKEN_ATTR.sub(lambda m: f"{m.group(1)}={m.group(2)}<masked>{m.group(2)}", tag.group(0))
+
+    return _TOKEN_TAG.sub(clean, page) if "<" in page else page
 
 
 def _masked(exchange: Exchange) -> Exchange:

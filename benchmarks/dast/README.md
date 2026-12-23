@@ -137,6 +137,16 @@ What was wrong:
   still missed. Values inside the path
   (`/users/{username}`), where VAmPI's SQL injection is, are still not attacked.
 
+* After an independent review of the above: the form checks (FK-BL015/016) are
+  now opt-in, `FORTKNOXX_EXPERIMENTAL=form_write_checks` (`run.sh` sets it), since
+  they change data and are proven on a fake app only. An edit is reported as
+  proven only when the application refuses the other user the edit form;
+  otherwise it goes to review. Requests for ZAP carry a body only for addresses
+  without an id, without account fields and without a side effect in the name,
+  and never on production (Juice Shop: 27 requests became 9; both SQL
+  injections are still found, scores unchanged). The broker sits on its own
+  network, away from the apps under test.
+
 **The targets (Juice Shop Tier B at least 8/16, NodeGoat at least 3/6, main-list
 precision at least 60%) are not met.** The held-out app did not improve, so the
 gains above may not carry over to other applications. Known gaps: most

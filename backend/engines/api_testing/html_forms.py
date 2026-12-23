@@ -7,7 +7,10 @@ from dataclasses import dataclass
 from html.parser import HTMLParser
 from urllib.parse import parse_qsl, urljoin, urlsplit
 
-CSRF_NAME = re.compile(r"csrf|xsrf|authenticity_token|requestverificationtoken|^_token$", re.IGNORECASE)
+CSRF_NAME = re.compile(
+    r"csrf|xsrf|authenticity_token|requestverificationtoken|^_token$|nonce|__viewstate|__eventvalidation",
+    re.IGNORECASE,
+)
 _DELETE = re.compile(r"(?:^|[^a-z])(?:delete|remove|destroy)(?:[^a-z]|$)", re.IGNORECASE)
 _ID_SEGMENT = re.compile(r"^(?:\d+|[0-9a-f]{24}|[0-9a-f]{8}-[0-9a-f-]{27})$", re.IGNORECASE)
 _TEXT_KINDS = frozenset({"text", "textarea", "search"})

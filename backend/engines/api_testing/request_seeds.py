@@ -15,7 +15,7 @@ import re
 from typing import Any
 from urllib.parse import urlencode
 
-from engines.api_testing.safe_get import is_safe_to_open
+from engines.api_testing.safe_get import ACCOUNT_FIELD, HAS_SIDE_EFFECT, is_safe_to_open
 
 logger = logging.getLogger(__name__)
 MAX_SEEDS = 200
@@ -30,6 +30,7 @@ _BODY = re.compile(
 )
 _PARAM = re.compile(r"\{[^}]+\}")
 _WRITES = ("POST", "PUT", "PATCH")
+_SIGN_IN = re.compile(r"(?:log|sign).?in(?![a-z])|authenticate", re.IGNORECASE)
 
 
 def _names(pattern: re.Pattern[str], text: str) -> list[str]:
@@ -46,7 +47,7 @@ def _seed(base: str, method: str, template: str, query: list[str], body: list[st
     url = base + _PARAM.sub("1", template)
     if method == "GET" and query:
         return {"url": f"{url}?{urlencode(dict.fromkeys(query, '1'))}", "method": "GET"}
-    if method in _WRITES and body:
+    if method in _WRITES and body and _may_write(template, body):
         return {
             "url": url,
             "method": method,
@@ -54,6 +55,21 @@ def _seed(base: str, method: str, template: str, query: list[str], body: list[st
             "data": json.dumps(dict.fromkeys(body, "1")),
         }
     return None
+
+
+def _may_write(template: str, body: list[str]) -> bool:
+    """A body is only sent where it cannot touch an existing record, an account or anything with a side effect.
+
+    An address with an id names a record that exists (``PUT /users/1``): the attack tool would then change it.
+    """
+    if "{" not in template and _SIGN_IN.search(template):
+        return True  # wrong credentials change nothing, and a sign-in is where injection matters most
+    words = " ".join([template, *body])
+    return (
+        "{" not in template
+        and not HAS_SIDE_EFFECT.search(words)
+        and not any(ACCOUNT_FIELD.search(b) for b in body)
+    )
 
 
 def request_seeds(target_url: str, repo_path: str | None, *, writes: bool) -> list[dict[str, Any]]:
@@ -64,15 +80,17 @@ def request_seeds(target_url: str, repo_path: str | None, *, writes: bool) -> li
     if not repo_path:
         return []
     try:
-        from engines.api_testing.policy.extract import _Locator
-        from engines.api_testing.routes import extract_routes
-        from engines.api_testing.routes.files import RepoFiles
-
-        locator, routes = _Locator(RepoFiles(repo_path)), extract_routes(repo_path)
+        return _seeds(target_url.rstrip("/"), repo_path, writes)
     except Exception as exc:  # noqa: BLE001
         logger.warning("no request seeds from the repository: %s", exc)
         return []
-    base, seeds = target_url.rstrip("/"), {}
+
+
+def _seeds(base: str, repo_path: str, writes: bool) -> list[dict[str, Any]]:
+    from engines.api_testing.policy.extract import handler_locator
+    from engines.api_testing.routes import extract_routes
+
+    locator, routes, seeds = handler_locator(repo_path), extract_routes(repo_path), {}
     for route in routes:
         methods = ("GET", "POST") if route.method == "ANY" else (route.method,)
         handler = locator.handler(route) if is_safe_to_open(route.template) else None
