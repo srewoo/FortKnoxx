@@ -106,6 +106,15 @@ class ProofResult:
     def to_finding_evidence(self) -> dict[str, Any]:
         return build_evidence(self.steps)
 
+    def _status(self) -> str:
+        """Why this is in the review list and not proven, in plain words."""
+        if self.reason.startswith("invalid_oracle"):
+            return ("Not proven: a request that should have been refused got the same result, so this may be open "
+                    "to everyone by design. What was tested:")
+        if self.attack_passes and self.attack_passes < self.test.repeats:
+            return f"Not proven: seen in {self.attack_passes} of {self.test.repeats} attempts. What was tested:"
+        return "Needs a decision: the effect was seen, but whether it is a flaw depends on the application."
+
     def to_finding(self) -> dict[str, Any] | None:
         if self.outcome in ("skipped", "not_vulnerable"):
             return None
@@ -119,7 +128,7 @@ class ProofResult:
             "cwe": t.cwe,
             "owasp_category": "A01:2021 - Broken Access Control",
             "category": "DAST",
-            "description": t.description or t.title,
+            "description": (t.description or t.title) if confirmed else f"{self._status()} {t.description or t.title}",
             "file_path": t.target,
             "method": getattr(t, "method", None),
             "url": t.target,

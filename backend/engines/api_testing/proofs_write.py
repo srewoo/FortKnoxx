@@ -26,12 +26,23 @@ def _body(resp) -> dict[str, Any]:
     return doc if isinstance(doc, dict) else {}
 
 
+def _names(resp, rid: str, marker: str) -> bool:
+    """The listing holds the object ``rid`` and that object carries ``marker``."""
+    try:
+        doc = resp.json()
+    except ValueError:
+        return False
+    rows = doc.get("data", doc) if isinstance(doc, dict) else doc
+    return any(isinstance(o, dict) and str(o.get("id")) == str(rid) and marker in str(o) for o in rows or [])
+
+
 class _Tracker:
     """Objects created during a proof, deleted afterwards by their creator."""
 
     def __init__(self, collection_url: str) -> None:
         self.collection_url = collection_url.rstrip("/")
         self.created: list[tuple[IdentitySession, str]] = []
+        self.left: list[str] = []  # what the application would not delete
 
     def item(self, rid: str) -> str:
         return f"{self.collection_url}/{rid}"
@@ -45,12 +56,36 @@ class _Tracker:
 
     async def cleanup(self) -> None:
         for session, rid in reversed(self.created):
-            await act("cleanup", session, "DELETE", self.item(rid))
+            resp, _ = await act("cleanup", session, "DELETE", self.item(rid))
+            if resp is None or resp.status_code not in (200, 202, 204, 404, 410):
+                self.left.append(self.item(rid))
         self.created.clear()
 
+    def owned_by(self, test: ProofTest) -> ProofTest:
+        """Clean up after ``test`` and say so in it when the application keeps what was created."""
 
-def cross_user_update_proof(collection_url: str, *, owner: IdentitySession, attacker: IdentitySession,
-                            test_id: str = "FK-BL005", template: str | None = None) -> ProofTest:
+        async def cleanup() -> None:
+            await self.cleanup()
+            if self.left:
+                test.left_data = True  # type: ignore[attr-defined]  # reported by the runner
+                test.description += (
+                    " The application refused to delete what this test created. Please remove: "
+                    + ", ".join(self.left)
+                    + "."
+                )
+
+        test.cleanup = cleanup
+        return test
+
+
+def cross_user_update_proof(
+    collection_url: str,
+    *,
+    owner: IdentitySession,
+    attacker: IdentitySession,
+    test_id: str = "FK-BL005",
+    template: str | None = None,
+) -> ProofTest:
     """BOLA write: B overwrites A's object; confirmed when A reads back B's marker."""
     t = _Tracker(collection_url)
     state: dict[str, Any] = {}
@@ -62,28 +97,54 @@ def cross_user_update_proof(collection_url: str, *, owner: IdentitySession, atta
 
     async def _overwrite_then_read(label: str, writer: IdentitySession, rid: str, victim_rid: str) -> Run:
         marker = f"fkx-{secrets.token_hex(4)}"
-        _, w_step = await act(label, writer, "PUT", t.item(rid), {**_BENIGN, "comment": marker, "message": marker})
+        # Every text field carries the marker: which of them the object keeps differs per application.
+        body = {k: marker if isinstance(v, str) else v for k, v in _BENIGN.items()}
+        _, w_step = await act(label, writer, "PUT", t.item(rid), body)
         read, r_step = await act("read_back", owner, "GET", t.item(victim_rid))
-        hit = is_real_success(read) and marker in read.text
-        return Run([w_step, r_step], verdict=Verdict(hit, "read_back", f"marker {'visible' if hit else 'absent'}"))
+        steps = [w_step, r_step]
+        if read is not None and read.status_code >= 500:  # the item page is broken: look in the owner's list
+            read, l_step = await act("read_back", owner, "GET", t.collection_url)
+            steps.append(l_step)
+            hit = is_real_success(read) and _names(read, victim_rid, marker)
+        else:
+            hit = is_real_success(read) and marker in read.text
+        return Run(steps, verdict=Verdict(hit, "read_back", f"marker {'visible' if hit else 'absent'}"))
 
     async def control() -> Run:
         b_rid, _, step = await t.create("setup", attacker)
         if not b_rid:
-            return Run([step], verdict=Verdict(False, "read_back", "attacker could not create a control object"))
+            return Run(
+                [step], verdict=Verdict(False, "read_back", "attacker could not create a control object")
+            )
         run = await _overwrite_then_read("control", attacker, b_rid, state["a_rid"])
         return Run([step, *run.steps], verdict=run.verdict)
 
     async def attack() -> Run:
         return await _overwrite_then_read("attack", attacker, state["a_rid"], state["a_rid"])
 
-    return ProofTest(test_id, "Broken Object Level Authorization (write)", "CWE-639", "high",
-                     template or collection_url, baseline, control, attack, cleanup=t.cleanup,
-                     description="Another user's PUT changed an object, and the owner read the change back.")
+    return t.owned_by(
+        ProofTest(
+            test_id,
+            "Broken Object Level Authorization (write)",
+            "CWE-639",
+            "high",
+            template or collection_url,
+            baseline,
+            control,
+            attack,
+            description="Another user's PUT changed an object, and the owner read the change back.",
+        )
+    )
 
 
-def cross_user_delete_proof(collection_url: str, *, owner: IdentitySession, attacker: IdentitySession,
-                            test_id: str = "FK-BL006", template: str | None = None) -> ProofTest:
+def cross_user_delete_proof(
+    collection_url: str,
+    *,
+    owner: IdentitySession,
+    attacker: IdentitySession,
+    test_id: str = "FK-BL006",
+    template: str | None = None,
+) -> ProofTest:
     """B deletes A's object; confirmed when A's read-back no longer finds it. Each run recreates it."""
     t = _Tracker(collection_url)
 
@@ -99,7 +160,10 @@ def cross_user_delete_proof(collection_url: str, *, owner: IdentitySession, atta
         _, d_step = await act(label, deleter, "DELETE", t.item(rid))
         read, r_step = await act("read_back", owner, "GET", t.item(rid))
         gone = read is not None and read.status_code in (404, 410)
-        return Run([setup, d_step, r_step], verdict=Verdict(gone, "read_back", f"owner read-back HTTP {getattr(read, 'status_code', None)}"))
+        return Run(
+            [setup, d_step, r_step],
+            verdict=Verdict(gone, "read_back", f"owner read-back HTTP {getattr(read, 'status_code', None)}"),
+        )
 
     async def control() -> Run:
         # Same check, legitimate request: nobody deletes; the object must still be there.
@@ -111,13 +175,30 @@ def cross_user_delete_proof(collection_url: str, *, owner: IdentitySession, atta
     async def attack() -> Run:
         return await _delete_as("attack", attacker)
 
-    return ProofTest(test_id, "Broken Object Level Authorization (delete)", "CWE-639", "high",
-                     template or collection_url, baseline, control, attack, cleanup=t.cleanup,
-                     description="Another user deleted an object; the owner's read-back returned 404.")
+    return t.owned_by(
+        ProofTest(
+            test_id,
+            "Broken Object Level Authorization (delete)",
+            "CWE-639",
+            "high",
+            template or collection_url,
+            baseline,
+            control,
+            attack,
+            description="Another user deleted an object; the owner's read-back returned 404.",
+        )
+    )
 
 
-def forged_owner_proof(collection_url: str, *, owner: IdentitySession, attacker: IdentitySession,
-                       owner_id: str, test_id: str = "FK-MA001", template: str | None = None) -> ProofTest:
+def forged_owner_proof(
+    collection_url: str,
+    *,
+    owner: IdentitySession,
+    attacker: IdentitySession,
+    owner_id: str,
+    test_id: str = "FK-MA001",
+    template: str | None = None,
+) -> ProofTest:
     """Mass assignment: B creates an object with ``UserId=A``; confirmed when it is stored as A's."""
     t = _Tracker(collection_url)
 
@@ -131,7 +212,9 @@ def forged_owner_proof(collection_url: str, *, owner: IdentitySession, attacker:
 
     async def control() -> Run:
         rid, resp, step = await t.create("control", attacker)
-        return Run([step], verdict=Verdict(_stored_owner(resp) == str(owner_id), "read_back", "no forged field"))
+        return Run(
+            [step], verdict=Verdict(_stored_owner(resp) == str(owner_id), "read_back", "no forged field")
+        )
 
     async def attack() -> Run:
         rid, resp, step = await t.create("attack", attacker, {"UserId": owner_id, "userId": owner_id})
@@ -143,6 +226,16 @@ def forged_owner_proof(collection_url: str, *, owner: IdentitySession, attacker:
         stored = _stored_owner(resp)
         return Run(steps, verdict=Verdict(stored == str(owner_id), "read_back", f"stored owner={stored}"))
 
-    return ProofTest(test_id, "Mass Assignment: client-controlled owner field", "CWE-915", "high",
-                     template or collection_url, baseline, control, attack, cleanup=t.cleanup,
-                     description=f"An object created by another user was stored as owned by user {owner_id}.")
+    return t.owned_by(
+        ProofTest(
+            test_id,
+            "Mass Assignment: client-controlled owner field",
+            "CWE-915",
+            "high",
+            template or collection_url,
+            baseline,
+            control,
+            attack,
+            description=f"An object created by another user was stored as owned by user {owner_id}.",
+        )
+    )

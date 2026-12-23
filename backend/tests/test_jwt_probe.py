@@ -96,3 +96,20 @@ async def test_should_not_flag_alg_none_when_server_verifies():
             primary_auth={"bearer_token": TOKEN}, http_client=client)
     # Weak-key finding still stands (key really is crackable), but alg=none must not.
     assert not any("alg=none" in f["type"] for f in findings)
+
+
+@pytest.mark.asyncio
+async def test_should_find_the_one_route_that_skips_verification():
+    def handler(request: httpx.Request) -> httpx.Response:
+        auth = request.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+        if not auth:
+            return httpx.Response(401)
+        strict = request.url.path == "/rest/me"  # this route checks properly, /api/items does not
+        return httpx.Response(200 if auth == TOKEN or not strict else 401, json={"id": 5})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        findings = await JwtProbe().probe(
+            "https://app.example.com", protected_paths=["/rest/me", "/api/items"],
+            primary_auth={"bearer_token": TOKEN}, http_client=client)
+    (none,) = (f for f in findings if "alg=none" in f["type"])
+    assert "/api/items" in none["description"]

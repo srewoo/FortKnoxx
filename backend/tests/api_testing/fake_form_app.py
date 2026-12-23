@@ -27,9 +27,11 @@ class FormApp:
         shared: bool = False,
         ignores_id: bool = False,
         frozen_after: int | None = None,
+        delete_links: bool = False,
     ) -> None:
         self.checks_owner, self.shared, self.ignores_id = checks_owner, shared, ignores_id
         self.frozen_after = frozen_after  # refuse every profile edit after this many
+        self.delete_links = delete_links  # Rails style: a link that the page's script submits
         self.bios = {"2": "likes tea", "3": "likes coffee"}
         self.notes = {"17": ("2", "milk & bread"), "18": ("3", "call bank")}
         self.next_id, self.posts, self.edits = 19, [], 0
@@ -61,6 +63,15 @@ class FormApp:
                 f'<form method="post" action="/profile/{who}">{token}<input name="username" value="u{who}">'
                 f'<textarea name="bio">{escape(bio)}</textarea><button>Save</button></form>'
             )
+        if parts == ["notes"] and self.delete_links:
+            rows = "".join(
+                f'<li>{escape(text)}<a href="/notes/{i}" data-method="delete" rel="nofollow">Delete</a></li>'
+                for i, (owner, text) in self.notes.items()
+                if self.shared or owner == who
+            )
+            meta = f'<meta name="csrf-param" content="_csrf"><meta name="csrf-token" content="csrf-{who}">'
+            add = f'<form method="post" action="/notes">{token}<input name="text"><button>Add</button></form>'
+            return meta + add + rows
         if parts == ["notes"]:
             rows = "".join(
                 f'<li>{escape(text)}<a href="/notes/{i}/edit">Edit</a><form method="post" action="/notes/{i}/delete">'
@@ -95,7 +106,7 @@ class FormApp:
         owner, _ = self.notes.get(parts[1], (None, ""))
         if owner is None or (self.checks_owner and owner != who):
             return httpx.Response(403, html="<p>no</p>")
-        if parts[2] == "delete":
+        if (parts[2:] or [data.get("_method")])[0] == "delete":
             del self.notes[parts[1]]
         else:
             self.notes[parts[1]] = (owner, data["text"])

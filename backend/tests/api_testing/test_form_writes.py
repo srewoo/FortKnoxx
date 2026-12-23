@@ -46,7 +46,7 @@ async def test_should_leave_the_data_as_it_was():
     before = copy.deepcopy((app.bios, app.notes))
     found, result = await _run(app)
     assert (app.bios, app.notes) == before
-    assert result["summary"]["form_data_left_at"] == []
+    assert result["summary"]["test_data_left_at"] == []
     assert all("The scan undid its changes." in f["description"] for f in found)
 
 
@@ -83,7 +83,7 @@ async def test_should_say_so_when_a_change_cannot_be_undone():
     found, result = await _run(app)
     profile = next(f for f in found if f["file_path"] == "/profile/{userId}")
     assert "could not undo everything" in profile["description"]
-    assert result["summary"]["form_data_left_at"] == ["/profile/{userId}"]
+    assert result["summary"]["test_data_left_at"] == ["/profile/{userId}"]
 
 
 @pytest.mark.asyncio
@@ -142,6 +142,26 @@ async def test_should_report_a_rails_style_patch_form_by_its_overridden_method()
         "/profile/{userId}",
         "confirmed",
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("checks_owner", "expected"), [(False, [("DELETE", "/notes/{id}", "confirmed")]), (True, [])]
+)
+async def test_should_test_delete_links_that_a_script_submits(checks_owner, expected):
+    app = FormApp(delete_links=True, checks_owner=checks_owner)
+    before = copy.deepcopy(app.notes)
+    config = AccessRunConfig(
+        base_url="http://app.test", routes=[("GET", "/notes"), ("POST", "/notes"), ("DELETE", "/notes/{id}")],
+        seed_canaries=False, primary_auth={"bearer_token": "token-a", "user_id": "2"},
+        secondary_auth={"bearer_token": "token-b", "user_id": "3"},
+    )  # fmt: skip
+    async with httpx.AsyncClient(transport=app.transport()) as client:
+        found = [
+            f for f in (await run_access_tests(config, client))["findings"] if f["test_id"] == "FK-BL016"
+        ]
+    assert [(f["method"], f["file_path"], f["proof_outcome"]) for f in found] == expected
+    assert app.notes == before
 
 
 def test_should_join_form_findings_with_the_intended_policy():

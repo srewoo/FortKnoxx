@@ -35,7 +35,7 @@ from services.target_guard import validate_target_url
 logger = logging.getLogger(__name__)
 
 _BENIGN = {"comment": "fortknoxx-probe", "message": "fortknoxx-probe", "name": "fortknoxx-probe",
-           "rating": 1, "title": "fortknoxx-probe", "text": "fortknoxx-probe"}
+           "rating": 1, "title": "fortknoxx-probe", "text": "fortknoxx-probe", "description": "fortknoxx-probe"}
 _OWNER_KEYS = ("UserId", "userId", "user_id", "ownerId", "owner_id")
 _MAX_COLLECTIONS = 20
 _MAX_REQUESTS = 200

@@ -44,8 +44,8 @@ fixes below. crAPI has not been run.
 
 | App | Tier B before | Tier B after | Main-list precision after (with hardening) | Time |
 | --- | --- | --- | --- | ---: |
-| VAmPI | 0/5 | 2/5 | 0.40 (1.00) | < 1 s |
-| Juice Shop | did not finish | 5/16 | 0.46 (0.64) | 76 s |
+| VAmPI | 0/5 | 3/5 | 0.50 (1.00) | < 1 s |
+| Juice Shop | did not finish | 7/16 | 0.50 (0.63) | 76 s |
 | NodeGoat (**was held out**) | 0/6 | 1/6 | 0.43 (0.86) | 3 s |
 
 Tier A: VAmPI 0/2, Juice Shop 0/10, NodeGoat 2/10, before and after.
@@ -99,6 +99,20 @@ What was wrong:
   cannot be scored yet.
 * Possible missing checks (FKX-POL-001, for review) no longer repeat a route for
   every sample file that shows it: 96 became 24 on Juice Shop.
+
+* Later the same day, from reading the two development apps' misses:
+  the cross-user edit proof put its marker in fields many objects lack, and now
+  fills every text field and falls back to the owner's list when the item page
+  errors (Juice Shop product edit); the token check tried one protected route
+  and 19 secrets, and now tries up to four routes from the known-route list and
+  about 150 placeholder secrets (Juice Shop unsigned token, VAmPI weak key);
+  "Delete" links that a page script submits are tested like delete forms.
+  Findings that were not proven no longer read as fact, and a refuted probe
+  finding drops to info.
+* Safety: objects the scan creates and the application refuses to delete are
+  now named in the finding and in the scan summary (`test_data_left_at`). Probe
+  objects carry a description, because Juice Shop's product list broke for
+  every user on a product without one.
 
 **The targets (Juice Shop Tier B at least 8/16, NodeGoat at least 3/6, main-list
 precision at least 60%) are not met.** The held-out app did not improve, so the

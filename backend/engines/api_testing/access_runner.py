@@ -203,6 +203,6 @@ async def run_access_tests(cfg: AccessRunConfig, client: httpx.AsyncClient) -> d
             "needs_review": len(findings) - len(confirmed),
             "canary_cleanup_failed": cleanup_failed,
             "canary_survivors": survivors,
-            "form_data_left_at": sorted(t.target for t in tests if getattr(t, "left_data", False)),
+            "test_data_left_at": sorted(t.target for t in tests if getattr(t, "left_data", False)),
         },
     }

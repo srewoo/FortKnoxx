@@ -19,6 +19,7 @@ from engines.api_testing.safe_get import is_safe_to_open
 from engines.api_testing.scan_access import run_graphql_suite
 from engines.api_testing.scan_support import (  # noqa: F401 — schemathesis_identities re-exported
     new_request_ledger,
+    protected_candidates,
     record_route_coverage,
     scan_http_client,
     schemathesis_identities,
@@ -527,7 +528,7 @@ async def run_dast_scan(
 
             jwt_findings = await tagged("auth_bypass", JwtProbe(allow_private=allow_private).probe(
                 target_url,
-                protected_paths=get_urls + list(probe_paths or []),
+                protected_paths=await protected_candidates(db, repo_id, get_urls + list(probe_paths or [])),
                 primary_auth=auth_config,
                 http_client=http_client,
             ))

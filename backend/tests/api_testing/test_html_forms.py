@@ -111,3 +111,13 @@ def test_should_name_the_known_route_or_blank_the_id():
     form = _form("")
     assert route_of(form, [("POST", "/x/{xid}"), ("GET", "/x/{other}")]) == "/x/{xid}"
     assert route_of(form, []) == "/x/{id}"
+
+
+def test_should_read_a_delete_link_as_the_form_its_script_sends():
+    page = (
+        '<meta name="csrf-param" content="authenticity_token"><meta name="csrf-token" content="tok">'
+        '<a href="/notes/7" data-turbo-method="delete"><i></i> Delete </a><a href="/notes/7">Show</a>'
+    )
+    (form,), links = parse_page("http://app.test/notes", page)
+    assert form.payload() == [("_method", "delete"), ("authenticity_token", "tok")]
+    assert form.is_delete and form.record == ("7",) and form.label == "Delete" and len(links) == 2

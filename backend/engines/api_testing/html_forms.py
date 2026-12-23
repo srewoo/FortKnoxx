@@ -94,6 +94,10 @@ class _Parser(HTMLParser):
         self.page_url = page_url
         self.forms: list[Form] = []
         self.links: list[str] = []
+        self._meta: dict[str, str] = {}
+        self._link: tuple[str, str] | None = None  # a link the page's script submits as a form
+        self._link_text: list[str] = []
+        self._link_forms: list[tuple[str, str, str]] = []
         self._form: dict | None = None
         self._area: Field | None = None
         self._select: list[tuple[str, bool]] | None = None
@@ -102,8 +106,13 @@ class _Parser(HTMLParser):
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         a = {k: v or "" for k, v in attrs}
-        if tag == "a" and a.get("href"):
+        if tag == "meta" and a.get("name") in ("csrf-param", "csrf-token"):
+            self._meta[a["name"]] = a.get("content", "")
+        elif tag == "a" and a.get("href"):
             self.links.append(urljoin(self.page_url, a["href"].split("#")[0]))
+            verb = (a.get("data-method") or a.get("data-turbo-method") or "").lower()
+            if verb in ("delete", "put", "patch", "post"):
+                self._link, self._link_text = (self.links[-1], verb), []
         elif tag == "form":
             self._close_form()  # a missing </form> must not merge two forms
             self._form = {
@@ -148,10 +157,26 @@ class _Parser(HTMLParser):
             self._form["fields"].append(Field(name, a.get("value", default), kind, _length(a), fixed))
 
     def handle_data(self, data: str) -> None:
+        if self._link is not None:
+            self._link_text.append(data)
         if self._text is not None:
             self._text.append(data)
 
+    def link_forms(self) -> list[Form]:
+        """What the page's script (rails-ujs, Turbo) sends for ``<a data-method="delete">``: a POST with an override."""
+        token = self._meta.get("csrf-token")
+        csrf = (
+            (Field(self._meta.get("csrf-param") or "authenticity_token", token, "hidden"),) if token else ()
+        )
+        return [
+            Form("POST", action, (Field("_method", verb, "hidden"), *csrf), label)
+            for action, verb, label in self._link_forms
+        ]
+
     def handle_endtag(self, tag: str) -> None:
+        if tag == "a" and self._link is not None:
+            self._link_forms.append((*self._link, " ".join("".join(self._link_text).split())))
+            self._link = None
         if tag == "form":
             self._close_form()
         elif self._form is None:
@@ -191,4 +216,5 @@ def parse_page(page_url: str, body: str) -> tuple[list[Form], list[str]]:
     parser.close()
     parser._close_form()
     origin = urlsplit(page_url)[:2]
-    return [f for f in parser.forms if f.method == "POST" and urlsplit(f.action)[:2] == origin], parser.links
+    forms = [*parser.forms, *parser.link_forms()]
+    return [f for f in forms if f.method == "POST" and urlsplit(f.action)[:2] == origin], parser.links

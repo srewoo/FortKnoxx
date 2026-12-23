@@ -17,6 +17,7 @@ import httpx
 from engines.api_testing.egress import EgressPolicy
 from engines.api_testing.http import build_client
 from engines.api_testing.ledger import ATTACK_CLASSES, RequestLedger
+from engines.api_testing.safe_get import is_safe_to_open
 from services.api_catalog import known_routes, record_harvested
 from services.coverage_ledger import persist_route_coverage, route_coverage_report
 
@@ -42,12 +43,18 @@ def probe_rate() -> int:
     return min(500, max(1, int(raw))) if raw.isdigit() else 20
 
 
-def scan_http_client(scan_id: str, target_url: str, *, allow_private: bool,
-                     ledger: RequestLedger | None = None) -> httpx.AsyncClient:
+def scan_http_client(
+    scan_id: str, target_url: str, *, allow_private: bool, ledger: RequestLedger | None = None
+) -> httpx.AsyncClient:
     """Guarded client for one scan: only the target host, pinned DNS, rate-limited, marked."""
     host = (urlparse(target_url).hostname or "").lower()
-    policy = EgressPolicy(scan_id=scan_id, allowed_hosts={host}, allow_private=allow_private,
-                          rate_per_s=probe_rate(), burst=probe_rate())
+    policy = EgressPolicy(
+        scan_id=scan_id,
+        allowed_hosts={host},
+        allow_private=allow_private,
+        rate_per_s=probe_rate(),
+        burst=probe_rate(),
+    )
     return build_client(policy, ledger=ledger)
 
 
@@ -59,17 +66,30 @@ async def new_request_ledger(db: Any, repo_id: str) -> RequestLedger:
         return RequestLedger()
 
 
-async def record_route_coverage(db: Any, repo_id: str, scan_id: str, request_ledger: RequestLedger,
-                                 harvested: list[str]) -> dict[str, Any] | None:
+async def record_route_coverage(
+    db: Any, repo_id: str, scan_id: str, request_ledger: RequestLedger, harvested: list[str]
+) -> dict[str, Any] | None:
     """Persist what this scan sent and report what was never tested (task 2.3)."""
     try:
         await record_harvested(db, repo_id, harvested)
         await persist_route_coverage(db, repo_id, scan_id, request_ledger.snapshot())
-        return await route_coverage_report(db, repo_id, await known_routes(db, repo_id),
-                                           attack_classes=ATTACK_CLASSES)
+        return await route_coverage_report(
+            db, repo_id, await known_routes(db, repo_id), attack_classes=ATTACK_CLASSES
+        )
     except Exception as exc:  # noqa: BLE001
         logger.warning("route coverage not recorded for scan %s: %s", scan_id, exc)
         return None
+
+
+async def protected_candidates(db: Any, repo_id: str, found: list[str], limit: int = 40) -> list[str]:
+    """Addresses to look for a login-protected one among: those found live, then the known parameter-free GET routes."""
+    try:
+        known = [t for m, t in await known_routes(db, repo_id) if m in ("GET", "ANY") and "{" not in t]
+    except Exception as exc:  # noqa: BLE001 - the inventory is a help here, not a need
+        logger.warning("known routes unavailable for the token checks: %s", exc)
+        known = []
+    safe = [t for t in sorted(known) if is_safe_to_open(t)]
+    return list(dict.fromkeys([*found, *safe]))[:limit]
 
 
 def schemathesis_identities(

@@ -92,4 +92,8 @@ def _apply(finding: dict[str, Any], result: Any) -> dict[str, Any]:
     if result.outcome == "confirmed":
         return {**updated, **proof, "runtime_verified": True}
     logger.info("probe finding not confirmed by proof protocol: %s (%s)", finding.get("title"), result.reason)
+    if result.outcome == "not_vulnerable":  # the server said yes, but the effect was not seen
+        updated["severity"] = "info"
+        updated["description"] = ("Not confirmed: the request was answered with a success code, but the check "
+                                  "that followed did not show the effect. First reported as: " + str(finding.get("description")))
     return {**updated, **proof, "runtime_verified": False, "triage_tier": "needs_review"}
