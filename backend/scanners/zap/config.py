@@ -120,6 +120,8 @@ class ZapScanConfig:
     # in JS bundles where ZAP's spiders can't see it; the orchestrator
     # passes endpoints harvested from those bundles so they get attacked.
     seed_urls: list[str] = field(default_factory=list)
+    # Whole requests (url, method, headers, data) to send once so the attack rules know their parameters.
+    seed_requests: list[dict] = field(default_factory=list)
 
     # Enable the browser-driven DOM XSS active rule (40026). Forces the
     # AJAX spider on, since the rule needs rendered DOM state.

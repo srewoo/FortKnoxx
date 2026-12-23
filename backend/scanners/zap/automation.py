@@ -251,10 +251,10 @@ def active_scan_budget_minutes(config: ZapScanConfig, spa: bool) -> int:
     return max(2, config.timeout_seconds // 60 - crawl - 5)
 
 
-def _requestor_job(urls: list[str], user: str | None) -> dict[str, Any]:
+def _requestor_job(urls: list[str], user: str | None, more: list[dict] | None = None) -> dict[str, Any]:
     job: dict[str, Any] = {
         "type": "requestor",
-        "requests": [{"url": u, "method": "GET"} for u in urls[:300]],
+        "requests": [{"url": u, "method": "GET"} for u in urls[:300]] + list(more or [])[:300],
     }
     if user:
         job["parameters"] = {"user": user}
@@ -314,8 +314,8 @@ def build_automation_plan(
         if config.spider.enable_ajax_spider or spa_detected or config.enable_dom_xss:
             jobs.append(_ajax_spider_job(config.spider, user))
 
-    if config.seed_urls:
-        jobs.append(_requestor_job(config.seed_urls, user))
+    if config.seed_urls or config.seed_requests:
+        jobs.append(_requestor_job(config.seed_urls, user, config.seed_requests))
 
     # Baseline = passive only; full/combined/api also actively probe.
     if config.scan_type in ("full", "combined", "api"):

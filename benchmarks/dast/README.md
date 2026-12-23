@@ -126,7 +126,15 @@ What was wrong:
   kept away from addresses that wipe the app by name (`/createdb`, `/reset`).
   Juice Shop with ZAP attacking: Tier A 0/10 -> 2/10 (error disclosure and
   cross-origin setting; no injection flaw), Tier B unchanged at 7/16, precision
-  0.51 (0.77 with hardening), 338 s, app still answering. Not measured: NodeGoat. Values inside the path
+  0.51 (0.77 with hardening), 338 s, app still answering. Not measured: NodeGoat.
+* ZAP now gets one request per route whose handler reads named inputs
+  (`req.query.q`, `request.args.get("q")`, `req.body.email`), built from the
+  source (`engines/api_testing/request_seeds.py`); requests with a body only in
+  an attacking scan. Juice Shop: 27 such requests, and ZAP then found both SQL
+  injections (login and product search): **Tier A 2/10 -> 4/10**, precision
+  0.52 (0.79 with hardening), 464 s, app still answering. VAmPI gets none (its
+  handlers are bound by its API description), so its path-value injection is
+  still missed. Values inside the path
   (`/users/{username}`), where VAmPI's SQL injection is, are still not attacked.
 
 **The targets (Juice Shop Tier B at least 8/16, NodeGoat at least 3/6, main-list

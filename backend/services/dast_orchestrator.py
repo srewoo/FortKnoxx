@@ -15,6 +15,7 @@ import httpx
 
 from engines.api_testing.ledger import tagged
 from engines.api_testing.probe_confirm import confirm_probe_findings
+from engines.api_testing.request_seeds import request_seeds
 from engines.api_testing.safe_get import is_safe_to_open
 from engines.api_testing.scan_access import run_graphql_suite
 from engines.api_testing.scan_support import (  # noqa: F401 — schemathesis_identities re-exported
@@ -600,6 +601,7 @@ async def run_dast_scan(
                 api_spec_path=spec,
                 auth_config=auth_config,
                 seed_urls=_seed_urls(target_url, harvested),
+                seed_requests=request_seeds(target_url, repo_path, writes=zap_mode == "full"),
                 enable_dom_xss=enable_dom_xss,
                 enable_beta_rules=enable_dom_xss or enable_nosql,
             )

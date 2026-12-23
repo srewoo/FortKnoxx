@@ -81,6 +81,7 @@ class ZAPDastScanner:
         api_spec_path: str | None = None,
         auth_config: dict | AuthConfig | None = None,
         seed_urls: list[str] | None = None,
+        seed_requests: list[dict] | None = None,
         enable_dom_xss: bool = False,
         enable_beta_rules: bool = False,
     ) -> list[dict]:
@@ -98,6 +99,7 @@ class ZAPDastScanner:
             spider=SpiderConfig(scope_excludes=[WIPES_STATE_URL]),
             timeout_seconds=_timeout_seconds(),
             seed_urls=list(seed_urls or []),
+            seed_requests=list(seed_requests or []),
             enable_dom_xss=enable_dom_xss,
             enable_beta_rules=enable_beta_rules,
         )

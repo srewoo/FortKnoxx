@@ -98,7 +98,7 @@ async def test_dast_orchestrator_passes_auth_zap_and_schemathesis(monkeypatch):
         return httpx.Response(200, text="ok")
 
     class _FakeZap:
-        async def scan_target(self, target_url, scan_type="baseline", api_spec_path=None, auth_config=None, seed_urls=None, enable_dom_xss=False, enable_beta_rules=False):
+        async def scan_target(self, target_url, scan_type="baseline", api_spec_path=None, auth_config=None, seed_urls=None, seed_requests=None, enable_dom_xss=False, enable_beta_rules=False):
             assert auth_config["bearer_token"] == "tok-xyz"
             assert api_spec_path == "https://staging.example.com/openapi.json"
             return [{"title": "ZAP Finding", "severity": "medium", "detected_by": "ZAP"}]
