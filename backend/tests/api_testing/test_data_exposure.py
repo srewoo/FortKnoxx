@@ -93,7 +93,7 @@ def test_should_report_jsonpath_and_ids_for_body_findings():
     assert by_loc["$.data.users[3].ssn"]["evidence"]["masked_sample"] == "***-**-6789"
     assert by_loc["$.data.users[3].card"]["evidence"]["masked_sample"] == "4111********1111"
     cred = by_loc["$.data.secret"]
-    assert cred["test_id"] == "FK-SDE002" and cred["cwe"] == "CWE-312" and cred["severity"] == "high"
+    assert cred["test_id"] == "FK-SDE002" and cred["cwe"] == "CWE-522" and cred["severity"] == "high"
     f = by_loc["$.data.users[3].ssn"]
     assert (f["category"], f["line_start"], f["line_end"], f["runtime_verified"]) == ("data-exposure", 1, 1, True)
     assert f["detected_by"] == "FortKnoxx Data Exposure" and f["file_path"] == "/v1/users/42"
@@ -171,3 +171,16 @@ def test_should_never_store_raw_values():
     for f in obs.findings():
         assert len(f["evidence"]["sha256"]) == 64 and set(f["evidence"]) == {
             "detector", "location", "endpoint", "identity", "masked_sample", "sha256"}
+
+
+def test_should_not_report_the_key_a_user_gets_to_set_up_two_factor():
+    secret = {"setup": False, "secret": "JBSWY3DPEHPK3PXP", "email": "a@x.io", "setupToken": JWT}
+    assert observe(secret, url="https://api.test/rest/2fa/status").findings() == []
+    assert observe(secret, url="https://api.test/api/mfa/setup").findings() == []
+    found = observe(secret, url="https://api.test/api/users/2").findings()  # anywhere else both are leaks
+    assert {f["evidence"]["detector"] for f in found} == {"credential-field", "jwt"}
+    # Still a leak on a two-factor path: every user's secret in a list, or a password hash.
+    listed = observe({"users": [secret, secret]}, url="https://api.test/admin/mfa/users").findings()
+    assert {f["evidence"]["detector"] for f in listed} == {"credential-field", "jwt"}
+    hashed = observe({"password_hash": PASSWORD}, url="https://api.test/api/mfa/setup").findings()
+    assert [f["test_id"] for f in hashed] == ["FK-SDE002"]

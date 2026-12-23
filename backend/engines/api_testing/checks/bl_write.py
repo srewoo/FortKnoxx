@@ -102,5 +102,6 @@ def _self_reversing_update(method: str, url: str, template: str, owner: Identity
 
     return ProofTest("FK-BL008", "Broken Object Level Authorization (write via user id)", "CWE-639", "high",
                      template, baseline, control, attack, cleanup=cleanup,
+                     method=method,
                      description="Another user changed this user's record; the owner read the change back. "
                                  "The original value was restored.")

@@ -20,7 +20,7 @@ from engines.api_testing.data_exposure import DataExposureObserver
 from engines.api_testing.http import add_observer
 from engines.api_testing.ledger import attack_context
 from services.access_matrix import build_cells, store_matrix
-from services.api_catalog import known_routes
+from services.api_catalog import known_routes, normalise
 
 logger = logging.getLogger(__name__)
 
@@ -65,9 +65,18 @@ async def _routes_in_scope(db: Any, repo_id: str, scan: dict[str, Any]) -> list[
     """All known routes, or for a PR scan only those defined in the changed files."""
     changed = set(scan.get("changed_files") or ())
     if not changed:
-        return await known_routes(db, repo_id)
+        return _distinct(await known_routes(db, repo_id))
     docs = await db.api_code_routes.find({"repo_id": repo_id}, {"_id": 0}).to_list(10_000)
-    return [(d["method"], d["template"]) for d in docs if d.get("file") in changed]
+    return _distinct([(d["method"], d["template"]) for d in docs if d.get("file") in changed])
+
+
+def _distinct(routes: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """One route per method and path. The code may say ``{carId}`` where the spec says ``{vehicleId}``:
+    testing both doubles the requests and reports every flaw twice. The first source (the code) names it."""
+    kept: dict[tuple[str, str], tuple[str, str]] = {}
+    for method, template in routes:
+        kept.setdefault((method, normalise(template)), (method, template))
+    return list(kept.values())
 
 
 async def run_access_suite(

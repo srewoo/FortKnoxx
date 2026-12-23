@@ -85,6 +85,6 @@ def finish(test: ProofTest, case: Reversible, method: str = "POST") -> ProofTest
             test.description += " The scan undid its changes."
 
     test.cleanup = cleanup
-    test.method = method  # type: ignore[attr-defined]
+    test.method = method
     test.cell = (f"{method} {test.target}", "other_user")
     return test

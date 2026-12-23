@@ -85,3 +85,11 @@ def test_a_finding_located_in_source_is_scored_on_the_route_it_names():
                "test_id": "FKX-POL-001", "proof_outcome": "confirmed"}
     result = score.score("juice_shop", [live, in_code])
     assert result["main_list"] == {"findings": 2, "distinct": 1, "true": 1, "hardening": 0, "unmatched": 0}
+
+
+def test_a_route_that_takes_every_method_matches_the_case_but_another_method_does_not():
+    score = _load_scorer()
+    any_method = {"file_path": "views.py", "url": "/workshop/api/shop/orders/{order_id}", "method": "ANY",
+                  "cwe": "CWE-306", "test_id": "FKX-POL-002", "proof_outcome": "confirmed"}
+    assert score.score("crapi", [any_method])["main_list"]["true"] == 1
+    assert score.score("crapi", [{**any_method, "method": "DELETE"}])["main_list"]["unmatched"] == 1

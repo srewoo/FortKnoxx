@@ -124,6 +124,15 @@ FEATURES: dict[str, Feature] = {
         S, ("test:tests/api_testing/test_request_seeds.py",),
         note="requests for ZAP built from handler source; bodies only in an attacking scan off production",
     ),
+    "feature:own_update_checks": Feature(
+        S, ("test:tests/api_testing/test_own_update.py",),
+        note="FK-BL013 sets a quantity/price of the test user's own object to -1 and puts it back; never on "
+        "production. Proven on crAPI (orders), see benchmarks/dast/README.md",
+    ),
+    "feature:shared_data_checks": Feature(
+        S, ("test:tests/api_testing/test_shared_data.py",),
+        note="FK-SDE004 reads only; confirmed needs both the other test user's e-mail and a private object id",
+    ),
     "feature:llm_api_checks": Feature(X, note="engines/api_testing/checks/llm_*; not wired into scans"),
 }
 

@@ -174,11 +174,86 @@ What was wrong:
   the scorer scores it on the route it names, so it no longer counts against
   precision. Without ZAP: Juice Shop 7/16, precision 0.56 (0.69); VAmPI 3/5,
   0.50 (1.00); NodeGoat (held out) 1/6, 0.57 (1.00). crAPI with ZAP: Tier A
-  0/3, 0.27 (0.77), 749 s. An access-only crAPI scan takes about 12 minutes;
-  why has not been looked into.
+  0/3, 0.27 (0.77), 749 s. An access-only crAPI scan took about 12 minutes
+  (explained and fixed below).
 
-**The targets (Juice Shop Tier B at least 8/16, NodeGoat at least 3/6, main-list
-precision at least 60%) are not met.** The held-out app did not improve, so the
+* Speed, noise and three new checks, from crAPI's misses and the main lists of
+  the development apps (same day):
+
+  | App | Tier A | Tier B | Precision, old answer key | Precision, with the 3 added entries | Time |
+  | --- | --- | --- | --- | --- | ---: |
+  | crAPI, no ZAP | 0/3 | **5/10** (was 3/10) | 0.55 (0.82) | 0.73 (1.00) | 208 s (was 717 s) |
+  | crAPI, ZAP attacking | 0/3 | 5/10 | 0.44 (0.81), was 0.27 (0.77) | 0.56 (0.94) | 270 s (was 749 s) |
+  | Juice Shop, no ZAP | 0/10 | 7/16 | 0.69 (0.85), was 0.56 (0.69) | 0.85 (1.00) | 82 s |
+  | Juice Shop, ZAP attacking | 4/10 | 7/16 | 0.65 (0.83), was 0.54 (0.78) | 0.74 (0.91) | 360 s |
+  | VAmPI, no ZAP | 0/2 | 3/5 | 0.50 (1.00) | same | < 1 s |
+  | NodeGoat (held out), no ZAP | 2/10 | 1/6 | 0.50 (1.00), was 0.57 (1.00) | same | 18 s |
+
+  Precision is given twice (the figure in brackets counts hardening findings as
+  true) because three entries were added to the answer key today; see below.
+  NodeGoat's precision fell only because two copies of its one proven flaw are
+  now one finding (3 true of 6, before 4 of 7). Juice Shop's `/metrics` case
+  was hit in one of three runs without ZAP.
+
+  - **Why crAPI took 12 minutes.** Its chatbot service is not running and the
+    gateway answers 502 for it. The throttle read that as the whole site being
+    overloaded and waited up to a minute before every request, and it kept
+    doubling the wait on good answers too. A part of a site that has only ever
+    answered 502/503/504 while the rest works is now treated as down, not
+    busy, and a good answer halves the wait. The 200 s left are crAPI's own
+    (each order request waits 5 s for a payment host it cannot reach).
+  - **One flaw, one finding.** The same route under two parameter names (code
+    `{carId}`, API description `{vehicleId}`) was tested and reported twice,
+    and each object and test user gave another copy: 12 findings for one
+    vehicle-location flaw are now 1, which says how many cases showed it. A
+    ZAP alert that is a setting (a missing header, an open CORS answer) is one
+    finding listing its addresses instead of up to five. crAPI's list with ZAP
+    went from 48 findings to 18.
+  - **FK-SDE004** (new): a shared response gives one test user the other's
+    e-mail address *and* the id of an object only they can list. Both are
+    needed, in the same entry, for a proven finding; otherwise it goes to review. Proves crAPI's
+    post feed (author e-mail and vehicle id).
+  - **FK-BL013 on an existing object** (new): the owner sets a quantity, price
+    or stock count of their own object to -1 and puts it back. Proven, not
+    review-only, because the field is the application's own. Proves crAPI's
+    order quantity. Never on production. It touches only an object that is
+    provably the test user's (created by them, naming them as owner, or listed
+    by them and nobody else), sends the whole object back on a PUT so nothing
+    else is lost, compares the whole object afterwards and says so if it differs.
+  - A proven write is now joined to the handler of its own method (a proven
+    `PUT` was reported against the `DELETE` handler on the same path), the
+    secret a user is given to set up two-factor sign-in is no longer a leak,
+    and a credential in a response is CWE-522, not CWE-312 (cleartext storage).
+  - NodeGoat lost its NoSQL finding in one run: the request built from the
+    code used a value that matched nothing, which that app answers with a 500,
+    and the probe gave up. It now retries with plainer values. This was seen
+    in our own finding list, not in NodeGoat's misses.
+  - The scorer treated a framework route that takes every method (`ANY`) as a
+    method mismatch; fixed. Three entries were added to `also_true` after
+    checking each by hand (noted in `ground_truth.yaml`): crAPI's
+    `management/users/all` (its view is named and documented as admin-only and
+    checks only for a signed-in user), Juice Shop's `POST /api/Complaints` with
+    another user's id and `/rest/saveLoginIp` returning the password hash. They
+    were found by the scanner first, which is why both precision columns are
+    shown. Tier A/B cases are unchanged. crAPI's open CORS answer (confirmed
+    with curl) was left out of the key and still counts against precision.
+  - A target that can no longer be reached (ten requests in a row that could
+    not connect) is not hammered: one request every five seconds looks whether
+    it is back, and the scan is reported as partial with the reason, instead
+    of "completed" with nothing found.
+  - An independent review of this batch found 13 issues; all were fixed before
+    it was committed (the ownership and whole-object rules above, the throttle
+    not treating a part that answered 401 as down, two-factor paths still
+    reporting password hashes and lists of secrets, among others).
+
+  Still missed on crAPI: the three video cases (the test users have no video),
+  the mechanic report (its id is in a query value and no test user has one),
+  and brute-forcing the one-time code (not attempted).
+
+**Precision meets the 60% target on Juice Shop with either answer key, and on
+crAPI without ZAP only with the added entries. The Tier B targets (Juice Shop at
+least 8/16, NodeGoat at least 3/6) are still not met, and the held-out app has
+not improved.** The held-out app did not improve, so the
 gains above may not carry over to other applications. Known gaps: most
 server-rendered pages (NodeGoat), records addressed by a name rather than an id
 (`PUT /users/{name}/password`), value tampering

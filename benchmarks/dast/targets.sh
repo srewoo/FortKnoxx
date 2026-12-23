@@ -22,9 +22,9 @@ up() {
         broker)  # runs ZAP for `run.sh --zap`; the only container here that gets the Docker socket
             docker image inspect fortknoxx-broker:dev >/dev/null 2>&1 \
                 || docker build -q -t fortknoxx-broker:dev ../../apps/scanner-broker
-            docker run --rm -v fkx-bench-work:/w alpine chown 1000:1000 /w
+            docker run --rm -v fkx-bench-work:/w alpine:3.20 chown 1000:1000 /w
             token="$(openssl rand -hex 24)"  # throwaway: kept only as a label on this container
-            sock_gid="$(docker run --rm -v /var/run/docker.sock:/s alpine stat -c %g /s)"
+            sock_gid="$(docker run --rm -v /var/run/docker.sock:/s alpine:3.20 stat -c %g /s)"
             # On its own network: the apps under test are exploitable by design and must not reach it.
             docker network create fkx-bench-ctl >/dev/null 2>&1 || docker network inspect fkx-bench-ctl >/dev/null
             docker run -d --rm --name fkx-bench-broker --network fkx-bench-ctl --label "fkx.token=$token" \

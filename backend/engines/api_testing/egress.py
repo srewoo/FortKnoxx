@@ -11,7 +11,15 @@ Decides, per outgoing request, whether it may leave and where it connects:
 * **Back-off on overload**: when most recent responses from a host say it
   can't keep up, pause before sending more (exponential, capped). That is a
   429, 502, 503 or 504, and a 500 from a path that worked before. Some apps
-  answer every unknown path with a 500; those only slow the scan down.
+  answer every unknown path with a 500; those only slow the scan down. A part
+  of the site that has only ever answered 502/503/504, while another part
+  answered properly in the meantime, is a component that is down, not a
+  server that is busy: it doesn't slow the scan.
+* **Lost target**: after ``lost_after`` requests in a row that could not even
+  connect, the target counts as gone. Requests then fail at once instead of
+  each waiting for a timeout; one is let through every ``recheck_s`` seconds
+  to see whether it is back. ``lost`` stays set, so the scan is reported as
+  incomplete, not clean. A slow or reset answer is not a lost target.
 * **Kill switch** — ``stop()`` blocks every further request of the scan.
 
 Every allow/block decision is logged as one JSON line.
@@ -92,7 +100,17 @@ class EgressPolicy:
     backoff_s: float = 2.0
     max_backoff_s: float = 60.0
     error_pause_s: float = 0.2
+    dead_after: int = 3  # gateway errors, and no success, before a part of the site counts as down
+    lost_after: int = 10
+    recheck_s: float = 5.0
+    lost: bool = False
+    _failures: dict[str, int] = field(default_factory=dict)
+    _last_try: dict[str, float] = field(default_factory=dict)
+    _seq: dict[str, int] = field(default_factory=dict)  # answers received per host
+    _last_ok: dict[str, int] = field(default_factory=dict)  # _seq of the host's last answer below 400
+    _down: set[tuple[str, str]] = field(default_factory=set)
     _worked: set[tuple[str, str]] = field(default_factory=set)
+    _areas: dict[tuple[str, str], list[int]] = field(default_factory=dict)  # (host, /first/second) -> [answered, gateway errors, first error at]
     resolver: Resolver = system_resolver
     clock: Callable[[], float] = time.monotonic
     sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep
@@ -161,19 +179,65 @@ class EgressPolicy:
         await bucket.acquire()
         self.stats["allowed"] += 1
 
+    def connection_failed(self, host: str) -> None:
+        """The request could not connect at all (refused, unreachable, connect timeout)."""
+        host = host.lower()
+        self._failures[host] = self._failures.get(host, 0) + 1
+        self._last_try[host] = self.clock()
+        if self._failures[host] == self.lost_after:
+            self.lost = True
+            self._log("lost", host, f"{self.lost_after} requests in a row could not connect")
+
+    def is_gone(self, host: str) -> bool:
+        """True while the target cannot be reached; one caller every ``recheck_s`` seconds is told False, to look again."""
+        host = host.lower()
+        if self._failures.get(host, 0) < self.lost_after:
+            return False
+        if self.clock() - self._last_try.get(host, 0.0) >= self.recheck_s:
+            self._last_try[host] = self.clock()
+            return False
+        return True
+
     def after_response(self, host: str, status: int, path: str = "") -> None:
         host = host.lower()
+        self._failures[host] = 0
         if status < 400 and len(self._worked) < 5000:
             self._worked.add((host, path))
         is_overloaded = status in OVERLOADED or (status >= 500 and (host, path) in self._worked)
+        if self._is_down(host, path, status):
+            is_overloaded = False
         current = self._penalty.get(host, 0.0)
         if self._is_spiking(self._recent, host, is_overloaded):
-            grown = current * 2 if current >= self.backoff_s else self.backoff_s
-            self._penalty[host] = min(self.max_backoff_s, grown)
+            # Only another overloaded answer raises the pause; a good one, while the bad ones age out, halves it.
+            if not is_overloaded:
+                self._penalty[host] = current / 2
+            else:
+                grown = current * 2 if current >= self.backoff_s else self.backoff_s
+                self._penalty[host] = min(self.max_backoff_s, grown)
         elif self._is_spiking(self._errors, host, status >= 500 and not is_overloaded):
             self._penalty[host] = self.error_pause_s
         elif status < 500 and not is_overloaded:
             self._penalty[host] = 0.0
+
+    def _is_down(self, host: str, path: str, status: int) -> bool:
+        """This part of the site (first two path segments) has only ever answered 502/503/504,
+        and another part of the host answered properly since it began to."""
+        area = (host, "/".join(path.split(" ", 1)[-1].strip("/").split("/")[:2]))
+        counts = self._areas.setdefault(area, [0, 0, 0]) if len(self._areas) < 2000 else self._areas.get(area, [0, 0, 0])
+        seq = self._seq[host] = self._seq.get(host, 0) + 1
+        if status < 400:
+            self._last_ok[host] = seq
+        if status not in (502, 503, 504):
+            counts[0] += 1  # any real answer, a 401 or 404 included, means this part is alive
+            self._down.discard(area)
+            return False
+        counts[1] += 1
+        counts[2] = counts[2] or seq  # when this part first failed
+        # Another part answered properly AFTER this one began failing: the server works, this part does not.
+        others_work_now = self._last_ok.get(host, 0) > counts[2]
+        if counts[0] == 0 and counts[1] >= self.dead_after and others_work_now and len(self._down) < 2000:
+            self._down.add(area)  # stays down until it gives a real answer
+        return area in self._down
 
     def _is_spiking(self, history: dict[str, deque], host: str, is_bad: bool) -> bool:
         recent = history.setdefault(host, deque(maxlen=self.spike_window))

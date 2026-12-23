@@ -66,10 +66,29 @@ async def new_request_ledger(db: Any, repo_id: str) -> RequestLedger:
         return RequestLedger()
 
 
+TARGET_LOST = (
+    "The target stopped answering during the scan (several requests in a row got no answer). Checks made while "
+    "it was down could not run, so finding nothing there does not mean it is safe. Run the scan again."
+)
+
+
 async def record_route_coverage(
-    db: Any, repo_id: str, scan_id: str, request_ledger: RequestLedger, harvested: list[str]
+    db: Any,
+    repo_id: str,
+    scan_id: str,
+    request_ledger: RequestLedger,
+    harvested: list[str],
+    into: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
-    """Persist what this scan sent and report what was never tested (task 2.3)."""
+    """Persist what this scan sent and report what was never tested (task 2.3).
+
+    ``into``: the scan's coverage ledger; marked incomplete when the target was lost on the way.
+    """
+    if into is not None and request_ledger.target_lost:
+        into["scan_completeness"] = "PARTIAL"
+        into.setdefault("scanners_failed_or_skipped", []).append(
+            {"name": "Target", "status": "failed", "duration_ms": 0, "findings_count": 0, "error": TARGET_LOST}
+        )
     try:
         await record_harvested(db, repo_id, harvested)
         await persist_route_coverage(db, repo_id, scan_id, request_ledger.snapshot())

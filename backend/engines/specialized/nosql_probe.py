@@ -117,6 +117,12 @@ class NoSqlProbe:
         if not params:
             return []
         baseline = await self._get(client, url, headers)
+        for honest in ("0", ""):  # the value may just match nothing ("no results" as a 500): try plainer ones
+            if baseline is None or baseline.status_code < 500:
+                break
+            params = [(key, honest) for key, _ in params]
+            parsed = parsed._replace(query=urlencode(params, doseq=True))
+            baseline = await self._get(client, urlunparse(parsed), headers)
         if baseline is None or baseline.status_code >= 500:
             return []
         base_len = len(baseline.content)

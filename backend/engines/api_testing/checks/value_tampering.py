@@ -119,6 +119,7 @@ def value_tampering_proof(
         control,
         attack,
         cleanup=cleanup,
+        method="POST",
         max_outcome="likely",
         description="An object was created with a value that should be refused, such as a negative quantity or "
         "price or a zero rating, and the server stored it. Decide whether this value is valid here.",

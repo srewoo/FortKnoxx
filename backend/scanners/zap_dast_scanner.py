@@ -19,14 +19,12 @@ signature is preserved for callers that haven't migrated yet.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import os
 import shutil
 import tempfile
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
 from urllib.parse import urlparse
 
 import httpx
@@ -46,15 +44,12 @@ from .zap import (
     discover_openapi_spec_url,
 )
 from .zap.automation import build_automation_plan, render_yaml
-from .zap.plugin_map import canonical_for_plugin
+from .zap.report import parse_report as _parse_report
 
 logger = logging.getLogger(__name__)
 
 ZAP_IMAGE = "ghcr.io/zaproxy/zaproxy:stable"
 ZAP_ARGS = ("zap.sh", "-cmd", "-autorun", "/zap/wrk/plan.yaml")
-
-# Risk → severity mapping (ZAP riskcode 0..3).
-_RISK_TO_SEVERITY = {"3": "high", "2": "medium", "1": "low", "0": "info"}
 
 
 # --------------------------------------------------------------------------- public class
@@ -365,109 +360,6 @@ async def _looks_like_spa(target_url: str) -> bool:
         or "main." in body or "runtime." in body
     )
     return has_root_div and bundle_ref
-
-
-# --------------------------------------------------------------------------- report parsing
-
-
-def _parse_report(report_path: Path) -> list[dict]:
-    if not report_path.is_file():
-        logger.warning("ZAP report not found: %s", report_path)
-        return []
-    try:
-        data = json.loads(report_path.read_text())
-    except json.JSONDecodeError as exc:
-        logger.error("Bad ZAP report JSON: %s", exc)
-        return []
-
-    findings: list[dict] = []
-    for site in data.get("site", []):
-        for alert in site.get("alerts", []):
-            severity = _RISK_TO_SEVERITY.get(str(alert.get("riskcode", "0")), "info")
-            name = alert.get("name", "Unknown")
-            # Feature 5: trust the plugin id over the (sometimes wrong/generic)
-            # alert name and ZAP's occasionally-zero cweid.
-            canonical = canonical_for_plugin(alert.get("pluginid"), alert.get("alertRef"))
-            zap_cwe = _normalise_cwe(alert.get("cweid"))
-            if canonical:
-                vuln_type, cwe, owasp = canonical
-                corrected = zap_cwe is not None and zap_cwe != cwe
-            else:
-                vuln_type, cwe, owasp = (alert.get("alert", "web_vulnerability"), zap_cwe, _alert_to_owasp(alert))
-                corrected = False
-            for inst in alert.get("instances", [])[:5]:
-                url = inst.get("uri") or inst.get("url") or alert.get("url") or ""
-                method = (inst.get("method") or "GET").upper()
-                param = inst.get("param") or ""
-                findings.append({
-                    "title": name,
-                    "description": alert.get("desc", ""),
-                    "severity": severity,
-                    # `file_path` carries the URL path so the triage
-                    # fingerprint collapses with Nuclei / Schemathesis
-                    # findings on the same endpoint+CWE.
-                    "file_path": _url_to_endpoint(url),
-                    "url": url,
-                    "method": method,
-                    "param": param,
-                    "line_start": 1,
-                    "line_end": 1,
-                    "detected_by": "zap_dast",
-                    "category": "DAST",
-                    "type": vuln_type,
-                    "cwe": cwe,
-                    "cwe_id": cwe,
-                    "zap_plugin_id": str(alert.get("pluginid") or ""),
-                    "cwe_corrected_from": zap_cwe if corrected else None,
-                    "owasp_category": owasp,
-                    "confidence": alert.get("confidence", "Medium"),
-                    "solution": alert.get("solution", ""),
-                    "reference": alert.get("reference", ""),
-                    "evidence": (inst.get("evidence") or "")[:200],
-                })
-    logger.info("ZAP DAST produced %d findings", len(findings))
-    return findings
-
-
-def _url_to_endpoint(url: str) -> str:
-    """Strip scheme+host so URLs from different scanners normalise."""
-    if not url:
-        return ""
-    parsed = urlparse(url)
-    path = parsed.path or "/"
-    return path.rstrip("/") or "/"
-
-
-def _normalise_cwe(value: Any) -> str | None:
-    if value in (None, "", "-1", -1, "0", 0):
-        return None
-    from engines.triage.cwe_map import normalise_cwe
-
-    return normalise_cwe(value)
-
-
-def _alert_to_owasp(alert: dict) -> str:
-    name = (alert.get("name") or "").lower()
-    table = (
-        ("sql", "A03:2021 - Injection"),
-        ("xss", "A03:2021 - Injection"),
-        ("injection", "A03:2021 - Injection"),
-        ("ssrf", "A10:2021 - Server-Side Request Forgery"),
-        ("authentication", "A07:2021 - Identification and Authentication Failures"),
-        ("session", "A07:2021 - Identification and Authentication Failures"),
-        ("access control", "A01:2021 - Broken Access Control"),
-        ("authorization", "A01:2021 - Broken Access Control"),
-        ("csrf", "A01:2021 - Broken Access Control"),
-        ("cryptographic", "A02:2021 - Cryptographic Failures"),
-        ("ssl", "A02:2021 - Cryptographic Failures"),
-        ("tls", "A02:2021 - Cryptographic Failures"),
-        ("logging", "A09:2021 - Security Logging and Monitoring Failures"),
-        ("component", "A06:2021 - Vulnerable and Outdated Components"),
-    )
-    for needle, owasp in table:
-        if needle in name:
-            return owasp
-    return "A05:2021 - Security Misconfiguration"
 
 
 # --------------------------------------------------------------------------- legacy entry point

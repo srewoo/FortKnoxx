@@ -664,7 +664,7 @@ async def run_dast_scan(
             scanner_runs=scanner_runs,
             findings=stamped,
         )
-        ledger["route_coverage"] = await record_route_coverage(db, repo_id, scan_id, request_ledger, harvested)
+        ledger["route_coverage"] = await record_route_coverage(db, repo_id, scan_id, request_ledger, harvested, ledger)
         attack_chains = correlate_attack_chains(stamped, discovered_endpoints=discovery)
         final_status = "completed" if ledger["scan_completeness"] == "COMPLETE" else "partial"
         await db.scans.update_one(

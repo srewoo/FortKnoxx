@@ -77,3 +77,23 @@ async def test_should_skip_endpoints_without_query_params():
     findings = await _probe(handler, get_endpoints=["/rest/products"])
     assert findings == []
     assert len(calls) <= 1  # a single baseline fetch at most, no operator mutations
+
+
+@pytest.mark.asyncio
+async def test_should_try_a_plainer_value_when_the_given_one_finds_nothing():
+    """Some apps answer "no results" with a 500: that is not a reason to skip the parameter."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        q = unquote(request.url.query.decode())
+        if "[$where]" in q or q == "threshold=1":
+            return httpx.Response(500, text="No allocations found")
+        return httpx.Response(200, json=[{"x": 1}])
+
+    findings = await _probe(handler, get_endpoints=["/allocations/2?threshold=1"])
+    assert any("$where" in f["title"] for f in findings)
+
+
+@pytest.mark.asyncio
+async def test_should_skip_a_parameter_that_fails_whatever_it_is_given():
+    findings = await _probe(lambda request: httpx.Response(500), get_endpoints=["/broken?x=1"])
+    assert findings == []

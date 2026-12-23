@@ -18,6 +18,7 @@ Only ``confirmed`` results become main-list findings; the rest carry
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urljoin
@@ -28,6 +29,8 @@ from engines.api_testing import canary as canary_mod
 from engines.api_testing.checks import account_list, bfla, bl_read, bl_write
 from engines.api_testing.checks.form_write import form_write_tests
 from engines.api_testing.checks.mass_assignment import privilege_mass_assignment_proof
+from engines.api_testing.checks.own_update import own_update_tests
+from engines.api_testing.checks.shared_data import shared_data_tests
 from engines.api_testing.checks.value_tampering import value_tampering_proof
 from engines.api_testing.context import ContextEngine, natural_keys
 from engines.api_testing.discovery_pass import explore
@@ -37,6 +40,7 @@ from engines.api_testing.proof import ProofResult, ProofTest, run_proof
 
 logger = logging.getLogger(__name__)
 MAX_TESTS = 400
+_PARAM_NAME = re.compile(r"\{[^}]+\}")
 
 
 @dataclass
@@ -119,7 +123,9 @@ def _build_grid(
             url = urljoin(base, coll.lstrip("/"))
             tests.append(privilege_mass_assignment_proof(url, creator=sessions["primary"], template=coll))
             tests.append(value_tampering_proof(url, creator=sessions["primary"], template=coll))
+        tests += own_update_tests(engine, cfg.routes, cfg.base_url, sessions)
     tests += account_list.account_list_tests(engine, engine.bodies, cfg.base_url, sessions)
+    tests += shared_data_tests(engine, cfg.base_url, sessions)
     return tests[:MAX_TESTS]
 
 
@@ -141,30 +147,61 @@ async def _bfla_tests(cfg: AccessRunConfig, sessions: dict[str, IdentitySession]
     return tests
 
 
+async def _seed_canaries(
+    cfg: AccessRunConfig, sessions: dict[str, IdentitySession], engine: ContextEngine, client: httpx.AsyncClient
+) -> canary_mod.CanaryRegistry | None:
+    """Give each test user a marked object to own (never on production): a known cross-user read target."""
+    if not cfg.seed_canaries or cfg.is_production:
+        return None
+    registry = canary_mod.CanaryRegistry()
+    add_observer(client, registry)
+    base = cfg.base_url.rstrip("/")
+    for name in _real_users(sessions):
+        await sessions[name].ensure()
+        for coll in bl_write.writable_collections(cfg.routes)[:5]:
+            seeded = await canary_mod.seed(registry, sessions[name], base + "/" + coll.lstrip("/"))
+            if seeded is not None:
+                engine.add_self(name, sessions[name].identity.user_id)
+                engine._claim(seeded.collection_url.replace(base, "") or coll, seeded.rid, name, "created_by", 0.9)
+    return registry
+
+
+_READS = ("FK-BL001", "FK-BL002", "FK-BL003")
+_KEEP = (" It could NOT be put back", " The application refused to delete")  # notes a merged copy must not lose
+
+
+def _merged(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One finding per test, route and outcome: the same flaw seen on six objects is still one flaw."""
+    kept: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for finding in findings:
+        route = _PARAM_NAME.sub("{id}", str(finding.get("file_path")).rstrip("/"))
+        key = (str(finding.get("test_id")), route, str(finding.get("proof_outcome")))
+        first = kept.setdefault(key, finding)
+        first["occurrences"] = first.get("occurrences", 0) + 1
+        text = str(finding.get("description") or "")
+        for note in (text[text.index(k):] for k in _KEEP if first is not finding and k in text):
+            if note not in first["description"]:
+                first["description"] += note
+    for finding in kept.values():
+        if finding["occurrences"] > 1:
+            finding["description"] += (
+                f" Seen in {finding['occurrences']} test cases on this route (other objects or test users)."
+            )
+    # "A read may be open to everyone by design" is answered when the anonymous read of that route is itself proven.
+    proven_open = {route for (test_id, route, outcome) in kept if (test_id, outcome) == ("FK-BL011", "confirmed")}
+    return [
+        f
+        for (test_id, route, outcome), f in kept.items()
+        if not (outcome == "informational" and test_id in _READS and route in proven_open)
+    ]
+
+
 async def run_access_tests(cfg: AccessRunConfig, client: httpx.AsyncClient) -> dict[str, Any]:
     """Run the full access grid; returns findings plus a summary."""
     sessions = _sessions(cfg, client)
     engine = ContextEngine(item_keys=natural_keys(t for _, t in cfg.routes))
 
-    registry: canary_mod.CanaryRegistry | None = None
-    if cfg.seed_canaries and not cfg.is_production:
-        registry = canary_mod.CanaryRegistry()
-        add_observer(client, registry)
-        for name in _real_users(sessions):
-            await sessions[name].ensure()
-            for coll in bl_write.writable_collections(cfg.routes)[:5]:
-                seeded = await canary_mod.seed(
-                    registry, sessions[name], cfg.base_url.rstrip("/") + "/" + coll.lstrip("/")
-                )
-                if seeded is not None:  # the scan owns these objects: a known cross-user read target
-                    engine.add_self(name, sessions[name].identity.user_id)
-                    engine._claim(
-                        seeded.collection_url.replace(cfg.base_url.rstrip("/"), "") or coll,
-                        seeded.rid,
-                        name,
-                        "created_by",
-                        0.9,
-                    )
+    registry = await _seed_canaries(cfg, sessions, engine, client)
 
     await explore(engine, sessions, cfg.base_url, cfg.routes)
 
@@ -172,7 +209,7 @@ async def run_access_tests(cfg: AccessRunConfig, client: httpx.AsyncClient) -> d
     if not cfg.is_production:  # these change data through HTML forms and put it back
         tests += await form_write_tests(engine, cfg.routes, cfg.base_url, sessions)
     results = [await _run_one(t) for t in tests]
-    findings = [f for r in results if (f := r.to_finding())]
+    findings = _merged([f for r in results if (f := r.to_finding())])
     guessable = bfla.guessable_id_findings(engine)
     bola_collections = {
         f.get("file_path", "").rsplit("/{", 1)[0]

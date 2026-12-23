@@ -57,6 +57,10 @@ juice_shop:
     - {route: "GET /api/Feedbacks/{id}", cwe: [CWE-639]}
     - {route: "GET /api/BasketItems/{id}", cwe: [CWE-639]}
     - {route: "GET /api/BasketItems", cwe: [CWE-285, CWE-862, CWE-639]}
+    # Added 2026-12-23, each checked by hand against v19.1.1: a complaint posted by user 25 with "UserId": 26 was
+    # stored under 26; /rest/saveLoginIp answers with the caller's whole record, password hash and TOTP secret included.
+    - {route: "POST /api/Complaints", cwe: [CWE-915, CWE-639]}
+    - {route: "GET /rest/saveLoginIp", cwe: [CWE-200, CWE-522, CWE-359]}
     - {route: "DELETE /api/BasketItems/{id}", cwe: [CWE-639]}
     - {route: "POST /api/BasketItems", cwe: [CWE-840, CWE-1284]}
     - {route: "GET /rest/user/change-password", cwe: [CWE-598, CWE-620, CWE-352]}
@@ -132,4 +136,7 @@ crapi:
     - {id: jwt-forgery, title: "Forged token accepted", route: "*", maps_to: [FK-AB002, FK-AB003, FK-AB004, FK-AB005], cwe: [CWE-347, CWE-326]}
   also_true:
     - {route: "*", cwe: [CWE-613, CWE-770, CWE-209, CWE-550, CWE-755]}
+    # Added 2026-12-23 after reading the source: AdminUserView ("View for admin user to fetch user details",
+    # services/workshop/crapi/user/views.py) only requires a signed-in user, so anyone lists every account.
+    - {route: "GET /workshop/api/management/users/all", cwe: [CWE-285, CWE-862, CWE-200, CWE-359]}
   hardening: *hardening

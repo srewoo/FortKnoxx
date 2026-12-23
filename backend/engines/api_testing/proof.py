@@ -72,6 +72,15 @@ class Run:
 
 
 Phase = Callable[[], Awaitable[Run]]
+# A finding names its method, so it is joined to the right handler in the code and not to a sibling
+# on the same path (a proven PUT must not be reported against the DELETE handler).
+METHOD_OF = {
+    **dict.fromkeys(("FK-BL001", "FK-BL002", "FK-BL003", "FK-BL004", "FK-BL010", "FK-BL011", "FK-BL014"), "GET"),
+    "FK-SDE004": "GET",
+    "FK-BL005": "PUT",
+    "FK-BL006": "DELETE",
+    **dict.fromkeys(("FK-MA001", "FK-MA002"), "POST"),
+}
 
 
 @dataclass
@@ -92,6 +101,8 @@ class ProofTest:
     max_outcome: Outcome = "confirmed"
     # (endpoint, role) this test decides, for the access matrix (task 3.4).
     cell: tuple[str, str] | None = None
+    # The method of the request that proves it; None: the usual one for this test id (see METHOD_OF).
+    method: str | None = None
 
 
 @dataclass
@@ -130,7 +141,7 @@ class ProofResult:
             "category": "DAST",
             "description": (t.description or t.title) if confirmed else f"{self._status()} {t.description or t.title}",
             "file_path": t.target,
-            "method": getattr(t, "method", None),
+            "method": t.method or METHOD_OF.get(t.test_id),
             "url": t.target,
             "line_start": 1,
             "line_end": 1,

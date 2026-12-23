@@ -124,7 +124,7 @@ class ContextEngine:
     produced: dict[str, tuple[str, str]] = field(default_factory=dict)  # value → (template, key)
     edges: set[tuple[str, str, str, str]] = field(default_factory=set)
     item_keys: dict[str, tuple[str, ...]] = field(default_factory=dict)  # see natural_keys
-    bodies: dict[tuple[str, str], str] = field(default_factory=dict)  # (route, identity) → listing received
+    bodies: dict[tuple[str, str], str] = field(default_factory=dict)  # (route, identity) → JSON received
 
     def add_self(self, identity: str, *values: Any) -> None:
         self.self_values.setdefault(identity, set()).update(str(v) for v in values if v not in (None, ""))
@@ -150,7 +150,7 @@ class ContextEngine:
         collection = collection_of(template)
         keys = self.item_keys.get(collection, ())
         objects = doc if isinstance(doc, list) else [doc] if isinstance(doc, dict) else []
-        if method == "GET" and isinstance(doc, list) and "{" not in template:
+        if method == "GET" and isinstance(doc, list | dict) and "{" not in template:
             self.bodies[(template, identity)] = body
         if method == "GET" and isinstance(doc, list):
             self.listings.setdefault((collection, identity), set()).update(

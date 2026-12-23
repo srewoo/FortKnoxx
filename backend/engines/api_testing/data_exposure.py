@@ -11,7 +11,14 @@ Own-token rule: a JWT is ignored when the exchange is a login-style path
 (``/login``, ``/token``, ``/session``, ``/signin``, ``/auth``) or when the
 same token was sent in the request's auth headers. That is the identity
 getting its own credential back, not exposure.
+
+Own-enrolment rule: a ``secret`` field on a two-factor set-up path (``/2fa``,
+``/mfa``, ``/totp``) is the key the user must load into their authenticator;
+a token next to it is the one that completes the set-up. Only those two
+fields of a single record are let through: a list, or a password hash, on the
+same path is reported.
 """
+
 
 from __future__ import annotations
 
@@ -34,6 +41,9 @@ from engines.api_testing.exposure_walk import candidates, is_binary, normalise_l
 MAX_BODY_BYTES = 2 * 1024 * 1024
 MAX_PER_ENDPOINT_TYPE = 10
 _LOGIN_PATH = re.compile(r"/(?:login|signin|sign-in|token|session|sessions|auth|authenticate)(?:/|$)", re.I)
+_ENROL_PATH = re.compile(r"/(?:2fa|mfa|totp|two[-_]?factor)(?:[/_-]|$)", re.I)
+_ENROLMENT = frozenset({"credential-field", "jwt"})
+_ENROL_KEY = re.compile(r"^(?:(?:totp|otp|mfa|2fa)?_?secret|set_?up_?token|otpauth\w*)$", re.I)
 _ID_SEGMENT = re.compile(r"^(?:\d+|[0-9a-f]{8}-[0-9a-f-]{27}|[0-9a-f]{24})$", re.I)
 
 _TITLES = {"FK-SDE001": "Sensitive data in response body",
@@ -71,6 +81,8 @@ class DataExposureObserver:
         for raw in raws:
             if raw.detector.name == "jwt" and (raw.value in sent or (own_token and status < 400)):
                 continue
+            if raw.surface == "body" and _ENROL_PATH.search(parts.path) and _own_enrolment(raw):
+                continue
             self._record(method, url, identity, raw)
 
     def findings(self) -> list[dict]:
@@ -99,6 +111,12 @@ class DataExposureObserver:
         self._findings[key] = _finding(test_id, raw, url, method, identity, digest)
 
 
+def _own_enrolment(raw: _Raw) -> bool:
+    """The set-up key or token of ONE record. A list of them, or any other credential, is still a leak."""
+    key = raw.location.rsplit(".", 1)[-1]
+    return raw.detector.name in _ENROLMENT and "[" not in raw.location and bool(_ENROL_KEY.match(key))
+
+
 def _test_id(raw: _Raw) -> str:
     if raw.surface != "body":
         return "FK-SDE003"
@@ -109,7 +127,7 @@ def _finding(test_id: str, raw: _Raw, url: str, method: str, identity: str, dige
     parts = urlsplit(url)
     host = parts.hostname or ""
     clean_url = f"{parts.scheme}://{host}{f':{parts.port}' if parts.port else ''}{parts.path}"
-    cwe = {"FK-SDE001": "CWE-200", "FK-SDE002": "CWE-312"}.get(
+    cwe = {"FK-SDE001": "CWE-200", "FK-SDE002": "CWE-522"}.get(
         test_id, "CWE-598" if raw.surface == "url" else "CWE-200")
     owasp = ("API3:2023 Broken Object Property Level Authorization" if test_id != "FK-SDE003"
              else "API8:2023 Security Misconfiguration")

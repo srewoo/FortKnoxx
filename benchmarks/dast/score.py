@@ -64,7 +64,7 @@ def _route_matches(route: str, f: dict[str, Any]) -> bool:
         return True
     want_method, _, want_path = route.partition(" ")
     method, path = finding_route(f)
-    if method and method != want_method:
+    if method and method not in ("ANY", want_method):  # a framework route that takes every method is "ANY"
         return False
     want = _norm_path(want_path).split("/")
     got = path.split("/")

@@ -63,6 +63,7 @@ def heuristic_template(path: str) -> str:
 class RequestLedger:
     known_templates: list[str] = field(default_factory=list)
     rows: dict[tuple[str, str], dict] = field(default_factory=dict)
+    target_lost: bool = False  # the target stopped answering at some point (set by the guarded transport)
 
     def __post_init__(self) -> None:
         # Most specific first: fewer parameters, then longer literal text.

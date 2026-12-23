@@ -53,6 +53,8 @@ class GuardedTransport(httpx.AsyncBaseTransport):
             await record_audit(action="egress.block", target_type="scan", target_id=self.policy.scan_id,
                                diff={"host": host, "reason": str(exc)})
             raise
+        if self.policy.is_gone(host):
+            raise httpx.ConnectError("the target stopped answering; request not sent", request=request)
         await self.policy.before_send(host)
 
         request.headers[SCAN_MARKER_HEADER] = self.policy.scan_id
@@ -61,7 +63,13 @@ class GuardedTransport(httpx.AsyncBaseTransport):
             if request.url.scheme == "https":
                 request.extensions = {**request.extensions, "sni_hostname": host}
             request.url = request.url.copy_with(host=address)
-        response = await self.inner.handle_async_request(request)
+        try:
+            response = await self.inner.handle_async_request(request)
+        except (httpx.ConnectError, httpx.ConnectTimeout):  # not a slow or reset answer: those are not a lost target
+            self.policy.connection_failed(host)
+            if self.ledger is not None:
+                self.ledger.target_lost = self.policy.lost
+            raise
         self.policy.after_response(host, response.status_code, f"{method} {path}")
         if self.ledger is not None:  # task 2.3: the ledger records what was actually sent
             self.ledger.record(method, path, response.status_code)
