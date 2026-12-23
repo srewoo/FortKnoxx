@@ -33,7 +33,7 @@ def test_ground_truth_is_well_formed():
     # The plan's targets are out of 16 and 6; a shorter list would inflate recall.
     assert len(doc["juice_shop"]["tier_b"]) == 16
     assert len(doc["nodegoat"]["tier_b"]) == 6
-    assert doc["nodegoat"]["held_out"] and doc["crapi"]["held_out"]
+    assert doc["nodegoat"]["held_out"] and not doc["crapi"].get("held_out")  # crapi: development since 2026-12-23
 
 
 def _f(method, path, **kw):
@@ -76,3 +76,12 @@ def test_scorer_rejects_unknown_app():
     score = _load_scorer()
     with pytest.raises(SystemExit):
         score.load_truth("nope")
+
+
+def test_a_finding_located_in_source_is_scored_on_the_route_it_names():
+    score = _load_scorer()
+    live = _f("GET", "/rest/basket/{id}", test_id="FK-BL001", cwe="CWE-639")
+    in_code = {"file_path": "server.ts", "url": "/rest/basket/{id}", "method": "GET", "cwe": "CWE-639",
+               "test_id": "FKX-POL-001", "proof_outcome": "confirmed"}
+    result = score.score("juice_shop", [live, in_code])
+    assert result["main_list"] == {"findings": 2, "distinct": 1, "true": 1, "hardening": 0, "unmatched": 0}

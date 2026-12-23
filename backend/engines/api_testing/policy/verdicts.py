@@ -85,6 +85,7 @@ def _live_verdicts(policies: list[IntendedPolicy], live: Iterable[Mapping[str, o
         out.append(_finding(
             rule, _TITLES[(verdict, kind)], "high", p, where, runtime_verified=True, proof_outcome="confirmed",
             policy_verdict=verdict, live_findings=[_live_ref(f) for f in findings],
+            cwe=next((f["cwe"] for f in findings if f.get("cwe")), None),  # the same weakness, seen in the code
             description=_describe(verdict, kind, p, findings),
         ))
     return out

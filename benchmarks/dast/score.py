@@ -50,6 +50,8 @@ def _norm_path(value: str) -> str:
 
 def finding_route(f: dict[str, Any]) -> tuple[str, str]:
     raw = str(f.get("file_path") or f.get("url") or "").strip()
+    if f.get("url") and not raw.startswith("/") and "://" not in raw:
+        raw = str(f["url"]).strip()  # located in a source file, but it names the route it is about
     method = str(f.get("method") or "").upper()
     head, _, tail = raw.partition(" ")
     if tail and head.isupper():

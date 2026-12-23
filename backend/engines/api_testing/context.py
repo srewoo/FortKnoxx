@@ -48,6 +48,7 @@ class Resource:
     basis: str
     confidence: float
     private: bool | None = None
+    ids: tuple[str, ...] = ()  # every identifier the object carries (id, uuid): routes differ in which they take
 
 
 def _json(text: str) -> Any:
@@ -131,10 +132,11 @@ class ContextEngine:
     def owner_identity(self, owner_value: str) -> str | None:
         return next((i for i, vals in self.self_values.items() if owner_value in vals), None)
 
-    def _claim(self, collection: str, rid: str, owner: str, basis: str, confidence: float) -> None:
+    def _claim(self, collection: str, rid: str, owner: str, basis: str, confidence: float,
+               ids: tuple[str, ...] = ()) -> None:
         current = self.resources.get((collection, rid))
         if current is None or confidence > current.confidence:
-            self.resources[(collection, rid)] = Resource(collection, rid, owner, basis, confidence)
+            self.resources[(collection, rid)] = Resource(collection, rid, owner, basis, confidence, ids=ids or (rid,))
 
     def observe(self, identity: str, method: str, template: str, path: str, status: int, body: str) -> None:
         """Feed one exchange the scan actually sent."""
@@ -162,17 +164,18 @@ class ContextEngine:
         rid = _id_of(obj, self.item_keys.get(collection, ()))
         if rid is None:
             return
+        ids = tuple(dict.fromkeys(str(obj[k]) for k in ID_KEYS if isinstance(obj.get(k), str | int) and obj[k] != ""))
         for key, value in obj.items():
             if key in ID_KEYS or key.endswith(("Id", "_id")):
                 self.produced.setdefault(str(value), (template, key))
         owner_val = _owner_value(obj)
         owner = self.owner_identity(owner_val) if owner_val else None
         if method == "POST" and not is_list:
-            self._claim(collection, rid, identity, "created_by", 0.9)
+            self._claim(collection, rid, identity, "created_by", 0.9, ids)
         elif owner:
-            self._claim(collection, rid, owner, "owner_field", 0.8)
+            self._claim(collection, rid, owner, "owner_field", 0.8, ids)
         elif is_list and owner_val is None:
-            self._claim(collection, rid, identity, "listed_by", 0.6)
+            self._claim(collection, rid, identity, "listed_by", 0.6, ids)
 
     def _classify_param(self, identity: str, template: str, name: str, value: str) -> None:
         if value in self.self_values.get(identity, set()):

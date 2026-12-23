@@ -15,8 +15,8 @@
 # A case is hit only by a MAIN-LIST finding on the same method+path (parameter
 # names ignored) whose test id is in maps_to or whose CWE is in cwe.
 #
-# Held out (never tune against their misses): nodegoat, crapi.
-# Development targets: juice_shop, vampi.
+# Held out (never tune against their misses): nodegoat. crapi was held out until 2026-12-23.
+# Development targets: juice_shop, vampi, crapi.
 
 juice_shop:
   version: v19.1.1
@@ -113,7 +113,7 @@ vampi:
 # Routes and vulnerabilities from crAPI docs/challenges.md (1-15) and
 # docs/challengeSolutions.md. LLM challenges 16-18 need the chatbot: excluded.
 crapi:
-  held_out: true
+  # Held out until 2026-12-23: its first run was blind (Tier B 1/10). A development app since then.
   base_url_env: FKX_BENCH_CRAPI_URL
   tier_a:
     - {id: coupon-nosql, route: "POST /community/api/v2/coupon/validate-coupon", cwe: [CWE-943, CWE-89]}

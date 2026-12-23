@@ -23,6 +23,7 @@ from urllib.parse import urljoin
 
 from engines.api_testing.actions import act
 from engines.api_testing.canary import CANARY, CanaryRegistry
+from engines.api_testing.checks.read_targets import nearby
 from engines.api_testing.context import ContextEngine, Resource, _json, _owner_value, _unwrap, collection_of
 from engines.api_testing.identities import IdentitySession
 from engines.api_testing.proof import ProofTest, Run, Verdict, is_real_success
@@ -126,6 +127,9 @@ def read_cases(engine: ContextEngine, routes: list[tuple[str, str]], base_url: s
         kinds = {n: engine.params.get((template, n)) for n in names}
         collection = collection_of(template)
         known = [r for r in engine.resources.values() if r.collection == collection]
+        if len(names) == 1 and not known:  # objects listed elsewhere under the same path
+            for res, path in nearby(engine, template):
+                cases.append(ReadCase("FK-BL001", template, urljoin(base, path.lstrip("/")), res.owner, res))
         # One param, no object we created here: the id may be a user id. The oracle
         # (another user's page comes back, not a page everyone shares) decides.
         if len(names) == 1 and not known and (kinds[names[0]] in ("user_id", None)):

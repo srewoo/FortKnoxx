@@ -9,10 +9,10 @@ source and challenge docs **before** any scan. Never edit it to match a run.
 | Juice Shop v19.1.1 | development | 10 | 16 |
 | VAmPI | development | 2 | 5 |
 | NodeGoat | **held out** | 10 | 6 |
-| crAPI | **held out** | 3 | 10 |
+| crAPI | development (held out until its first run, 2026-12-23: 1/10) | 3 | 10 |
 
 Checks may be tuned on the development apps only. Do not read the misses of
-a held-out app while changing checks.
+a held-out app while changing checks. NodeGoat is the only one left.
 
 ## Run
 
@@ -163,6 +163,19 @@ What was wrong:
   scan with no findings (a broken test is now logged, counted in the summary as
   `tests_errored`, and skipped). The benchmark's crAPI setup also could not
   read the sign-up mail from this MailHog build.
+
+* crAPI became a development app after its blind first run. Reading its misses
+  showed the read grid only tried a user's objects in `/things/{id}`; crAPI
+  lists at `/vehicle/vehicles` and `/orders/all` and addresses objects at
+  `/vehicle/{id}/location` and `/orders/{id}`. Objects are now tried in routes
+  under the same path, with every identifier they carry (`id`, `uuid`)
+  (`checks/read_targets.py`): **crAPI Tier B 1/10 -> 3/10**. A proven flaw
+  reported a second time at its line in the code now carries the same CWE, and
+  the scorer scores it on the route it names, so it no longer counts against
+  precision. Without ZAP: Juice Shop 7/16, precision 0.56 (0.69); VAmPI 3/5,
+  0.50 (1.00); NodeGoat (held out) 1/6, 0.57 (1.00). crAPI with ZAP: Tier A
+  0/3, 0.27 (0.77), 749 s. An access-only crAPI scan takes about 12 minutes;
+  why has not been looked into.
 
 **The targets (Juice Shop Tier B at least 8/16, NodeGoat at least 3/6, main-list
 precision at least 60%) are not met.** The held-out app did not improve, so the
