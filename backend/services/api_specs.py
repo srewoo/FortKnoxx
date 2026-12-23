@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -80,6 +81,43 @@ def spec_operations(doc: dict[str, Any]) -> list[tuple[str, str]]:
             if str(method).lower() in _METHODS:
                 ops.append((str(method).upper(), f"{base}{path}"))
     return ops
+
+
+def spec_file(repo_path: str | None) -> str | None:
+    """Path of the first API description in the checkout, for a tool that reads the file itself."""
+    if not repo_path:
+        return None
+    return next((str(p) for p in _candidates(Path(repo_path)) if _read(p)), None)
+
+
+def retargeted(path: str, target_url: str) -> str | None:
+    """The description as JSON, with its server replaced by ``target_url`` (its path prefix is kept).
+
+    A description in a repository names production or localhost; the scan must go to the target.
+    """
+    return _retarget(_read(Path(path)), target_url)
+
+
+def retarget_text(text: str, target_url: str) -> str | None:
+    """As ``retargeted``, for a description already in memory (fetched from the application)."""
+    try:
+        doc = yaml.load(text, Loader=_LOADER) if _VERSION.search(text[:_HEAD]) else None  # noqa: S506 - safe loader
+    except (yaml.YAMLError, RecursionError, ValueError):
+        return None
+    return _retarget(
+        doc if isinstance(doc, dict) and isinstance(doc.get("paths"), dict) else None, target_url
+    )
+
+
+def _retarget(doc: dict[str, Any] | None, target_url: str) -> str | None:
+    if doc is None:
+        return None
+    target, base = urlsplit(target_url), _base_path(doc)
+    if "swagger" in doc:
+        doc = {**doc, "host": target.netloc, "schemes": [target.scheme], "basePath": base or "/"}
+    else:
+        doc = {**doc, "servers": [{"url": f"{target.scheme}://{target.netloc}{base}"}]}
+    return json.dumps(doc, default=str)
 
 
 def repository_operations(repo_path: str) -> list[tuple[str, str]]:

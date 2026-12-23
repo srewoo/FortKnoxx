@@ -5,9 +5,6 @@ across DAST scanners."""
 from __future__ import annotations
 
 import asyncio
-from unittest.mock import AsyncMock, MagicMock
-
-import pytest
 
 from engines.triage import build_fingerprint
 from scanners.zap import (
@@ -20,7 +17,6 @@ from scanners.zap import (
     ZapScanConfig,
 )
 from scanners.zap.automation import build_automation_plan, render_yaml
-
 
 # --------------------------------------------------------------------------- AF YAML shape
 
@@ -35,7 +31,7 @@ def test_plan_baseline_emits_passive_only():
     job_types = [j["type"] for j in plan["jobs"]]
     assert "spider" in job_types
     assert "activeScan" not in job_types
-    assert "report" == job_types[-1]
+    assert job_types[-1] == "report"
 
 
 def test_plan_full_includes_active_scan():

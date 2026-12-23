@@ -114,6 +114,19 @@ What was wrong:
   objects carry a description, because Juice Shop's product list broke for
   every user on a product without one.
 
+* ZAP in the benchmark (`run.sh <out> <app> --zap --active`, through the scanner
+  broker on the private network). Measured on VAmPI only: **Tier A stayed 0/2**,
+  and the attack run left VAmPI hanging at full CPU (it hit the app's
+  deliberately slow e-mail check), so an active ZAP scan can take a fragile
+  target down. Three faults in our ZAP integration were found and fixed on the
+  way: a ZAP that was skipped, timed out or crashed was recorded as "completed,
+  0 findings"; a description the app serves without an absolute server made ZAP
+  attack `/openapi.json/users/...` instead of the real routes; and ZAP was not
+  given the repository's API description when the app serves none. ZAP is also
+  kept away from addresses that wipe the app by name (`/createdb`, `/reset`).
+  Not measured: Juice Shop and NodeGoat with ZAP. Values inside the path
+  (`/users/{username}`), where VAmPI's SQL injection is, are still not attacked.
+
 **The targets (Juice Shop Tier B at least 8/16, NodeGoat at least 3/6, main-list
 precision at least 60%) are not met.** The held-out app did not improve, so the
 gains above may not carry over to other applications. Known gaps: most

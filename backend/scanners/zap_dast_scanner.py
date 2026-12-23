@@ -24,12 +24,18 @@ import logging
 import os
 import shutil
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
 import httpx
 
+from engines.api_testing.safe_get import WIPES_STATE_URL
+from scanners.zap.auth_scripts import OAUTH_CC_SCRIPT
+from scanners.zap.config import SpiderConfig
+from scanners.zap.openapi_discovery import fetch_retargeted
+from services.api_specs import retargeted
 from services.scanner_broker import BrokerError, ScannerBrokerClient, broker_from_env
 from utils.scanner_env import scanner_env
 
@@ -59,6 +65,13 @@ class ZAPDastScanner:
 
     def __init__(self, *, image: str = ZAP_IMAGE):
         self.docker_image = image
+        # "completed", or why the last scan produced nothing: "skipped: ..." / "failed: ...".
+        self.last_status = "completed"
+
+    def _not_run(self, status: str, log=logger.warning) -> list[dict]:
+        self.last_status = status
+        log("ZAP DAST %s", status)
+        return []
 
     # Kept for backward compatibility with existing callers.
     async def scan_target(
@@ -82,6 +95,7 @@ class ZAPDastScanner:
                 auto_discover=api_spec_path is None,
             ),
             auth=_coerce_auth(auth_config),
+            spider=SpiderConfig(scope_excludes=[WIPES_STATE_URL]),
             timeout_seconds=_timeout_seconds(),
             seed_urls=list(seed_urls or []),
             enable_dom_xss=enable_dom_xss,
@@ -90,14 +104,12 @@ class ZAPDastScanner:
         return await self.scan_with_config(config)
 
     async def scan_with_config(self, config: ZapScanConfig) -> list[dict]:
-        broker = broker_from_env()
+        broker, self.last_status = broker_from_env(), "completed"
         if broker is not None:
             if not await broker.available():
-                logger.warning("Scanner broker unavailable: ZAP DAST skipped")
-                return []
+                return self._not_run("skipped: the scanner broker is not reachable")
         elif not await _docker_available():
-            logger.warning("Docker not available: ZAP DAST skipped")
-            return []
+            return self._not_run("skipped: Docker is not available")
         else:
             await _ensure_image(self.docker_image)
 
@@ -121,15 +133,22 @@ class ZAPDastScanner:
             # enough. A developer's own uid differs from ZAP's, so open it up;
             # the 0700 parent from _work_root() still keeps other users out.
             mode = 0o770 if broker is not None else 0o777
+            if fetched := await fetch_retargeted(config.openapi.spec_url or resolved_spec_url, config.target_url):
+                (workdir / "openapi-spec").write_text(fetched)
+                as_file = replace(config.openapi, spec_path=str(workdir / "openapi-spec"), spec_url=None)
+                config, resolved_spec_url = replace(config, openapi=as_file), None
             self._prepare_workdir(workdir, config, resolved_spec_url, spa_detected, mode)
             if broker is not None:
                 await self._run_via_broker(broker, workdir, config)
             else:
                 await self._run_local(workdir, config)
+            if self.last_status != "completed":
+                return []
+            if not (workdir / "zap-report.json").is_file():
+                return self._not_run("failed: ZAP wrote no report", logger.error)
             return _parse_report(workdir / "zap-report.json")
         except BrokerError as exc:
-            logger.error("ZAP scan refused by scanner broker: %s", exc)
-            return []
+            return self._not_run(f"failed: refused by the scanner broker: {exc}", logger.error)
         finally:
             shutil.rmtree(workdir, ignore_errors=True)
 
@@ -147,7 +166,8 @@ class ZAPDastScanner:
         os.chmod(session, mode)
 
         if config.openapi.spec_path:
-            shutil.copy(config.openapi.spec_path, workdir / "openapi-spec")
+            spec = retargeted(config.openapi.spec_path, config.target_url)
+            (workdir / "openapi-spec").write_text(spec or Path(config.openapi.spec_path).read_text())
 
         plan = build_automation_plan(
             config,
@@ -167,9 +187,10 @@ class ZAPDastScanner:
     async def _run_via_broker(self, broker: ScannerBrokerClient, workdir: Path, config: ZapScanConfig) -> None:
         result = await broker.run("zap", workdir, list(ZAP_ARGS), timeout_s=config.timeout_seconds)
         if result.timed_out:
-            logger.error("ZAP scan timed out after %ss", config.timeout_seconds)
+            self._not_run(f"failed: timed out after {config.timeout_seconds}s", logger.error)
         elif result.returncode not in (0, 1, 2):
             logger.error("ZAP exited %s: %s", result.returncode, result.stderr_tail[-2000:])
+            self._not_run(f"failed: ZAP exited with code {result.returncode}", logger.error)
         self._save_session(workdir, config)
 
     async def _run_local(self, workdir: Path, config: ZapScanConfig) -> None:
@@ -185,15 +206,16 @@ class ZAPDastScanner:
             except TimeoutError:
                 proc.kill()
                 await _docker_kill(name)  # killing the CLI leaves the --rm container running
-                logger.error("ZAP scan timed out after %ss", config.timeout_seconds)
+                self._not_run(f"failed: timed out after {config.timeout_seconds}s", logger.error)
                 return
             logger.info("ZAP output (tail): %s", (stdout or b"").decode(errors="replace")[-3000:])
             if proc.returncode not in (0, 1, 2):
                 logger.error(
                     "ZAP exited %s: %s", proc.returncode, (stderr or b"").decode(errors="replace")[-2000:]
                 )
+                self._not_run(f"failed: ZAP exited with code {proc.returncode}", logger.error)
         except Exception as exc:
-            logger.error("ZAP scan invocation failed: %s", exc)
+            self._not_run(f"failed: could not start ZAP: {exc}", logger.error)
             return
         self._save_session(workdir, config)
 
@@ -209,7 +231,7 @@ class ZAPDastScanner:
         if not auth:
             return
         if auth.oauth_client_credentials:
-            (workdir / "fortknoxx-oauth-cc.js").write_text(_OAUTH_CC_SCRIPT)
+            (workdir / "fortknoxx-oauth-cc.js").write_text(OAUTH_CC_SCRIPT)
 
 
 # --------------------------------------------------------------------------- helpers
@@ -457,44 +479,3 @@ async def scan(repo_path: str) -> list[dict]:
     except Exception as exc:
         logger.error("Static ZAP scan failed: %s", exc)
         return []
-
-
-# --------------------------------------------------------------------------- auth scripts (Nashorn)
-
-
-_OAUTH_CC_SCRIPT = """\
-// fortknoxx-oauth-cc.js
-// OAuth 2.0 client_credentials grant. Caches the access token and
-// refreshes on 401 responses. Lives in the script engine, never on disk.
-var cachedToken = null;
-function sendingRequest(msg, initiator, helper) {
-    if (cachedToken === null) cachedToken = fetchToken(helper);
-    if (cachedToken !== null) {
-        msg.getRequestHeader().setHeader("Authorization", "Bearer " + cachedToken);
-    }
-}
-function responseReceived(msg, initiator, helper) {
-    if (msg.getResponseHeader().getStatusCode() == 401) cachedToken = null;
-}
-function fetchToken(helper) {
-    var ext = org.zaproxy.zap.extension.users.ExtensionUserManagement;
-    var users = control.getExtensionLoader().getExtension(ext.NAME).getContextUserAuthManager(1);
-    var creds = users.getUsers().get(0).getAuthenticationCredentials().getCredentials();
-    var url = new java.net.URL(creds["tokenEndpoint"]);
-    var conn = url.openConnection();
-    conn.setRequestMethod("POST");
-    conn.setDoOutput(true);
-    conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
-    var body = "grant_type=client_credentials"
-        + "&client_id=" + java.net.URLEncoder.encode(creds["clientId"], "UTF-8")
-        + "&client_secret=" + java.net.URLEncoder.encode(creds["clientSecret"], "UTF-8");
-    if (creds["scope"]) body += "&scope=" + java.net.URLEncoder.encode(creds["scope"], "UTF-8");
-    var os = conn.getOutputStream(); os.write(body.getBytes("UTF-8")); os.close();
-    var stream = conn.getInputStream();
-    var br = new java.io.BufferedReader(new java.io.InputStreamReader(stream));
-    var line, sb = new java.lang.StringBuilder();
-    while ((line = br.readLine()) !== null) sb.append(line);
-    var json = JSON.parse(sb.toString());
-    return json.access_token || null;
-}
-"""

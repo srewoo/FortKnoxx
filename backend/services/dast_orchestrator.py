@@ -21,6 +21,7 @@ from engines.api_testing.scan_support import (  # noqa: F401 — schemathesis_id
     new_request_ledger,
     protected_candidates,
     record_route_coverage,
+    run_status,
     scan_http_client,
     schemathesis_identities,
 )
@@ -32,6 +33,7 @@ from engines.triage.evidence_gate import apply_evidence_gate
 from engines.triage.evidence_gate import enabled as evidence_gate_enabled
 from engines.triage.validation_gate import apply_validation_gate
 from scanners.zap.openapi_discovery import is_openapi_document
+from services.api_specs import spec_file
 from services.attack_chain import correlate_attack_chains
 from services.coverage_ledger import build_coverage_ledger
 from services.recon_guard import validate_nuclei_templates
@@ -590,6 +592,7 @@ async def run_dast_scan(
 
             zap = zap_scanner or ZAPDastScanner()
             spec = openapi_url or (discovery["openapi_urls"][0] if discovery["openapi_urls"] else None)
+            spec = spec or spec_file(repo_path)  # not served by the application: use the repository's own
             zap_mode = "baseline" if profile in {"passive", "safe"} else "full"
             zap_findings = await zap.scan_target(
                 target_url,
@@ -601,14 +604,7 @@ async def run_dast_scan(
                 enable_beta_rules=enable_dom_xss or enable_nosql,
             )
             raw_findings.extend(zap_findings)
-            scanner_runs.append(
-                {
-                    "name": "ZAP",
-                    "status": "completed",
-                    "duration_ms": 0,
-                    "findings_count": len(zap_findings),
-                }
-            )
+            scanner_runs.append({"name": "ZAP", **run_status(zap), "duration_ms": 0, "findings_count": len(zap_findings)})
 
         spec_target = openapi_url or (discovery["openapi_urls"][0] if discovery["openapi_urls"] else None)
         if (enable_schemathesis or schemathesis_scanner is not None) and spec_target:

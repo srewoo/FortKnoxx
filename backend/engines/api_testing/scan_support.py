@@ -92,6 +92,12 @@ async def protected_candidates(db: Any, repo_id: str, found: list[str], limit: i
     return list(dict.fromkeys([*found, *safe]))[:limit]
 
 
+def run_status(scanner: Any) -> dict[str, str]:
+    """Ledger fields for a scanner that records ``last_status`` ("completed", "skipped: why", "failed: why")."""
+    status, _, reason = str(getattr(scanner, "last_status", "completed")).partition(": ")
+    return {"status": status, "error": reason} if reason else {"status": status}
+
+
 def schemathesis_identities(
     auth_config: dict[str, Any] | None, secondary_auth_config: dict[str, Any] | None
 ) -> list[dict[str, Any]]:

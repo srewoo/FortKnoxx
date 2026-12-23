@@ -112,3 +112,45 @@ def test_local_sandbox_matches_the_broker_profile():
     for flag in ("--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges:true", "--user=1000:1000"):
         assert flag in argv
     assert not any("docker.sock" in a for a in argv)
+
+
+def test_should_say_skipped_not_completed_when_zap_cannot_run(monkeypatch, tmp_path):
+    from engines.api_testing.scan_support import run_status
+
+    class DownBroker(ScannerBrokerClient):
+        async def available(self) -> bool:
+            return False
+
+    monkeypatch.setattr(zap_dast_scanner, "broker_from_env", lambda: DownBroker("http://b", "t", tmp_path))
+    zap = zap_dast_scanner.ZAPDastScanner()
+    assert asyncio.run(zap.scan_with_config(ZapScanConfig(target_url="http://app.test"))) == []
+    assert run_status(zap) == {"status": "skipped", "error": "the scanner broker is not reachable"}
+    assert run_status(object()) == {"status": "completed"}
+
+
+
+
+@pytest.mark.parametrize(("result", "expected"), [
+    ((0, True), {"status": "failed", "error": "timed out after 5s"}),
+    ((137, False), {"status": "failed", "error": "ZAP exited with code 137"}),
+    ((0, False), {"status": "failed", "error": "ZAP wrote no report"}),
+])  # fmt: skip
+def test_should_say_failed_when_zap_ran_but_produced_nothing(monkeypatch, tmp_path, result, expected):
+    from engines.api_testing.scan_support import run_status
+    from services.scanner_broker import BrokerRunResult
+
+    class Broker(ScannerBrokerClient):
+        async def available(self) -> bool:
+            return True
+
+        async def run(self, profile, job_dir, args, *, timeout_s):
+            return BrokerRunResult(result[0], result[1], "", "")
+
+    async def not_spa(_url):
+        return False
+
+    monkeypatch.setattr(zap_dast_scanner, "broker_from_env", lambda: Broker("http://b", "t", tmp_path))
+    monkeypatch.setattr(zap_dast_scanner, "_looks_like_spa", not_spa)
+    zap = zap_dast_scanner.ZAPDastScanner()
+    out = asyncio.run(zap.scan_with_config(ZapScanConfig(target_url="http://t", scan_type="baseline", timeout_seconds=5)))
+    assert out == [] and run_status(zap) == expected

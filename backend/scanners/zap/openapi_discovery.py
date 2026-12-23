@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 import httpx
 
@@ -68,6 +68,29 @@ async def _probe(client: httpx.AsyncClient, base_url: str, path: str) -> str | N
     return None
 
 
+_MAX_SPEC_BYTES = 5_000_000
+
+
+async def fetch_retargeted(spec_url: str | None, target_url: str) -> str | None:
+    """The application's own API description, rewritten so every operation points at the target.
+
+    ZAP resolves a description without an absolute server against the description's own address
+    (``/openapi.json/users``), and one that names another host would take the scan off the target.
+    """
+    from services.api_specs import retarget_text
+
+    if not spec_url or urlparse(spec_url)[:2] != urlparse(target_url)[:2]:
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.get(spec_url)
+    except (httpx.HTTPError, httpx.InvalidURL):
+        return None
+    if resp.status_code != 200 or len(resp.content) > _MAX_SPEC_BYTES:
+        return None
+    return retarget_text(resp.text, target_url)
+
+
 async def discover_openapi_spec_url(target_url: str, *, timeout: float = 8.0) -> str | None:
     """Probe ``CANDIDATE_PATHS`` in parallel and return the first hit."""
     if not target_url:
@@ -86,6 +109,6 @@ async def discover_openapi_spec_url(target_url: str, *, timeout: float = 8.0) ->
                             t.cancel()
                     logger.info("OpenAPI spec discovered at %s", found)
                     return found
-        except asyncio.TimeoutError:
+        except TimeoutError:
             logger.info("OpenAPI auto-discovery timed out for %s", target_url)
     return None

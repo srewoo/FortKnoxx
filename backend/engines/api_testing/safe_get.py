@@ -23,3 +23,7 @@ _CHANGES_STATE = re.compile(
 def is_safe_to_open(address: str) -> bool:
     """``address``: path and query. False for addresses that, going by their name, do something instead of showing it."""
     return not _CHANGES_STATE.search(address)
+
+
+# For tools that take URL patterns (ZAP): addresses that, by their name, wipe or stop the application.
+WIPES_STATE_URL = r".*/(createdb|initdb|resetdb|reset|dropdb|drop|wipe|purge|shutdown|restart|reboot|uninstall)([/?#].*)?$"

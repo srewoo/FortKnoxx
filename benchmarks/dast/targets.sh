@@ -19,6 +19,20 @@ up() {
     net
     case "$1" in
         mongo) docker run -d --rm --name fkx-bench-mongo --network "$NET" mongo:7 >/dev/null ;;
+        broker)  # runs ZAP for `run.sh --zap`; the only container here that gets the Docker socket
+            docker image inspect fortknoxx-broker:dev >/dev/null 2>&1 \
+                || docker build -q -t fortknoxx-broker:dev ../../apps/scanner-broker
+            docker run --rm -v fkx-bench-work:/w alpine chown 1000:1000 /w
+            token="$(openssl rand -hex 24)"  # throwaway: kept only as a label on this container
+            sock_gid="$(docker run --rm -v /var/run/docker.sock:/s alpine stat -c %g /s)"
+            docker run -d --rm --name fkx-bench-broker --network "$NET" --label "fkx.token=$token" \
+                --read-only --cap-drop=ALL --security-opt=no-new-privileges:true --tmpfs /tmp \
+                --group-add 1000 --group-add "$sock_gid" \
+                -e BROKER_TOKEN_HASHES="$(printf %s "$token" | shasum -a 256 | cut -d' ' -f1)" \
+                -e BROKER_SCAN_WORK_ROOT=/scan_work -e BROKER_SCAN_WORK_VOLUME=fkx-bench-work \
+                -e BROKER_ZAP_NETWORK="$NET" \
+                -v /var/run/docker.sock:/var/run/docker.sock -v fkx-bench-work:/scan_work:ro \
+                fortknoxx-broker:dev >/dev/null ;;
         juice_shop) docker run -d --rm --name fkx-juice --network "$NET" bkimminich/juice-shop:v19.1.1 >/dev/null ;;
         vampi) docker run -d --rm --name fkx-vampi --network "$NET" -e vulnerable=1 -e tokentimetolive=36000 erev0s/vampi:latest >/dev/null ;;
         nodegoat)
@@ -35,11 +49,12 @@ up() {
 down() {
     case "$1" in
         mongo) docker rm -f fkx-bench-mongo ;;
+        broker) docker rm -f fkx-bench-broker; docker volume rm fkx-bench-work ;;
         juice_shop) docker rm -f fkx-juice ;;
         vampi) docker rm -f fkx-vampi ;;
         nodegoat) docker rm -f fkx-nodegoat fkx-nodegoat-db ;;
         crapi) crapi down -v ;;
-        all) for a in juice_shop vampi nodegoat crapi mongo; do down "$a" || true; done; docker network rm "$NET" ;;
+        all) for a in juice_shop vampi nodegoat crapi broker mongo; do down "$a" || true; done; docker network rm "$NET" ;;
     esac >/dev/null 2>&1 || true
 }
 
