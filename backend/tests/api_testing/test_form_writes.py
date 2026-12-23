@@ -15,11 +15,6 @@ from tests.api_testing.fake_form_app import ROUTES, FormApp
 IDS = ("FK-BL015", "FK-BL016")
 
 
-@pytest.fixture(autouse=True)
-def _opted_in(monkeypatch):
-    monkeypatch.setenv("FORTKNOXX_EXPERIMENTAL", "form_write_checks")
-
-
 async def _run(app: FormApp, *, production: bool = False):
     config = AccessRunConfig(
         base_url="http://app.test",
@@ -185,14 +180,6 @@ async def test_should_not_call_it_proven_when_the_application_offers_the_form_to
     assert edit["proof_outcome"] == "likely" and edit["triage_tier"] == "needs_review"
     profile = next(f for f in found if f["file_path"] == "/profile/{userId}")
     assert profile["proof_outcome"] == "confirmed"  # that page is refused to the other user, the write is not
-
-
-@pytest.mark.asyncio
-async def test_should_submit_nothing_unless_the_operator_opted_in(monkeypatch):
-    monkeypatch.delenv("FORTKNOXX_EXPERIMENTAL")
-    app = FormApp()
-    found, _ = await _run(app)
-    assert not found and not app.posts
 
 
 def test_should_join_form_findings_with_the_intended_policy():

@@ -34,7 +34,6 @@ from engines.api_testing.discovery_pass import explore
 from engines.api_testing.http import add_observer
 from engines.api_testing.identities import Identity, IdentitySession, identity_from_auth_config
 from engines.api_testing.proof import ProofResult, ProofTest, run_proof
-from engines.feature_tiers import experimental_enabled
 
 logger = logging.getLogger(__name__)
 MAX_TESTS = 400
@@ -170,8 +169,7 @@ async def run_access_tests(cfg: AccessRunConfig, client: httpx.AsyncClient) -> d
     await explore(engine, sessions, cfg.base_url, cfg.routes)
 
     tests = _build_grid(cfg, engine, sessions, registry) + await _bfla_tests(cfg, sessions)
-    # These change data through HTML forms and put it back: never on production, and opt-in (ADR-014).
-    if not cfg.is_production and experimental_enabled("form_write_checks"):
+    if not cfg.is_production:  # these change data through HTML forms and put it back
         tests += await form_write_tests(engine, cfg.routes, cfg.base_url, sessions)
     results: list[ProofResult] = [await run_proof(t) for t in tests]
     findings = [f for r in results if (f := r.to_finding())]

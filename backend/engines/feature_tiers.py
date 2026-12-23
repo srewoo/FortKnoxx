@@ -116,8 +116,9 @@ FEATURES: dict[str, Feature] = {
     "feature:oauth_checks": Feature(X, note="engines/api_testing/checks/oauth_*; not wired into scans"),
     "feature:graphql_checks": Feature(X, note="gql_* checks; a scan runs them only with FORTKNOXX_EXPERIMENTAL=graphql_checks"),
     "feature:form_write_checks": Feature(
-        X, note="FK-BL015/016 change data through HTML forms and are proven on a fake app only; "
-        "a scan runs them only with FORTKNOXX_EXPERIMENTAL=form_write_checks"
+        S, ("test:tests/api_testing/test_form_writes.py",),
+        note="FK-BL015/016 change data through HTML forms and put it back; never on production. On by default "
+        "by the owner's decision (2026-12-23) although proven on a fake app only; see benchmarks/dast/README.md",
     ),
     "feature:request_seeds": Feature(
         S, ("test:tests/api_testing/test_request_seeds.py",),

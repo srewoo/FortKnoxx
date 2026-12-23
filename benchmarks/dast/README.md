@@ -137,9 +137,10 @@ What was wrong:
   still missed. Values inside the path
   (`/users/{username}`), where VAmPI's SQL injection is, are still not attacked.
 
-* After an independent review of the above: the form checks (FK-BL015/016) are
-  now opt-in, `FORTKNOXX_EXPERIMENTAL=form_write_checks` (`run.sh` sets it), since
-  they change data and are proven on a fake app only. An edit is reported as
+* After an independent review of the above: the form checks (FK-BL015/016)
+  were made opt-in for a few hours and are on by default again by the owner's
+  decision, although they change data and are proven on a fake app only; they
+  never run on production. An edit is reported as
   proven only when the application refuses the other user the edit form;
   otherwise it goes to review. Requests for ZAP carry a body only for addresses
   without an id, without account fields and without a side effect in the name,
