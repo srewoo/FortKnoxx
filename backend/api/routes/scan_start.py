@@ -11,6 +11,7 @@ from api import deps
 from api.schemas import Scan
 from services.git_tokens import clone_token
 from services.pull_requests.enqueue import enqueue_pull_request
+from services.pull_requests.manual import is_same_commit
 from services.scan_categories import UnknownCategoryError, parse_categories, required_for
 from services.scan_pipeline.repo_clone import CloneError
 from services.scan_profiles import UnknownProfileError
@@ -93,7 +94,7 @@ async def start_scan(
     """
     tier, required, timeout_override, scan_categories = _scan_plan(tier, profile, categories)
     await _repo_with_readable_token(db, git, repo_id)
-    scan = Scan(repo_id=repo_id, profile=profile)
+    scan = Scan.new_code_scan(repo_id=repo_id, profile=profile)
     scan_doc = scan.model_dump()
     scan_doc["started_at"] = scan_doc["started_at"].isoformat()
     scan_doc["job"] = new_job(
@@ -117,6 +118,18 @@ async def start_scan(
     }
 
 
+async def _refuse_empty_diff(git, repo: dict, payload: DiffScanRequest) -> None:
+    """Comparing a commit with itself finds nothing and would pass whatever is in it."""
+    if not repo.get("url"):
+        return
+    base = payload.base or repo.get("branch") or "main"
+    head = payload.commit_sha or payload.branch
+    if await is_same_commit(repo["url"], await clone_token(git, repo), base, head):
+        raise HTTPException(
+            status_code=400, detail="base and head are the same commit, so there is nothing to check"
+        )
+
+
 @router.post("/scans/{repo_id}/diff")
 async def start_diff_scan(
     repo_id: str,
@@ -131,6 +144,7 @@ async def start_diff_scan(
         _profile(payload.profile)
     repo = await _repo_with_readable_token(db, git, repo_id)
     try:
+        await _refuse_empty_diff(git, repo, payload)
         scan_id, _is_new = await enqueue_pull_request(
             db,
             repo,

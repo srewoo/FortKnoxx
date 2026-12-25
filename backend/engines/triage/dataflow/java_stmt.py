@@ -8,8 +8,12 @@ from typing import Any
 from .values import CLEAN, NO_CONST, UNKNOWN, Val, join
 
 _LEAF_STATEMENTS = {
-    "local_variable_declaration", "expression_statement", "return_statement",
-    "throw_statement", "yield_statement", "assert_statement",
+    "local_variable_declaration",
+    "expression_statement",
+    "return_statement",
+    "throw_statement",
+    "yield_statement",
+    "assert_statement",
 }
 
 
@@ -36,8 +40,9 @@ class StmtMixin:
         elif node.type in {"break_statement", "continue_statement"}:
             for saved in self.jumps:  # it may leave any of the loops around it
                 saved.append(copy.deepcopy(self.env))
-        elif node.type in {"line_comment", "block_comment",
-                           "empty_statement", "local_class_declaration", "class_declaration"}:
+        elif node.type in {"local_class_declaration", "class_declaration"}:
+            self.captured_writes(node)
+        elif node.type in {"line_comment", "block_comment", "empty_statement"}:
             return
         elif self._spans_target(node):
             self.uncertain = True  # unsupported construct around the sink: fail open
@@ -51,11 +56,17 @@ class StmtMixin:
                     if self.frames:
                         self.frames[-1].locals.add(self.text(decl.child_by_field_name("name")))
                     value = decl.child_by_field_name("value")
+                    written = self.text(node.child_by_field_name("type"))
+                    array = "[" in written or decl.child_by_field_name("dimensions") is not None
+                    self.share_widened(value, array or written == "var")
                     result = self.eval(value) if value else CLEAN
                     if value is not None and value.type == "identifier":
                         self.forget_fields(value)  # two names for one object from here on
                         result = self.eval(value)
-                    self.env[self.text(decl.child_by_field_name("name"))] = result
+                    name = self.text(decl.child_by_field_name("name"))
+                    self.env[name] = result
+                    if value is not None and value.type != "identifier":  # an alias is tracked itself
+                        self.views(name, value)
         elif node.type == "return_statement":
             value = self.eval(node.named_children[0]) if node.named_children else CLEAN
             if self.frames:
@@ -113,7 +124,9 @@ class StmtMixin:
 
     def _s_enhanced_for_statement(self, node: Any) -> None:
         source = self.eval(node.child_by_field_name("value")).flat()
-        self._loop(node.child_by_field_name("body"), (self.text(node.child_by_field_name("name")), source))
+        name = self.text(node.child_by_field_name("name"))
+        self._loop(node.child_by_field_name("body"), (name, source))
+        self.views(name, node.child_by_field_name("value"))
 
     def _s_for_statement(self, node: Any) -> None:
         for init in node.children_by_field_name("init"):
@@ -164,8 +177,11 @@ class StmtMixin:
 
     def _s_switch_expression(self, node: Any) -> None:
         target = self.eval(node.child_by_field_name("condition"))
-        groups = [g for g in node.child_by_field_name("body").named_children
-                  if g.type in {"switch_block_statement_group", "switch_rule"}]
+        groups = [
+            g
+            for g in node.child_by_field_name("body").named_children
+            if g.type in {"switch_block_statement_group", "switch_rule"}
+        ]
         start = self._matching_group(groups, target.const)
         if start is None:
             self._merge(*[self._branch_group(groups, i) for i in range(len(groups))] or [self.env])

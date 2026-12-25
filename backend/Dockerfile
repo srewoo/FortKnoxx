@@ -38,7 +38,9 @@ RUN /tmp/install-scanner-binaries.sh /opt/scanners
 
 # Node for ESLint and npm audit; Go because gosec type-checks with the toolchain.
 FROM node:22-slim AS node
-RUN npm install -g eslint@9 eslint-plugin-security@3 && npm cache clean --force
+# The parser and typescript let ESLint read TypeScript; without them such files are reported unchecked.
+RUN npm install -g eslint@9 eslint-plugin-security@3 @typescript-eslint/parser@8 typescript@5 \
+    && npm cache clean --force
 
 FROM golang:1.26-bookworm AS golang
 # Tells which vulnerable Go functions the scanned code really calls.
@@ -51,10 +53,11 @@ ENV PATH="/opt/venv/bin:/opt/scanners:/usr/local/go/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1
 
-# Runtime tools: git for repo cloning. No docker CLI: container scanners
+# Runtime tools: git for repo cloning, bubblewrap to sandbox scanners where the
+# host allows user namespaces (ADR-019). No docker CLI: container scanners
 # (ZAP) run through apps/scanner-broker, which alone holds the socket.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        git curl ca-certificates \
+        git curl ca-certificates bubblewrap \
     && rm -rf /var/lib/apt/lists/* \
     && useradd -m -u 1000 fortknoxx
 

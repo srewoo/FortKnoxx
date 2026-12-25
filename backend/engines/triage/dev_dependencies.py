@@ -24,6 +24,10 @@ _DEV_REQUIREMENTS = re.compile(
 _MALICIOUS = re.compile(r"\bmalicious (code|package|version|release)\b|\bmalware\b|\bMAL-\d{4}-\d+", re.I)
 
 
+def is_dev_requirements(path: str) -> bool:
+    return bool(_DEV_REQUIREMENTS.search(path))
+
+
 def dev_only_packages(repo_path: str) -> set[Package]:
     """npm packages no project in the repository ships. Empty if a lock file can't be read."""
     shipped: set[Package] = set()
@@ -42,8 +46,13 @@ def dev_only_packages(repo_path: str) -> set[Package]:
     return {(n.lower(), v) for n, v in every} - {(n.lower(), v) for n, v in shipped}
 
 
-def mark_dev_only(findings: list[dict[str, Any]], repo_path: str) -> int:
-    """Set ``dev_only`` and a review hint in place; returns how many were marked."""
+def mark_dev_only(
+    findings: list[dict[str, Any]], repo_path: str, unproven: frozenset[str] = frozenset()
+) -> int:
+    """Set ``dev_only`` and a review hint in place; returns how many were marked.
+
+    ``unproven``: paths a pull request named, whose names say nothing about their use.
+    """
     dependencies = [f for f in findings if is_dependency(f)]
     manifests = [str(p) for f in dependencies for p in f.get("manifests") or [f.get("file_path")]]
     packages = dev_only_packages(repo_path) if any(_JS_MANIFEST.search(m) for m in manifests) else set()
@@ -53,7 +62,7 @@ def mark_dev_only(findings: list[dict[str, Any]], repo_path: str) -> int:
         if all(_JS_MANIFEST.search(p) for p in paths):
             dev = package_of(finding) in packages
         else:
-            dev = all(_DEV_REQUIREMENTS.search(p) for p in paths)
+            dev = all(_DEV_REQUIREMENTS.search(p) and p not in unproven for p in paths)
         text = f"{finding.get('title')} {finding.get('advisory_ids')} {str(finding.get('description'))[:500]}"
         if dev and not _MALICIOUS.search(text):
             finding["dev_only"] = True

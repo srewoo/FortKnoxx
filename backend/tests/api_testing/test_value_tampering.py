@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-
 import httpx
 import pytest
 
@@ -11,22 +9,19 @@ from engines.api_testing.access_runner import AccessRunConfig, run_access_tests
 from engines.api_testing.checks.value_tampering import value_tampering_proof
 from engines.api_testing.identities import Identity, IdentitySession
 from engines.api_testing.proof import run_proof
+from tests.api_testing.listing_app import listing_app
 
 
 def _cart(*, validate: bool, ignores_field: bool = False):
     """A cart. ``validate`` refuses a negative quantity; ``ignores_field`` never stores one."""
 
-    def handle(request: httpx.Request) -> httpx.Response:
-        if request.method == "DELETE":
-            return httpx.Response(204)
-        body = json.loads(request.content or b"{}")
+    def create(body: dict, rid: str) -> dict:
         quantity = body.get("quantity")
         if validate and isinstance(quantity, int | float) and quantity < 1:
-            return httpx.Response(400, json={"error": "quantity must be at least 1"})
-        stored = {"id": "c1"} if ignores_field else {"id": "c1", "quantity": quantity}
-        return httpx.Response(201, json={"data": stored})
+            return {"error": "quantity must be at least 1"}
+        return {"id": rid} if ignores_field else {"id": rid, "quantity": quantity}
 
-    return httpx.MockTransport(handle)
+    return httpx.MockTransport(listing_app(create))
 
 
 @pytest.mark.asyncio
@@ -51,11 +46,12 @@ async def test_value_tampering(app, outcome):
 
 @pytest.mark.asyncio
 async def test_it_runs_in_the_access_suite_and_is_never_confirmed():
+    listing = listing_app(lambda body, rid: {"id": rid, "amount": body.get("amount")})
+
     def handle(request: httpx.Request) -> httpx.Response:
-        if request.method == "POST" and request.url.path == "/api/Orders":
-            body = json.loads(request.content or b"{}")
-            return httpx.Response(201, json={"id": "1", "amount": body.get("amount")})
-        return httpx.Response(200, json=[])
+        if request.url.path == "/api/me":  # what shows the test users are signed in
+            return httpx.Response(200 if "Authorization" in request.headers else 401, json={})
+        return listing(request)
 
     config = AccessRunConfig(
         base_url="http://app.test",

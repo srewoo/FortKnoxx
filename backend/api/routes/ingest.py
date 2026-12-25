@@ -18,6 +18,7 @@ from engines.api_testing.ingest.postman import parse_postman
 from engines.api_testing.ingest.proxy import ProxyRefused, RecordingProxy
 from engines.api_testing.ingest.store import import_routes
 from engines.feature_tiers import require_experimental
+from services.production_targets import targets_production
 
 router = APIRouter(tags=["ingest"])
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
@@ -86,7 +87,7 @@ _proxy_enabled = Depends(require_experimental("recording_proxy"))
 @router.post("/repositories/{repo_id}/proxy/start", dependencies=[_proxy_enabled])
 async def start_proxy(repo_id: str, db=Depends(deps.get_db)) -> dict[str, Any]:
     repo = await _repo(db, repo_id)
-    if repo.get("target_environment") == "production":
+    if await targets_production(db, repo):
         raise HTTPException(status.HTTP_409_CONFLICT, "Recording proxy is not available for production targets")
     existing = _PROXIES.get(repo_id)
     if existing is not None and existing.running:

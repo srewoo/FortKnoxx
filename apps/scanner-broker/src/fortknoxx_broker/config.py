@@ -31,6 +31,8 @@ class Settings:
     scan_work_volume: str | None = None
     scan_work_host_root: str | None = None
     require_digest: bool = True
+    # Scanner containers must sit on a network that only reaches the targets.
+    require_confined_network: bool = True
     max_concurrent: int = 2
     queue_wait_s: int = 30
     docker_bin: str = "docker"
@@ -62,6 +64,7 @@ class Settings:
             scan_work_volume=(e.get("BROKER_SCAN_WORK_VOLUME") or "").strip() or None,
             scan_work_host_root=(e.get("BROKER_SCAN_WORK_HOST_ROOT") or "").rstrip("/") or None,
             require_digest=e.get("BROKER_REQUIRE_DIGEST", "1") != "0",
+            require_confined_network=e.get("BROKER_REQUIRE_CONFINED_NETWORK", "1") != "0",
             max_concurrent=_int(e, "BROKER_MAX_CONCURRENT", 2),
             queue_wait_s=_int(e, "BROKER_QUEUE_WAIT_S", 30),
             docker_bin=e.get("BROKER_DOCKER_BIN", "docker"),

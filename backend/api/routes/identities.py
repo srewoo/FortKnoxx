@@ -3,7 +3,8 @@
 Secrets are encrypted at rest (ADR-010) and never returned: every response
 uses ``public_view``. Recipe URLs must stay on the repository's registered
 target host. ``POST …/test`` performs a real login through the guarded
-client and returns only masked material.
+client, checks that the session really is signed in, and returns only
+masked material.
 """
 
 from __future__ import annotations
@@ -18,9 +19,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from api import deps
 from engines.api_testing import identity_store as store
 from engines.api_testing.credential_store import CredentialStoreUnavailable, FernetCipher, mask
-from engines.api_testing.egress import EgressBlocked, EgressPolicy
+from engines.api_testing.egress import EgressPolicy
 from engines.api_testing.http import build_client
-from engines.api_testing.recipes import LoginFailed, login
+from engines.api_testing.identities import IdentitySession
+from engines.api_testing.verify_login import VerifyContext, verify
+from services.api_catalog import known_routes
 from services.audit_writer import record_audit
 
 router = APIRouter(tags=["identities"])
@@ -47,7 +50,7 @@ async def _repo_hosts(db: Any, repo_id: str) -> tuple[dict[str, Any], set[str]]:
     repo = await db.repositories.find_one({"id": repo_id}, {"_id": 0})
     if not repo:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Repository not found")
-    target = repo.get("target_url") or repo.get("dast_url") or repo.get("url") or ""
+    target = repo.get("target_url") or repo.get("dast_url") or ""
     host = (urlparse(str(target)).hostname or "").lower()
     return repo, {host} if host else set()
 
@@ -92,16 +95,40 @@ async def test_identity(repo_id: str, identity_id: str, db=Depends(deps.get_db))
     if not doc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Identity not found")
     identity = store.to_identity(doc, _cipher())
-    policy = EgressPolicy(scan_id=f"identity-test-{identity_id}", allowed_hosts=hosts,
-                          allow_private=bool(repo.get("allow_private_dast")), rate_per_s=2, burst=2)
-    try:
-        async with build_client(policy) as client:
-            material = await login(identity.recipe, client)
-    except (LoginFailed, EgressBlocked) as exc:
-        return {"ok": False, "error": str(exc)}
+    policy = EgressPolicy(
+        scan_id=f"identity-test-{identity_id}",
+        allowed_hosts=hosts,
+        allow_private=bool(repo.get("allow_private_dast")),
+        rate_per_s=10,
+        burst=10,
+    )
+    context = VerifyContext(
+        base_url=_base_url(repo, identity.recipe),
+        routes=await known_routes(db, repo_id),
+        is_production=str(repo.get("target_environment") or "").lower() == "production",
+    )
+    async with build_client(policy) as client:
+        session = IdentitySession(identity, client)
+        record = await verify(session, context)
+        outcome = {"ok": record.state == "verified", "login_state": record.state, "reason": record.reason}
+        if not outcome["ok"]:
+            outcome["error"] = record.reason
+        if record.state == "failed":
+            return outcome
+        material = await session.ensure()
     return {
-        "ok": True,
+        **outcome,
         "headers": {k: mask(v) for k, v in material.headers.items()},
         "cookies": sorted(material.cookies),
         "expires_at": material.expires_at,
     }
+
+
+def _base_url(repo: dict[str, Any], recipe: Any) -> str:
+    """Where to look for a signed-in page: the registered target, else the login address's site."""
+    target = repo.get("target_url") or repo.get("dast_url")
+    if target:
+        return str(target)
+    login_url = urlparse(str(getattr(recipe, "login_url", None) or getattr(recipe, "token_url", None)
+                             or repo.get("url") or ""))  # fmt: skip
+    return f"{login_url.scheme}://{login_url.netloc}"

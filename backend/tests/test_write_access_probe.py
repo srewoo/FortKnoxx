@@ -44,6 +44,8 @@ def _store_app(*, enforce: bool):
     def handler(request: httpx.Request) -> httpx.Response:
         me = who(request)
         path = request.url.path
+        if path == "/api/Feedbacks" and request.method == "GET":
+            return httpx.Response(200, json={"data": list(store.values())})
         if path == "/api/Feedbacks" and request.method == "POST":
             body = json.loads(request.content or b"{}")
             counter["n"] += 1
@@ -62,6 +64,8 @@ def _store_app(*, enforce: bool):
                 store.pop(rid, None)
                 return httpx.Response(200, json={"status": "success"})
             if request.method == "PUT":
+                return httpx.Response(200, json={"data": rec})
+            if request.method == "GET":
                 return httpx.Response(200, json={"data": rec})
         return httpx.Response(200, text="home")
     return handler

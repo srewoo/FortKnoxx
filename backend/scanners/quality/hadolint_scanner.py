@@ -15,11 +15,13 @@ import asyncio
 import logging
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Dict, List
 
+from scanners.inline_suppression import mark_hidden, nearest_above, on_lines
 from scanners.problems import json_of, scan_problem
-from utils.scanner_env import scanner_env
+from utils import scanner_proc
 
 logger = logging.getLogger(__name__)
 
@@ -167,23 +169,15 @@ class HadolintScanner:
     async def _scan_file(self, file_path: Path, repo_path: str) -> List[Dict]:
         """Scan a single Dockerfile"""
         try:
-            cmd = [
-                self.tool_path,
-                "--format", "json",
-                "--no-fail",  # Don't exit with error code on warnings
-                str(file_path)
-            ]
-
-            result = await asyncio.to_thread(
-                subprocess.run,
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=60,
-                env=scanner_env()
+            every = await self._lint(file_path, repo_path, "--disable-ignore-pragma")
+            if not on_lines(file_path, 1, sys.maxsize, "hadolint"):
+                return every
+            return mark_hidden(
+                every,
+                await self._lint(file_path, repo_path),
+                lambda f: (f["line_start"], f["column"], f["rule_id"]),
+                lambda f: nearest_above(file_path, f["line_start"], "hadolint"),
             )
-
-            return self._parse_results(json_of(result, "Hadolint", ok=(0, 1)) or [], repo_path)
 
         except subprocess.TimeoutExpired:
             scan_problem(f"Hadolint timed out for {file_path}")
@@ -191,6 +185,20 @@ class HadolintScanner:
         except Exception as e:
             scan_problem(f"Hadolint error for {file_path}: {str(e)}")
             return []
+
+    async def _lint(self, file_path: Path, repo_path: str, *extra: str) -> list[dict]:
+        cmd = [
+            self.tool_path,
+            "--format", "json",
+            "--no-fail",  # Don't exit with error code on warnings
+            *extra,
+            str(file_path)
+        ]
+        result = await asyncio.to_thread(
+            scanner_proc.run, cmd, capture_output=True, text=True, timeout=60,
+            needs_network=False, checkout=repo_path,  # not started in the checkout: no .hadolint.yaml
+        )
+        return self._parse_results(json_of(result, "Hadolint", ok=(0, 1)) or [], repo_path)
 
     def _parse_results(self, findings: List[Dict], repo_path: str) -> List[Dict]:
         """Parse Hadolint JSON output"""

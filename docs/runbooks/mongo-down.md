@@ -38,7 +38,16 @@ In production:
    ```
    If nothing, jump to Fix → Start Mongo.
 
-2. **Is it on the expected port?**
+Under docker compose MongoDB publishes no host port. Check it there instead:
+
+```bash
+docker compose ps mongo
+docker compose logs --tail=100 mongo backend
+docker compose exec mongo sh -c 'mongosh --quiet -u "$MONGO_INITDB_ROOT_USERNAME" \
+  -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin --eval "db.runCommand({ping:1})"'
+```
+
+2. **Is it on the expected port?** (local run)
    ```bash
    lsof -i:27017 -sTCP:LISTEN
    ```
@@ -47,7 +56,8 @@ In production:
    ```bash
    grep -E "MONGO_URL|DB_NAME" backend/.env
    ```
-   Compare to `mongosh "<connection-string>"`.
+   Compare to `mongosh "<connection-string>"`. A `ping` succeeds without a
+   login, so test with `db.getCollectionNames()`.
 
 4. **Is the disk full?**
    ```bash
@@ -81,7 +91,18 @@ lsof -ti:8000 | xargs kill -TERM
 
 ### Auth failure
 
-Update `backend/.env` with the correct `MONGO_URL`. Restart API.
+The backend exits with `MongoDB refused the login in MONGO_URL`.
+
+- Local run: correct `MONGO_URL` in `backend/.env` and restart the API.
+- Docker compose: `MONGO_ROOT_USERNAME` / `MONGO_ROOT_PASSWORD` in `.env` must
+  match the user stored in the `mongo_data` volume. Changing `.env` does not
+  change the user. For a volume that never had one, and for password changes,
+  see [mongo-enable-auth](./mongo-enable-auth.md).
+
+### Backend refuses the URL
+
+`MONGO_URL names a database on another host without credentials`: add a user
+and password to the URL.
 
 ### Disk full
 
@@ -122,4 +143,4 @@ curl -sf http://localhost:8000/api/settings | jq '.enable_semgrep'
 
 ## Last updated
 
-2026-05-05 (initial draft, Phase 0).
+2026-12-24 (database login required).

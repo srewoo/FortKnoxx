@@ -37,7 +37,35 @@ main list after collapsing duplicates, and anything the ground truth doesn't
 vouch for counts against it. Hardening findings (headers, cookie flags) are
 reported separately.
 
-## Status (2026-12-23)
+## Latest run (2026-12-23, working tree after the agent and queue changes)
+
+Fixed scan, in-process probes only (no ZAP), `run.sh <out> <app>`:
+
+| App | Tier A | Tier B | Main-list precision (with hardening) | Unmatched | Time |
+| --- | ---: | ---: | --- | ---: | ---: |
+| Juice Shop | 0/10 | 7/16 | 0.85 (1.00) | 0 | 107 s |
+| crAPI | 0/3 | 4/10 | 0.70 (1.00) | 0 | 183 s |
+
+- Juice Shop hits: basket-access, product-tamper, feedback-delete, admin-user-list,
+  api-users-list, register-admin, jwt-forgery.
+- crAPI hits: vehicle-location, posts-data-exposure, order-unauthenticated, jwt-forgery.
+- Tier A (injection, XSS, SSRF, exposed files) is 0 on both without ZAP: the
+  in-process probes do not cover it.
+
+**Agent-driven scan (ADR-018): not run.** No model key was available on the
+machine these numbers come from. To run it on the same apps and score it the
+same way:
+
+```bash
+export ANTHROPIC_API_KEY=...            # or OPENAI_API_KEY with --provider openai
+benchmarks/dast/run.sh out-agent/ crapi --agent --allow-writes --max-cost 2
+python3 benchmarks/dast/show.py out-agent/ --misses
+```
+
+It spends real money, capped by `--max-cost`. Until that has been run, there is
+no evidence that the agent finds anything the fixed scan misses.
+
+## Status (2026-12-23, earlier)
 
 In-process probes only (no ZAP). "Before" is commit `fa1973d`; "after" adds the
 fixes below. crAPI has not been run.

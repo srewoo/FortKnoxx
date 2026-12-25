@@ -8,6 +8,6 @@ export const getErrorMessage = (error) => {
     // Pydantic validation errors are arrays of objects with {type, loc, msg}
     return detail.map(e => e.msg || JSON.stringify(e)).join(", ");
   }
-  if (typeof detail === "object") return detail.msg || JSON.stringify(detail);
+  if (typeof detail === "object") return detail.message || detail.msg || JSON.stringify(detail);
   return String(detail);
 };

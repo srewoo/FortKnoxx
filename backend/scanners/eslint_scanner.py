@@ -3,14 +3,15 @@ ESLint Security Scanner - JavaScript/TypeScript Security Linter
 Free and open-source security plugin for ESLint
 """
 
-import asyncio
 import json
 import logging
 import os
 import shutil
 import subprocess
 
-from utils.scanner_env import scanner_env
+from scanners import eslint_run
+from scanners.inline_suppression import mark_hidden, nearest_above
+from utils.checkout_view import private_dir, write_new
 
 logger = logging.getLogger(__name__)
 
@@ -60,35 +61,7 @@ class ESLintSecurityScanner:
             return []
 
         try:
-            # Create temporary ESLint config
-            config_file = self._create_config(repo_path)
-
-            # ESLint 9 defaults to flat config and drops --ext/--ignore-path, so the
-            # old invocation exited with a usage error and reported nothing. Run in
-            # legacy (eslintrc) mode and resolve plugins next to the global ESLint.
-            cmd = [
-                self.eslint_path,
-                repo_path,
-                "--no-eslintrc",
-                "--config", config_file,
-                "--format", "json",
-                "--ext", ".js,.jsx,.ts,.tsx",
-                "--resolve-plugins-relative-to", _global_node_modules(self.eslint_path),
-            ]
-            gitignore = os.path.join(repo_path, ".gitignore")
-            if os.path.exists(gitignore):
-                cmd += ["--ignore-path", gitignore]
-            env = {**scanner_env(), "ESLINT_USE_FLAT_CONFIG": "false"}
-            try:
-                result = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, text=True, timeout=300, env=env)
-            finally:
-                if os.path.exists(config_file):
-                    os.remove(config_file)
-
-            # Exit 1 = problems found; 2 = configuration or crash.
-            if result.returncode not in (0, 1) or not result.stdout.strip():
-                raise RuntimeError(f"ESLint exited {result.returncode}: {result.stderr.strip()[:300]}")
-            vulnerabilities = self._parse_results(json.loads(result.stdout))
+            vulnerabilities = await self._lint(repo_path)
             logger.info(f"ESLint found {len(vulnerabilities)} security issues")
             return vulnerabilities
 
@@ -96,28 +69,57 @@ class ESLintSecurityScanner:
             # Raise so the execution report records a failed scanner, not a clean result.
             raise RuntimeError("ESLint timed out") from exc
 
+    async def _lint(self, repo_path: str) -> list[dict]:
+        modules = _global_node_modules(self.eslint_path)
+        parser = eslint_run.ts_parser(modules)
+        # Written outside the checkout: a committed link of that name would be written through.
+        with private_dir("eslint") as work:
+            return await self._lint_with(repo_path, self._create_config(work, parser), modules, parser)
+
+    async def _lint_with(self, repo_path: str, config_file: str, modules: str, parser: str | None) -> list[dict]:
+        # ESLint 9 defaults to flat config and drops --ext/--ignore-path, so the
+        # old invocation exited with a usage error and reported nothing. Run in
+        # legacy (eslintrc) mode and resolve plugins next to the global ESLint.
+        cmd = [
+            self.eslint_path,
+            repo_path,
+            "--no-eslintrc",
+            "--config", config_file,
+            "--format", "json",
+            "--resolve-plugins-relative-to", modules,
+        ]
+        every, visible = await eslint_run.lint(cmd, repo_path, readable=[config_file])
+        eslint_run.report_unanalysed(every, parser is not None)
+        found = self._parse_results(every)
+        if visible is None:
+            return found
+        return mark_hidden(
+            found,
+            self._parse_results(visible),
+            lambda f: (f["file_path"], f["line_start"], f["column"], f["category"]),
+            lambda f: nearest_above(f["file_path"], f["line_start"], "eslint"),
+        )
+
     def _find_js_files(self, repo_path: str) -> list[str]:
         """Find JavaScript/TypeScript files"""
         js_files = []
-        extensions = ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs']
-
         for root, dirs, files in os.walk(repo_path):
             # Skip common directories
             dirs[:] = [d for d in dirs if d not in ['node_modules', '.git', 'dist', 'build', '__pycache__']]
 
             for file in files:
-                if any(file.endswith(ext) for ext in extensions):
+                if file.endswith(eslint_run.EXTENSIONS):
                     js_files.append(os.path.join(root, file))
 
         return js_files
 
-    def _create_config(self, repo_path: str) -> str:
+    def _create_config(self, work: str, parser: str | None) -> str:
         """Create ESLint configuration with security plugins"""
         config = {
             "env": {
                 "browser": True,
                 "node": True,
-                "es2021": True
+                "es2022": True
             },
             "extends": [
                 "eslint:recommended"
@@ -148,7 +150,7 @@ class ESLintSecurityScanner:
                 "no-script-url": "error"
             },
             "parserOptions": {
-                "ecmaVersion": 2021,
+                "ecmaVersion": "latest",
                 "sourceType": "module",
                 "ecmaFeatures": {
                     "jsx": True
@@ -156,11 +158,8 @@ class ESLintSecurityScanner:
             }
         }
 
-        config_file = os.path.join(repo_path, '.eslintrc.security.json')
-        with open(config_file, 'w') as f:
-            json.dump(config, f, indent=2)
-
-        return config_file
+        config.update(eslint_run.typescript_overrides(parser))
+        return write_new(os.path.join(work, '.eslintrc.security.json'), json.dumps(config, indent=2))
 
     def _parse_results(self, data: list[dict]) -> list[dict]:
         """Parse ESLint JSON output to vulnerability format"""

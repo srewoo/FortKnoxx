@@ -8,6 +8,8 @@ Rules enforced here (deterministic, never by an LLM):
   * ACCEPTED_RISK needs owner, reason, a future expiry (<= 365 days) and a
     stored approval with the ``accept_risk`` action for the finding's repo.
   * FALSE_POSITIVE needs a reason; REMEDIATION needs an owner.
+  * A dismissal waiting for a second person (services.dismissal_review) shows the
+    requested status but stays in the release gate.
   * An acceptance past its expiry is treated as EXPIRY_REVIEW everywhere,
     even before the background sweep rewrites the stored status, so an
     expired acceptance can never keep a finding out of the release gate.
@@ -77,7 +79,20 @@ def effective_status(finding: Mapping[str, Any], now: datetime | None = None) ->
     return status
 
 
+def pending_dismissal(finding: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    record = finding.get("dismissal")
+    return record if record and record.get("state") == "pending" else None
+
+
+def settled_status(finding: Mapping[str, Any]) -> str | None:
+    """The stored status that somebody entitled to decide it has actually decided."""
+    record = pending_dismissal(finding)
+    return record.get("previous_status") if record else finding.get("triage_status")
+
+
 def is_gate_exempt(finding: Mapping[str, Any], now: datetime | None = None) -> bool:
+    if pending_dismissal(finding):
+        return False
     return effective_status(finding, now) in GATE_EXEMPT
 
 

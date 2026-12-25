@@ -10,6 +10,7 @@ import pytest
 
 from engines.triage.reachability import apply_go_reachability
 from scanners import go_reachability as gr
+from utils import scanner_proc
 
 
 def _dep(package="x.io/a", ids=("CVE-2026-1111",), path="go.mod"):
@@ -68,8 +69,8 @@ def repo(tmp_path):
 def _fake(monkeypatch, *, scan_rc=0, ignored=""):
     seen = []
 
-    def run(cmd, env, **_):
-        overlay = json.loads(Path(env["GOFLAGS"].split("-overlay=")[1]).read_text())["Replace"]
+    def run(cmd, extra_env, **_):
+        overlay = json.loads(Path(extra_env["GOFLAGS"].split("-overlay=")[1]).read_text())["Replace"]
         out = ignored if gr._IGNORED in cmd else "x.io/a\n"
         if cmd[0] == "govulncheck":
             seen.append(sorted(p.rsplit("/", 1)[1] for p in overlay))
@@ -78,7 +79,7 @@ def _fake(monkeypatch, *, scan_rc=0, ignored=""):
             out += json.dumps({"finding": {"osv": "GO-2026-1", "trace": [frame]}})
         return subprocess.CompletedProcess(cmd, scan_rc if cmd[0] == "govulncheck" else 0, out, "boom")
 
-    monkeypatch.setattr(gr.subprocess, "run", run)
+    monkeypatch.setattr(scanner_proc, "run", run)
     monkeypatch.setattr(gr, "is_available", lambda: True)
     return seen
 

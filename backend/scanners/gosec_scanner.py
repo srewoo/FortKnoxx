@@ -7,12 +7,19 @@ import asyncio
 import json
 import logging
 import os
+import re
 import subprocess
+from pathlib import Path
 
+from scanners.inline_suppression import mark, nearest_above
 from scanners.problems import scan_problem
-from utils.scanner_env import scanner_env
+from utils import scanner_proc
 
 logger = logging.getLogger(__name__)
+
+_GO_COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
+# 'import "C"', or "C" anywhere in an 'import ( ... )' block. Applied without comments.
+_CGO_IMPORT = re.compile(r'(?:^|;)\s*import\s*(?:\([^)]*?)?"C"', re.MULTILINE)
 
 
 async def scan(repo_path: str) -> list[dict]:
@@ -44,18 +51,23 @@ async def scan(repo_path: str) -> list[dict]:
             "gosec",
             "-fmt=json",
             "-exclude-generated",
+            "-track-suppressions",  # #nosec results are listed and marked
             "./..."
         ]
 
         result = await asyncio.to_thread(
-            subprocess.run,
+            scanner_proc.run,
             cmd,
             cwd=repo_path,
             capture_output=True,
             text=True,
             timeout=300,
-            env=scanner_env()
+            needs_network=True, checkout=repo_path, repo_writable=True,
+            # No C compiler on the repository's #cgo lines, and no toolchain its go.mod names.
+            extra_env={"CGO_ENABLED": "0", "GOTOOLCHAIN": "local"},
         )
+        if cgo := _cgo_files(repo_path):
+            scan_problem(f"gosec did not check {len(cgo)} files that use cgo, e.g. {cgo[0]}")
 
         # Exit 1 means issues found. No JSON plus stderr is a crash (e.g. gosec built
         # against a different Go toolchain: "package ... without types"); raise so
@@ -95,6 +107,8 @@ async def scan(repo_path: str) -> list[dict]:
                 "cwe": finding.get("cwe", {}).get("id", "") if isinstance(finding.get("cwe"), dict) else "",
                 "owasp_category": _get_owasp_category(finding.get("rule_id", "")),
             }
+            if finding.get("suppressions"):
+                mark(issue, nearest_above(issue["file_path"], issue["line_start"], "gosec"))
             issues.append(issue)
 
         logger.info(f"Gosec found {len(issues)} Go security issues")
@@ -107,16 +121,27 @@ async def scan(repo_path: str) -> list[dict]:
 def _is_gosec_installed() -> bool:
     """Check if gosec is installed"""
     try:
-        result = subprocess.run(
+        result = scanner_proc.run(
             ["gosec", "--version"],
             capture_output=True,
             text=True,
             timeout=10,
-            env=scanner_env()
+            needs_network=False
         )
         return result.returncode == 0
     except Exception:
         return False
+
+
+def _cgo_files(repo_path: str) -> list[str]:
+    found = []
+    for path in Path(repo_path).rglob("*.go"):
+        if not path.is_file() or "vendor" in path.parts or path.name.endswith("_test.go"):
+            continue
+        source = path.read_text(encoding="utf-8", errors="replace")
+        if _CGO_IMPORT.search(_GO_COMMENT.sub(" ", source)):
+            found.append(path.relative_to(repo_path).as_posix())
+    return sorted(found)
 
 
 def _has_go_files(repo_path: str) -> bool:

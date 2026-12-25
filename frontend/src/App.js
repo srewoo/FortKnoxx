@@ -1,36 +1,45 @@
 import "@/App.css";
+import { lazy } from "react";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
-import TriageDashboard from "@/components/TriageDashboard";
-import CodeReviewView from "@/components/CodeReviewView";
 import AuthGate from "@/components/AuthGate";
 import Layout from "@/components/Layout";
+import RouteBoundary from "@/components/RouteBoundary";
 import { Toaster } from "@/components/ui/sonner";
-import Dashboard from "@/pages/Dashboard";
-import AddRepository from "@/pages/AddRepository";
-import Help from "@/pages/Help";
-import RepositoryDetail from "@/pages/RepositoryDetail";
-import ScanDetail from "@/pages/ScanDetail";
-import SettingsPage from "@/pages/SettingsPage";
+
+// One chunk per page: a visitor to the dashboard does not download the scan views.
+const Dashboard = lazy(() => import("@/pages/Dashboard"));
+const AddRepository = lazy(() => import("@/pages/AddRepository"));
+const Help = lazy(() => import("@/pages/Help"));
+const RepositoryDetail = lazy(() => import("@/pages/RepositoryDetail"));
+const ScanDetail = lazy(() => import("@/pages/ScanDetail"));
+const Reviews = lazy(() => import("@/pages/Reviews"));
+const SettingsPage = lazy(() => import("@/pages/SettingsPage"));
+const Triage = lazy(() => import("@/pages/Triage"));
+const NotFound = lazy(() => import("@/pages/NotFound"));
 
 function App() {
   return (
     <div className="App">
       <Toaster position="top-right" />
       <AuthGate>
-      <BrowserRouter>
-        <Layout>
-          <Routes>
-            <Route path="/" element={<Dashboard />} />
-            <Route path="/add-repository" element={<AddRepository />} />
-            <Route path="/repository/:repoId" element={<RepositoryDetail />} />
-            <Route path="/repository/:repoId/triage" element={<TriageDashboard />} />
-            <Route path="/repository/:repoId/file" element={<CodeReviewView />} />
-            <Route path="/scan/:scanId" element={<ScanDetail />} />
-            <Route path="/help" element={<Help />} />
-            <Route path="/settings" element={<SettingsPage />} />
-          </Routes>
-        </Layout>
-      </BrowserRouter>
+        <BrowserRouter>
+          <Layout>
+            <RouteBoundary>
+              <Routes>
+                <Route path="/" element={<Dashboard />} />
+                <Route path="/add-repository" element={<AddRepository />} />
+                <Route path="/repository/:repoId" element={<RepositoryDetail />} />
+                <Route path="/repository/:repoId/triage" element={<Triage />} />
+                <Route path="/scan/:scanId" element={<ScanDetail />} />
+                <Route path="/reviews" element={<Reviews />} />
+                <Route path="/help" element={<Help />} />
+                <Route path="/settings" element={<SettingsPage />} />
+                <Route path="/settings/:section" element={<SettingsPage />} />
+                <Route path="*" element={<NotFound />} />
+              </Routes>
+            </RouteBoundary>
+          </Layout>
+        </BrowserRouter>
       </AuthGate>
     </div>
   );

@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from motor.motor_asyncio import AsyncIOMotorClient
 
 from api import deps
+from db_client.mongo_guard import DatabaseSetupError, check_database_access, require_credentials
 
 logger = logging.getLogger(__name__)
 
@@ -31,11 +32,21 @@ def create_mongo() -> tuple[Any, Any]:
     try:
         url = get_required_env("MONGO_URL", "MongoDB connection string")
         name = get_required_env("DB_NAME", "MongoDB database name")
+        require_credentials(url)
         client = AsyncIOMotorClient(url, serverSelectionTimeoutMS=5000)
     except Exception as exc:  # noqa: BLE001 - startup cannot continue without Mongo
         logger.critical("MongoDB configuration error: %s", exc)
         raise SystemExit(1) from exc
     return client, client[name]
+
+
+async def require_database(db: Any) -> None:
+    """Exit with the reason when the database cannot be used."""
+    try:
+        await check_database_access(db)
+    except DatabaseSetupError as exc:
+        logger.critical("MongoDB connection failed: %s", exc)
+        raise SystemExit(1) from exc
 
 
 async def bind_services(client: Any, db: Any) -> None:
@@ -113,15 +124,15 @@ async def _stop_postgres() -> None:
 def build_lifespan(client: Any, db: Any):
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        try:
-            await client.admin.command("ping")
-        except Exception as exc:  # noqa: BLE001
-            logger.critical("MongoDB connection failed: %s (check MONGO_URL)", exc)
-            raise SystemExit(1) from exc
+        from services.dismissal_review import review_mode
+
+        review_mode()  # a typo must stop the boot, not surface at the first dismissal
+        await require_database(db)
         await bind_services(client, db)
         await _scanner_health()
         pg_loaded = _start_postgres()
         from services.finding_triage import run_expiry_sweeper
+        from services.notify.dispatcher import start_dispatcher
         from services.scan_recovery import start_recovery
         from services.scan_worker import ScanWorker, configured_workers
 
@@ -130,7 +141,10 @@ def build_lifespan(client: Any, db: Any):
         if worker:
             await worker.start()
         sweeper = asyncio.create_task(run_expiry_sweeper(db))
+        notifier = await start_dispatcher(db)  # None unless the feature is on
         yield
+        if notifier:
+            await notifier.stop()
         if worker:
             await worker.stop()
         sweeper.cancel()

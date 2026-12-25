@@ -91,7 +91,6 @@ COERCIONS = frozenset(
         "bool",
         "complex",
         "uuid.UUID",
-        "UUID",
         "len",
         "abs",
         "round",
@@ -101,38 +100,45 @@ COERCIONS = frozenset(
         "range",
         "bytes.fromhex",
         "decimal.Decimal",
-        "Decimal",
         "ipaddress.ip_address",
     }
 )
-# Per-family neutralisers (exact dotted callee text).
+# Per-family neutralisers, by import-resolved name. A bare entry would trust any
+# function that happens to be called that.
 SANITIZERS: dict[str, frozenset[str]] = {
     "xss": frozenset(
         {
-            "escape",
             "html.escape",
             "markupsafe.escape",
             "cgi.escape",
             "flask.escape",
             "django.utils.html.escape",
-            "conditional_escape",
+            "django.utils.html.conditional_escape",
+            "werkzeug.utils.escape",
+            "jinja2.escape",
             "bleach.clean",
-            "quoteattr",
             "xml.sax.saxutils.escape",
             "xml.sax.saxutils.quoteattr",
         }
     ),
     "injection.command": frozenset({"shlex.quote", "pipes.quote", "shlex.join"}),
-    "path_traversal": frozenset(
+    "path_traversal": frozenset({"werkzeug.utils.secure_filename"}),
+    "open_redirect": frozenset(
         {
-            "os.path.basename",
-            "secure_filename",
-            "werkzeug.utils.secure_filename",
+            "flask.url_for",
+            "flask.helpers.url_for",
+            "django.urls.reverse",
+            "django.urls.reverse_lazy",
+            "django.shortcuts.reverse",
+            "django.core.urlresolvers.reverse",
         }
     ),
-    "open_redirect": frozenset({"url_for", "flask.url_for", "reverse", "reverse_lazy"}),
-    "injection.code": frozenset({"ast.literal_eval", "literal_eval"}),
-    "injection.template": frozenset({"ast.literal_eval", "literal_eval"}),
+    "injection.code": frozenset({"ast.literal_eval"}),
+    "injection.template": frozenset({"ast.literal_eval"}),
+}
+# Narrow the value without making it harmless: the result is unknown, never clean.
+PARTIAL_SANITIZERS: dict[str, frozenset[str]] = {
+    "path_traversal": frozenset({"os.path.basename", "posixpath.basename", "ntpath.basename"}),
 }
 
 # Methods that return a bool/int/None and so cannot carry attacker strings.
@@ -155,8 +161,6 @@ SAFE_RESULT_METHODS = frozenset(
         "isspace",
     }
 )
-# Of those, names that also exist on collections and database handles.
-AMBIGUOUS_RESULT_METHODS = frozenset({"count", "find", "index", "rfind"})
 # Pass-throughs that keep escaped text intact; any other one may undo the escaping.
 PRESERVING = frozenset(
     "format format_map join str bytes bytearray encode decode list tuple set frozenset sorted reversed "
@@ -202,6 +206,9 @@ PASSTHROUGH = frozenset(
         "sorted",
         "reversed",
         "os.path.join",
+        "pathlib.PurePath",
+        "copy.copy",
+        "copy.deepcopy",
         "os.path.abspath",
         "os.path.normpath",
         "os.path.realpath",
@@ -244,6 +251,9 @@ PASSTHROUGH = frozenset(
 # Mutating methods: argument taint flows into the receiver container/variable.
 MUTATORS = frozenset(
     {
+        "__setitem__",
+        "__iadd__",
+        "__ior__",
         "append",
         "add",
         "insert",

@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Dict, List
 
 from scanners.problems import scan_problem
-from utils.scanner_env import cloud_env
+from utils import scanner_proc
 
 logger = logging.getLogger(__name__)
 
@@ -57,11 +57,11 @@ class ProwlerScanner:
                 "--output-filename", "prowler",
             ]
             try:
-                proc = await asyncio.create_subprocess_exec(
+                proc = await scanner_proc.create_subprocess_exec(
                     *cmd,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
-                    env=cloud_env(),
+                    cloud=True, needs_network=True,
                 )
                 _, stderr = await proc.communicate()
             except Exception as exc:

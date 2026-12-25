@@ -28,47 +28,91 @@ MAX_INSTANCES = 5
 MAX_LISTED = 20
 
 
-def parse_report(report_path: Path) -> list[dict]:
-    if not report_path.is_file():
-        logger.warning("ZAP report not found: %s", report_path)
-        return []
+class ReportError(ValueError):
+    """There is no report, or it cannot be read: nothing is known about the run's findings."""
+
+
+def load_report(report_path: Path) -> dict[str, Any]:
     try:
         data = json.loads(report_path.read_text())
-    except json.JSONDecodeError as exc:
-        logger.error("Bad ZAP report JSON: %s", exc)
-        return []
-    findings = [
-        f for site in data.get("site", []) for alert in site.get("alerts", []) for f in _alert_findings(alert)
-    ]
+    except FileNotFoundError as exc:
+        raise ReportError("ZAP wrote no report") from exc
+    except (OSError, ValueError) as exc:
+        raise ReportError("ZAP's report could not be read") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("site"), list):
+        raise ReportError("ZAP's report could not be read")
+    return data
+
+
+def findings_from(data: dict[str, Any], cap: int = MAX_INSTANCES) -> tuple[list[dict], list[str]]:
+    """The findings, and a note for every alert whose attacked places were cut to ``cap`` (0: no cap)."""
+    findings: list[dict] = []
+    notes: list[str] = []
+    for site in data["site"]:
+        for alert in site.get("alerts", []):
+            found, note = _alert_findings(alert, cap)
+            findings += found
+            notes += [note] if note else []
     logger.info("ZAP DAST produced %d findings", len(findings))
-    return findings
+    return findings, notes
 
 
-def _alert_findings(alert: dict[str, Any]) -> list[dict]:
+def parse_report(report_path: Path) -> list[dict]:
+    try:
+        return findings_from(load_report(report_path))[0]
+    except ReportError as exc:
+        logger.error("%s: %s", exc, report_path)
+        return []
+
+
+def _alert_findings(alert: dict[str, Any], cap: int) -> tuple[list[dict], str]:
     instances = alert.get("instances", [])
     attacked = [i for i in instances if (i.get("attack") or "").strip()]
-    findings = [_finding(alert, inst) for inst in attacked[:MAX_INSTANCES]]
+    findings = [_finding(alert, inst) for inst in attacked[: cap or None]]
+    note = ""
+    if len(findings) < len(attacked):
+        note = (
+            f"{alert.get('name', 'Unknown')}: ZAP attacked {len(attacked)} places successfully and "
+            f"{len(findings)} are reported as findings (FORTKNOXX_ZAP_MAX_INSTANCES)."
+        )
+        _list_addresses(findings[0], alert, attacked, attacked=True)
     by_param: dict[str, list[dict[str, Any]]] = {}  # two cookies without a flag are two things to fix
     for inst in instances:
         if inst not in attacked:
             by_param.setdefault(inst.get("param") or "", []).append(inst)
-    return findings + [_observed(alert, group) for _, group in sorted(by_param.items())]
+    return findings + [_observed(alert, group) for _, group in sorted(by_param.items())], note
+
+
+def _list_addresses(
+    finding: dict, alert: dict[str, Any], instances: list[dict[str, Any]], *, attacked: bool = False
+) -> None:
+    """Put every place on one finding, so none is lost to the cap or to merging.
+
+    Attacked places differ by parameter too: each is a hole of its own, so the parameter is named.
+    """
+    ordered = sorted(instances, key=lambda i: (_endpoint(_url(i, alert)), _url(i, alert)))
+    seen = list(dict.fromkeys(_place(i, alert, with_param=attacked) for i in ordered))
+    count = len(instances) if attacked else len(seen)
+    if count > 1:
+        finding["affected_urls"] = seen[:MAX_LISTED]
+        finding["occurrences"] = count
+        more = f" and {len(seen) - MAX_LISTED} more" if len(seen) > MAX_LISTED else ""
+        noun = "places" if attacked else "addresses"
+        listed = f"Seen at {count} {noun}: {', '.join(seen[:MAX_LISTED])}{more}"
+        finding["description"] = f"{finding['description']}\n\n{listed}".strip()
+
+
+def _place(inst: dict[str, Any], alert: dict[str, Any], *, with_param: bool) -> str:
+    place = f"{(inst.get('method') or 'GET').upper()} {_endpoint(_url(inst, alert))}"
+    param = inst.get("param") if with_param else ""
+    return f"{place} [{param}]" if param else place
 
 
 def _observed(alert: dict[str, Any], instances: list[dict[str, Any]]) -> dict:
     """One finding for a setting seen at several addresses; it names the first and lists them all."""
     ordered = sorted(instances, key=lambda i: (_endpoint(_url(i, alert)), _url(i, alert)))
     first = _finding(alert, ordered[0])
-    seen = list(
-        dict.fromkeys(f"{(i.get('method') or 'GET').upper()} {_endpoint(_url(i, alert))}" for i in ordered)
-    )
-    if len(seen) > 1:
-        first["affected_urls"] = seen[:MAX_LISTED]
-        first["occurrences"] = len(seen)
-        more = f" and {len(seen) - MAX_LISTED} more" if len(seen) > MAX_LISTED else ""
-        first["description"] = (
-            f"{first['description']}\n\nSeen at {len(seen)} addresses: {', '.join(seen[:MAX_LISTED])}{more}".strip()
-        )
+    _list_addresses(first, alert, ordered)
     return first
 
 

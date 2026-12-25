@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+from collections.abc import Callable
 
 from scanners import (
     api_fuzzer_scanner,
@@ -43,6 +44,7 @@ from .core_runners import (
     run_gitleaks_scan,
     run_semgrep_scan,
     run_trivy_scan,
+    semgrep_candidates,
 )
 from .spec import DEFAULT_TIMEOUT_S, ScannerSpec, instance_available
 from .tracking import ScanContext
@@ -67,9 +69,9 @@ def _cls(name: str, flag: str, cls: type, timeout: int = DEFAULT_TIMEOUT_S) -> S
     )
 
 
-def _mod(name: str, flag: str, module, probe: str | None = None) -> ScannerSpec:
+def _mod(name: str, flag: str, module, probe: str | Callable[[], bool] | None = None) -> ScannerSpec:
     """Module-level scanner with ``async scan(repo_path)`` and an optional install probe."""
-    available = getattr(module, probe) if probe else None
+    available = getattr(module, probe) if isinstance(probe, str) else probe
     return ScannerSpec(name, flag, lambda ctx: module.scan(ctx.repo_path), available=available)
 
 
@@ -89,9 +91,10 @@ STATIC_SCANNERS: tuple[ScannerSpec, ...] = (
     ScannerSpec(
         "semgrep",
         "enable_semgrep",
-        lambda ctx: run_semgrep_scan(ctx.repo_path),
+        lambda ctx: run_semgrep_scan(ctx.repo_path, ctx.semgrep_large_files),
         timeout=1800,
         available=lambda: resolve_semgrep() is not None,
+        installed=lambda: bool(semgrep_candidates()),
     ),
     ScannerSpec(
         "gitleaks",
@@ -151,9 +154,9 @@ STATIC_SCANNERS: tuple[ScannerSpec, ...] = (
     _cls("radon", "enable_radon", RadonScanner),
     _cls("shellcheck", "enable_shellcheck", ShellCheckScanner),
     _cls("hadolint", "enable_hadolint", HadolintScanner),
-    _mod("sqlfluff", "enable_sqlfluff", sqlfluff_scanner),
-    _mod("pydeps", "enable_pydeps", pydeps_scanner),
-    _mod("nuclei", "enable_nuclei", nuclei_scanner),
+    _mod("sqlfluff", "enable_sqlfluff", sqlfluff_scanner, _on_path("sqlfluff")),
+    _mod("pydeps", "enable_pydeps", pydeps_scanner, _on_path("pydeps")),
+    _mod("nuclei", "enable_nuclei", nuclei_scanner, lambda: nuclei_scanner._nuclei_binary() is not None),
     # CodeQL builds a multi-minute database; bounded by the AI/runtime timeout.
     ScannerSpec(
         "codeql",

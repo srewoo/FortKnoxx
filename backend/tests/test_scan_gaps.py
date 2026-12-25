@@ -15,6 +15,7 @@ from scanners.compliance.pip_audit_scanner import PipAuditScanner, split_pinned
 from scanners.problems import start_collecting
 from scanners.snyk_deps import parse_output
 from services.scan_pipeline.persist import _licenses_checked
+from utils import scanner_proc
 
 
 @pytest.mark.asyncio
@@ -31,7 +32,7 @@ async def test_gosec_names_the_files_it_could_not_compile(tmp_path, monkeypatch)
 
     monkeypatch.setattr(gosec_scanner, "_is_gosec_installed", lambda: True)
     monkeypatch.setattr(gosec_scanner, "_has_go_files", lambda _: True)
-    monkeypatch.setattr(gosec_scanner.subprocess, "run", run)
+    monkeypatch.setattr(scanner_proc, "run", run)
     problems = start_collecting()
     assert len(await gosec_scanner.scan(str(tmp_path))) == 1
     assert problems == ["gosec could not compile 1 files, e.g. b.go"]
@@ -88,7 +89,7 @@ async def test_pip_audit_never_installs_and_never_reads_the_repository_file(tmp_
 
     scanner = PipAuditScanner()
     scanner.tool_path = "pip-audit"
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(scanner_proc, "run", run)
     problems = start_collecting()
     await scanner.scan(str(tmp_path))
     assert [text for _, text in seen] == ["flask==1.0\n", "Django==3.2.0\n"]

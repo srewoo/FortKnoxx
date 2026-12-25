@@ -19,6 +19,7 @@ from scanners import agent_skill_scanner, kics_scanner, kubescape_scanner
 from scanners.agent_skill_scanner import AgentSkillScanner, parse_skill_scanner_results
 from scanners.kics_scanner import KICSScanner, parse_kics_results
 from scanners.kubescape_scanner import KubescapeScanner, parse_kubescape_results
+from utils import scanner_proc
 
 KICS_OUTPUT = {
     "kics_version": "v2.1.0",
@@ -114,13 +115,13 @@ def test_should_raise_when_binary_missing(monkeypatch, scanner_cls):
 @pytest.mark.parametrize(
     ("module", "scanner_cls"), [(kics_scanner, KICSScanner), (kubescape_scanner, KubescapeScanner)]
 )
-def test_should_raise_when_tool_crashes_without_report(monkeypatch, module, scanner_cls):
+def test_should_raise_when_tool_crashes_without_report(monkeypatch, tmp_path, module, scanner_cls):
     monkeypatch.setattr(module.shutil, "which", lambda _name: "/usr/bin/fake")
     monkeypatch.setattr(
-        module.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=126, stderr="engine error", stdout="")
+        scanner_proc, "run", lambda *a, **k: SimpleNamespace(returncode=126, stderr="engine error", stdout="")
     )
     with pytest.raises(RuntimeError, match="exited 126"):
-        asyncio.run(scanner_cls().scan("/tmp"))
+        asyncio.run(scanner_cls().scan(str(tmp_path)))
 
 
 def test_kics_scan_reads_report_written_by_tool(monkeypatch, tmp_path):
@@ -132,7 +133,7 @@ def test_kics_scan_reads_report_written_by_tool(monkeypatch, tmp_path):
         (out_dir / "results.json").write_text(payload)
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
-    monkeypatch.setattr(kics_scanner.subprocess, "run", fake_run)
+    monkeypatch.setattr(scanner_proc, "run", fake_run)
     assert len(asyncio.run(KICSScanner().scan(str(tmp_path)))) == 1
 
 

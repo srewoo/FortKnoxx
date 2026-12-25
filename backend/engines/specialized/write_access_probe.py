@@ -16,8 +16,8 @@ test targets:
    server stores it, ownership is forgeable (mass assignment, CWE-915).
 
 Only collections explicitly derived from the app's own API are touched,
-payloads are tagged ``fortknoxx-probe``, created objects are cleaned up
-when possible, and the whole run is bounded. Intended for authorised scans
+payloads are tagged ``fortknoxx-probe``, everything created goes into the
+scan's creation ledger and is deleted, and the whole run is bounded. Intended for authorised scans
 of disposable test deployments.
 """
 
@@ -34,24 +34,17 @@ from services.target_guard import validate_target_url
 
 logger = logging.getLogger(__name__)
 
-_BENIGN = {"comment": "fortknoxx-probe", "message": "fortknoxx-probe", "name": "fortknoxx-probe",
-           "rating": 1, "title": "fortknoxx-probe", "text": "fortknoxx-probe", "description": "fortknoxx-probe"}
+_BENIGN = {
+    "comment": "fortknoxx-probe",
+    "message": "fortknoxx-probe",
+    "name": "fortknoxx-probe",
+    "rating": 1,
+    "title": "fortknoxx-probe",
+    "text": "fortknoxx-probe",
+    "description": "fortknoxx-probe",
+}
 _OWNER_KEYS = ("UserId", "userId", "user_id", "ownerId", "owner_id")
 _MAX_COLLECTIONS = 20
-_MAX_REQUESTS = 200
-
-
-def _auth(profile: dict[str, Any] | None) -> dict[str, str]:
-    if not profile:
-        return {}
-    h: dict[str, str] = {}
-    if profile.get("bearer_token"):
-        h["Authorization"] = f"Bearer {profile['bearer_token']}"
-    if profile.get("cookie"):
-        h["Cookie"] = str(profile["cookie"])
-    if isinstance(profile.get("headers"), dict):
-        h.update({str(k): str(v) for k, v in profile["headers"].items()})
-    return h
 
 
 def _finding(url, method, kind, cwe, detail, evidence) -> dict[str, Any]:
@@ -74,6 +67,16 @@ def _finding(url, method, kind, cwe, detail, evidence) -> dict[str, Any]:
     }
 
 
+def _is_page(resp: httpx.Response | None) -> bool:
+    if resp is None or not resp.content:
+        return False
+    try:
+        resp.json()
+    except ValueError:
+        return True
+    return False
+
+
 def collections_from_templates(templates: list[str]) -> list[str]:
     """REST collections (``/api/Feedbacks``) whose item form (``/{id}``) also exists."""
     items = {t for t in templates if t.endswith("/{id}")}
@@ -88,7 +91,20 @@ class WriteAccessProbe:
     def __init__(self, *, allow_private: bool = False, timeout_s: float = 10.0) -> None:
         self.allow_private = allow_private
         self.timeout_s = timeout_s
-        self.budget = _MAX_REQUESTS
+        self.test_data_left_at: list[dict[str, Any]] = []  # what the last run could not delete
+        self.collections_left_out = 0
+
+    def report(self) -> dict[str, Any]:
+        """How the last run ended, in the shape every live stage reports it."""
+        warnings = []
+        if self.collections_left_out:
+            warnings.append(
+                f"The write check left out {self.collections_left_out} collections because of a limit."
+            )
+        if self.test_data_left_at:
+            warnings.append(f"{len(self.test_data_left_at)} test items may still be on the target.")
+        ended = {"status": "partial", "reason": warnings[0]} if warnings else {"status": "completed"}
+        return {**ended, "warnings": warnings, "test_data_left_at": self.test_data_left_at}
 
     async def probe(
         self,
@@ -99,96 +115,89 @@ class WriteAccessProbe:
         secondary_auth: dict[str, Any] | None = None,
         http_client: httpx.AsyncClient | None = None,
     ) -> list[dict[str, Any]]:
+        from engines.api_testing.created import created_by
+        from engines.api_testing.identities import IdentitySession, identity_from_auth_config
+
         verified = validate_target_url(base_url, allow_private=self.allow_private)
-        p_hdrs, s_hdrs = _auth(primary_auth), _auth(secondary_auth)
-        if not collections or not p_hdrs or not s_hdrs:
+        self.test_data_left_at, self.collections_left_out = [], max(0, len(collections) - _MAX_COLLECTIONS)
+        if not collections or not primary_auth or not secondary_auth:
             return []
-        a_id, b_id = identity_of(primary_auth), identity_of(secondary_auth)
+        if self.collections_left_out:
+            logger.warning("write probe left out %d collections", self.collections_left_out)
         owns = http_client is None
         client = http_client or httpx.AsyncClient(timeout=self.timeout_s, follow_redirects=False)
+        a = IdentitySession(identity_from_auth_config("primary", primary_auth), client)
+        b = IdentitySession(identity_from_auth_config("secondary", secondary_auth), client)
+        ids = (identity_of(primary_auth), identity_of(secondary_auth))
+        ledger = created_by(client)
         findings: list[dict[str, Any]] = []
         try:
             for coll in collections[:_MAX_COLLECTIONS]:
-                findings += await self._probe_collection(
-                    client, verified, coll, p_hdrs, s_hdrs, a_id, b_id)
+                url = urljoin(verified.rstrip("/") + "/", coll.lstrip("/")).rstrip("/")
+                findings += await _probe_collection(ledger, url, coll, a, b, ids)
         finally:
+            self.test_data_left_at = await ledger.sweep()
             if owns:
                 await client.aclose()
         return findings
 
-    async def _send(self, client, method, url, headers, json_body=None):
-        if self.budget <= 0:
-            return None
-        self.budget -= 1
-        try:
-            return await client.request(method, url, headers=headers, json=json_body)
-        except Exception as exc:  # noqa: BLE001
-            logger.debug("WriteAccessProbe %s %s failed: %s", method, url, exc)
-            return None
 
-    @staticmethod
-    def _created_id(resp: httpx.Response) -> str | None:
-        try:
-            doc = resp.json()
-        except ValueError:
-            return None
-        if isinstance(doc, dict) and isinstance(doc.get("data"), dict):
-            doc = doc["data"]
-        if isinstance(doc, dict) and doc.get("id") not in (None, ""):
-            return str(doc["id"])
-        return None
+async def _probe_collection(ledger, url, coll, a, b, ids) -> list[dict[str, Any]]:
+    from engines.api_testing.actions import act
 
-    async def _probe_collection(self, client, base, coll, p_hdrs, s_hdrs, a_id, b_id):
-        url = urljoin(base.rstrip("/") + "/", coll.lstrip("/"))
-        create = await self._send(client, "POST", url, p_hdrs, _BENIGN)
-        if create is None or create.status_code >= 400:
-            return []
-        rid = self._created_id(create)
-        if not rid:
-            return []
-        item = f"{url.rstrip('/')}/{rid}"
-        out: list[dict[str, Any]] = []
+    a_id, b_id = ids
+    created = await ledger.create("setup", a, url, _BENIGN)
+    if created.made is None:
+        return []
+    made, rid = created.made, created.made.rid
+    out: list[dict[str, Any]] = []
 
-        # B tries to overwrite A's resource.
-        put = await self._send(client, "PUT", item, s_hdrs, {**_BENIGN, "comment": "fortknoxx-probe-B"})
-        if put is not None and put.status_code < 300:
-            out.append({**_finding(
-                item, "PUT", "cross-user write", "CWE-639",
-                f"User {b_id} overwrote resource {rid} created by user {a_id} (HTTP {put.status_code}).",
-                f"PUT {put.status_code}"), "replay": {"kind": "bola_update", "collection_url": url, "template": coll}})
+    # B tries to overwrite A's resource. Both methods: guarding PUT says nothing about PATCH, and a
+    # success code alone proves nothing until the proof protocol has read the record back.
+    refused = False
+    for method in ("PUT", "PATCH"):
+        body = {**_BENIGN, "comment": f"fortknoxx-probe-B-{method.lower()}"}
+        resp, step = await act("attack", b, method, made.url, body)
+        # Where one method is refused, a web page answering the other is a catch-all, not a write.
+        if step.status is not None and step.status < 300 and not (refused and _is_page(resp)):
+            detail = f"User {b_id} overwrote resource {rid} created by user {a_id} (HTTP {step.status})."
+            found = _finding(
+                made.url, method, "cross-user write", "CWE-639", detail, f"{method} {step.status}"
+            )
+            replay = {"kind": "bola_update", "collection_url": url, "template": coll, "method": method}
+            out.append({**found, "replay": replay})
+        refused = refused or step.status in (401, 403)
 
-        # B tries to delete A's resource (do this last; it also cleans up).
-        delete = await self._send(client, "DELETE", item, s_hdrs)
-        deleted_by_b = delete is not None and delete.status_code < 300
-        if deleted_by_b:
-            out.append({**_finding(
-                item, "DELETE", "cross-user delete", "CWE-639",
-                f"User {b_id} deleted resource {rid} created by user {a_id} (HTTP {delete.status_code}).",
-                f"DELETE {delete.status_code}"), "replay": {"kind": "bola_delete", "collection_url": url,
-                                                            "template": coll}})
+    # B tries to delete A's resource.
+    _, step = await act("attack", b, "DELETE", made.url)
+    if step.status is not None and step.status < 300:
+        detail = f"User {b_id} deleted resource {rid} created by user {a_id} (HTTP {step.status})."
+        found = _finding(made.url, "DELETE", "cross-user delete", "CWE-639", detail, f"DELETE {step.status}")
+        out.append({**found, "replay": {"kind": "bola_delete", "collection_url": url, "template": coll}})
+    await ledger.remove(made)  # whatever B's delete claimed
 
-        # Forged-owner create (mass assignment): B posts an object owned by A.
-        if a_id is not None:
-            forged = await self._send(client, "POST", url, s_hdrs, {**_BENIGN, "UserId": a_id})
-            if forged is not None and forged.status_code < 400:
-                stored_owner = None
-                try:
-                    body = forged.json()
-                    body = body.get("data", body) if isinstance(body, dict) else {}
-                    stored_owner = next((str(body[k]) for k in _OWNER_KEYS if body.get(k) is not None), None)
-                except ValueError:
-                    pass
-                if stored_owner == str(a_id):
-                    fid = self._created_id(forged)
-                    out.append({**_finding(
-                        url, "POST", "forged owner (mass assignment)", "CWE-915",
-                        f"User {b_id} created a resource stored as owned by user {a_id} by sending an explicit "
-                        "UserId — ownership is client-controlled.",
-                        f"stored UserId={stored_owner}"), "replay": {"kind": "forged_owner", "collection_url": url,
-                                                                     "template": coll, "owner_id": str(a_id)}})
-                    if fid:
-                        await self._send(client, "DELETE", f"{url.rstrip('/')}/{fid}", p_hdrs)
+    if a_id is not None:
+        out += await _forged_owner(ledger, url, coll, a, b, ids)
+    return out
 
-        if not deleted_by_b:  # clean up A's object ourselves.
-            await self._send(client, "DELETE", item, p_hdrs)
-        return out
+
+async def _forged_owner(ledger, url, coll, a, b, ids) -> list[dict[str, Any]]:
+    """Mass assignment: B posts an object owned by A."""
+    a_id, b_id = ids
+    forged = await ledger.create("attack", b, url, {**_BENIGN, "UserId": a_id}, also=(a,))
+    if forged.made is None:
+        return []
+    record = forged.made.record
+    stored_owner = next((str(record[k]) for k in _OWNER_KEYS if record.get(k) is not None), None)
+    await ledger.remove(forged.made)
+    if stored_owner != str(a_id):
+        return []
+    detail = (
+        f"User {b_id} created a resource stored as owned by user {a_id} by sending an explicit "
+        "UserId — ownership is client-controlled."
+    )
+    found = _finding(
+        url, "POST", "forged owner (mass assignment)", "CWE-915", detail, f"stored UserId={stored_owner}"
+    )
+    replay = {"kind": "forged_owner", "collection_url": url, "template": coll, "owner_id": str(a_id)}
+    return [{**found, "replay": replay}]

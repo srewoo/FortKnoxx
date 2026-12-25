@@ -43,7 +43,7 @@ def make_settings(tmp_path: Path, **overrides) -> Settings:
         "token_hashes": (hashlib.sha256(TOKEN.encode()).hexdigest(),),
         "scan_work_root": tmp_path,
         "scan_work_host_root": "/srv/fortknoxx/scan_work",
-        "profiles": default_profiles({}),
+        "profiles": default_profiles({"BROKER_ZAP_NETWORK": "fortknoxx_scan_targets"}),
     }
     base.update(overrides)
     s = Settings(**base)
@@ -76,9 +76,12 @@ def test_default_zap_profile_is_digest_pinned():
     assert default_profiles({})["zap"].pinned
 
 
+CONFINED = {"BROKER_ZAP_NETWORK": "fortknoxx_scan_targets"}
+
+
 def test_argv_always_carries_the_sandbox_flags():
     argv = build_run_argv(
-        default_profiles({})["zap"], job_id=JOB, mount=["-v", f"/h/{JOB}:/zap/wrk:rw"],
+        default_profiles(CONFINED)["zap"], job_id=JOB, mount=["-v", f"/h/{JOB}:/zap/wrk:rw"],
         args=["zap.sh", "-cmd"], require_digest=True,
     )
     for flag in ("--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges:true",
@@ -88,21 +91,47 @@ def test_argv_always_carries_the_sandbox_flags():
     assert not any("docker.sock" in a for a in argv)
     mounts = [argv[i + 1] for i, a in enumerate(argv) if a == "-v"]
     assert mounts == [f"/h/{JOB}:/zap/wrk:rw"]
-    image_at = argv.index(default_profiles({})["zap"].image)
+    assert "--network=fortknoxx_scan_targets" in argv
+    image_at = argv.index(default_profiles(CONFINED)["zap"].image)
     assert argv[image_at + 1:] == ["zap.sh", "-cmd"], "request args land only after the image (container command)"
 
 
 def test_unpinned_image_refused_when_digest_required():
     prof = Profile(name="x", image="ghcr.io/zaproxy/zaproxy:stable", workdir_mount="/w")
     with pytest.raises(PolicyError, match="not pinned"):
-        build_run_argv(prof, job_id=JOB, mount=["-v", "/h:/w"], args=["a"], require_digest=True)
-    assert build_run_argv(prof, job_id=JOB, mount=["-v", "/h:/w"], args=["a"], require_digest=False)
+        build_run_argv(prof, job_id=JOB, mount=["-v", "/h:/w"], args=["a"], require_digest=True,
+                       require_confined_network=False)
+    assert build_run_argv(prof, job_id=JOB, mount=["-v", "/h:/w"], args=["a"], require_digest=False,
+                          require_confined_network=False)
 
 
 @pytest.mark.parametrize("args", [["sh", "-c", "id"], ["--privileged"], ["bash"]])
 def test_commands_outside_the_profile_allowlist_are_refused(args):
     with pytest.raises(PolicyError, match="not allowed"):
-        build_run_argv(default_profiles({})["zap"], job_id=JOB, mount=["-v", "/h:/w"], args=args, require_digest=True)
+        build_run_argv(default_profiles(CONFINED)["zap"], job_id=JOB, mount=["-v", "/h:/w"], args=args,
+                       require_digest=True)
+
+
+@pytest.mark.parametrize("network", ["bridge", "host", "default", ""])
+def test_a_scanner_is_refused_on_a_network_that_routes_anywhere(network):
+    """A scanner on the shared default bridge (or the host stack) can leave the
+    engagement by following a redirect; the operator must name a network."""
+    prof = Profile(name="zap", image=default_profiles({})["zap"].image, workdir_mount="/w", network=network)
+    with pytest.raises(PolicyError, match="host|unconfined"):
+        build_run_argv(prof, job_id=JOB, mount=["-v", "/h:/w"], args=["zap.sh"], require_digest=True)
+
+
+def test_the_host_network_is_refused_even_with_confinement_switched_off():
+    prof = Profile(name="zap", image=default_profiles({})["zap"].image, workdir_mount="/w", network="host")
+    with pytest.raises(PolicyError, match="host"):
+        build_run_argv(prof, job_id=JOB, mount=["-v", "/h:/w"], args=["zap.sh"], require_digest=True,
+                       require_confined_network=False)
+
+
+def test_confinement_can_be_waived_deliberately():
+    argv = build_run_argv(default_profiles({})["zap"], job_id=JOB, mount=["-v", "/h:/w"], args=["zap.sh"],
+                          require_digest=True, require_confined_network=False)
+    assert "--network=bridge" in argv
 
 
 @pytest.mark.parametrize("job_id", ["../etc", "a/b", "short", "x" * 65, "-leadingdash1", ""])

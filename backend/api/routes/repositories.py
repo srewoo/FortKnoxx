@@ -16,6 +16,7 @@ Extracted from server.py during Phase 1.5. Notes:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime
 from typing import Literal
@@ -25,10 +26,14 @@ from pydantic import BaseModel, Field
 
 from api import deps
 from api.schemas import Repository
+from services import target_ownership
 from services.audit_writer import record_audit
 from services.git_tokens import connection_for_url, git_host
+from services.live_authorization import LiveScanRefused
+from services.notify.cleanup import forget_repository
+from services.request_shapes import delete_request_data
 from services.stored_secrets import CredentialStoreUnavailable, seal
-from services.target_guard import TargetGuardError, validate_target_url
+from services.target_registration import register_target, require_delete_permission
 from settings.models import AddRepositoryRequest
 
 router = APIRouter(tags=["repositories"])
@@ -86,10 +91,12 @@ async def get_repository(
 
 class DastTargetRequest(BaseModel):
     target_url: str = Field(min_length=8, max_length=2048)
-    allow_private: bool = False
+    # Left out: the stored value stays.
+    allow_private: bool | None = None
     openapi_url: str | None = Field(default=None, max_length=2048)
     # Production targets need a stored approval for every DAST/verify run.
-    environment: Literal["development", "staging", "production"] = "staging"
+    # Left out: the stored value stays; a new target without one is production.
+    environment: Literal["development", "staging", "production"] | None = None
 
 
 @router.get("/repositories/{repo_id}/dast-target")
@@ -104,6 +111,8 @@ async def get_dast_target(repo_id: str, db=Depends(deps.get_db)) -> dict:
         "allow_private_dast": bool(repo.get("allow_private_dast")),
         "openapi_url": repo.get("openapi_url"),
         "target_environment": repo.get("target_environment"),
+        # Resolves the host, so it runs off the event loop.
+        "verification": await asyncio.to_thread(target_ownership.view, repo, repo.get("target_url")),
     }
 
 
@@ -118,26 +127,24 @@ async def set_dast_target(
     Without this the DAST guard compared every target against the repo's
     git host (github.com) and rejected all real applications.
     """
-    repo = await db.repositories.find_one({"id": repo_id}, {"_id": 0, "id": 1})
+    repo = await db.repositories.find_one({"id": repo_id}, {"_id": 0})
     if not repo:
         raise HTTPException(status_code=404, detail="Repository not found")
     try:
-        verified = validate_target_url(payload.target_url, allow_private=payload.allow_private)
-        spec = (
-            validate_target_url(payload.openapi_url, allow_private=payload.allow_private)
-            if payload.openapi_url
-            else None
-        )
-    except TargetGuardError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    update = {
-        "target_url": verified,
-        "allow_private_dast": payload.allow_private,
-        "openapi_url": spec,
-        "target_environment": payload.environment,
-    }
-    await db.repositories.update_one({"id": repo_id}, {"$set": update})
+        update = await register_target(
+            db, repo, target_url=payload.target_url, openapi_url=payload.openapi_url,
+            environment=payload.environment, allow_private=payload.allow_private,
+        )  # fmt: skip
+    except LiveScanRefused as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
     return {"repo_id": repo_id, **update}
+
+
+async def _refuse_protected_delete(db, repo_id: str) -> None:
+    try:
+        require_delete_permission(await db.repositories.find_one({"id": repo_id}, {"_id": 0}))
+    except LiveScanRefused as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
 @router.delete("/repositories/{repo_id}")
@@ -148,6 +155,8 @@ async def delete_repository(
 ) -> dict:
     found_in_main = False
     found_in_git = False
+
+    await _refuse_protected_delete(db, repo_id)
 
     main_result = await db.repositories.delete_one({"id": repo_id})
     if main_result.deleted_count > 0:
@@ -172,6 +181,9 @@ async def delete_repository(
     await db.scans.delete_many({"repo_id": repo_id})
     await db.vulnerabilities.delete_many({"repo_id": repo_id})
     await db.pull_request_findings.delete_many({"repo_id": repo_id})
+    await delete_request_data(db, repo_id)
+    await forget_repository(db, repo_id)
+    await db.hidden_findings.delete_many({"repo_id": repo_id})
 
     logger.info("Deleted repository %s and all associated data", repo_id)
 

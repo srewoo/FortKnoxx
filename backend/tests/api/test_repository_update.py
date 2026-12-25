@@ -32,7 +32,7 @@ async def test_cloning_does_not_block_other_requests(tmp_path, monkeypatch):
         time.sleep(0.3)
         return subprocess.CompletedProcess(cmd, 0, b"", b"")
 
-    monkeypatch.setattr(repo_clone.subprocess, "run", slow_git)
+    monkeypatch.setattr(repo_clone.scanner_proc, "run", slow_git)
     clone = asyncio.create_task(repo_clone.clone_repository(REPO["url"], None, "main", "r1"))
     await asyncio.sleep(0.05)
     assert not clone.done()

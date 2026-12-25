@@ -3,12 +3,14 @@ Secrets Vault for FortKnoxx
 Secure storage and retrieval of API keys, tokens, and credentials
 """
 
-from pydantic import BaseModel, Field, ConfigDict
-from typing import Optional, Dict, Any, List
+import logging
+import uuid
 from datetime import datetime, timezone
 from enum import Enum
-import uuid
-import logging
+from typing import Any, Dict, List, Optional
+
+from pydantic import BaseModel, ConfigDict, Field
+
 from .encryption import encryption_service
 
 logger = logging.getLogger(__name__)
@@ -110,7 +112,6 @@ class SecretsVault:
     ) -> Secret:
         """
         Store a new secret (encrypted)
-
         Args:
             name: User-friendly name for the secret
             value: Plaintext secret value
@@ -120,7 +121,6 @@ class SecretsVault:
             metadata: Additional context
             allowed_roles: Roles allowed to access
             expires_at: Optional expiration date
-
         Returns:
             Created Secret object
         """
@@ -188,9 +188,7 @@ class SecretsVault:
 
             # Check authorization
             if not self._check_access(secret, user_id, user_role):
-                logger.warning(
-                    f"Access denied to secret {secret_id} for user {user_id}"
-                )
+                logger.warning(f"Access denied to secret {secret_id} for user {user_id}")
                 return None
 
             # Update access tracking
@@ -374,11 +372,7 @@ class SecretsVault:
         if secret.owner_id == user_id:
             return True
 
-        # Check role-based access
-        if user_role in secret.allowed_roles:
-            return True
-
-        return False
+        return user_role in secret.allowed_roles
 
     async def _update_access_tracking(self, secret_id: str):
         """Update access tracking for a secret"""

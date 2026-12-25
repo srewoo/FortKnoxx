@@ -4,12 +4,10 @@ Implements intelligent filtering to minimize false positives
 """
 
 import logging
-from typing import List, Dict
-from collections import defaultdict
+from typing import List, Dict, Optional
 
-from engines.triage.advisories import advisory_ids, is_dependency, package_of, worst_severity
-from engines.triage.merge import combine_evidence
-from engines.triage.placeholder_secrets import is_secret_finding
+from engines.triage.exact_dedup import fingerprint as _create_fingerprint, merge_exact
+from engines.triage.hidden import removed
 
 logger = logging.getLogger(__name__)
 
@@ -24,42 +22,12 @@ def _normalize_severity(severity_value, default="medium"):
         return default
 
 
-# Scanner reliability scores (0.0 to 1.0)
-SCANNER_RELIABILITY = {
-    'gitleaks': 0.98,        # Excellent for secrets
-    'trufflehog': 0.95,      # Very accurate secret detection
-    'semgrep': 0.95,         # High quality SAST
-    'trivy': 0.92,           # Strong CVE database
-    'snyk': 0.92,            # Excellent dependency scanner
-    'grype': 0.90,           # Good vulnerability detection
-    'checkov': 0.88,         # Good IaC detection
-    'bandit': 0.85,          # Good for Python security
-    'gosec': 0.85,           # Good for Go security
-    'cargo-audit': 0.90,     # Rust advisory database
-    'horusec': 0.80,         # Multi-language aggregator
-    'eslint': 0.82,          # Some style false positives
-    'nuclei': 0.85,          # Good CVE templates
-    'zap': 0.75,             # Static analysis only (partial DAST)
-    'pyre': 0.80,            # Type checking
-    'spotbugs': 0.82,        # Java bytecode analysis
-    'pylint': 0.70,          # Many code quality FPs
-    'flake8': 0.65,          # High FP for style issues
-    'radon': 0.70,           # Complexity metrics
-    'shellcheck': 0.85,      # Good shell analysis
-    'hadolint': 0.80,        # Docker best practices
-    'sqlfluff': 0.75,        # SQL style/security
-    'pydeps': 0.70,          # Architecture analysis
-    'pip-audit': 0.88,       # Python CVE database
-    'npm-audit': 0.85,       # NPM CVE database
-    'syft': 0.90,            # SBOM/licensing
-}
-
-
 def filter_false_positives(
     issues: List[Dict],
     confidence_threshold: str = "medium",
     enable_deduplication: bool = True,
-    enable_context_filtering: bool = True
+    enable_context_filtering: bool = True,
+    dropped: Optional[List[Dict]] = None,
 ) -> List[Dict]:
     """
     Filter false positives using multiple strategies
@@ -69,6 +37,7 @@ def filter_false_positives(
         confidence_threshold: "low", "medium", or "high" - minimum confidence to include
         enable_deduplication: Remove duplicate findings
         enable_context_filtering: Filter based on file context (tests, examples, etc.)
+        dropped: Receives everything taken out, with the stage and the reason
 
     Returns:
         Filtered list of issues
@@ -77,22 +46,29 @@ def filter_false_positives(
 
     # Step 1: Context-based filtering (test files, examples, etc.)
     if enable_context_filtering:
+        noise = [issue for issue in filtered if _is_likely_false_positive(issue)]
+        if dropped is not None:
+            why = "third-party or generated code, or a style-only rule"
+            dropped.extend(removed(issue, "path_filter", why) for issue in noise)
         filtered = [issue for issue in filtered if not _is_likely_false_positive(issue)]
         logger.info(f"Context filtering: {len(issues)} → {len(filtered)} issues")
 
     # Step 2: Deduplication and confidence scoring
     if enable_deduplication:
-        filtered = _deduplicate_and_score(filtered)
+        filtered = merge_exact(filtered, dropped)
         logger.info(f"After deduplication: {len(filtered)} unique issues")
 
     # Step 3: Apply confidence threshold (but NEVER filter critical/high severity)
     threshold_map = {"low": 0.0, "medium": 0.4, "high": 0.65}  # Lowered thresholds to be safer
     min_confidence = threshold_map.get(confidence_threshold, 0.4)
-    filtered = [
+    unsure = [
         issue for issue in filtered
-        if issue.get('confidence_score', 0.5) >= min_confidence
-        or _normalize_severity(issue.get('severity', '')) in ['critical', 'high']  # Always keep critical/high
+        if issue.get('confidence_score', 0.5) < min_confidence
+        and _normalize_severity(issue.get('severity', '')) not in ['critical', 'high']  # Always keep critical/high
     ]
+    if dropped is not None:
+        dropped.extend(removed(issue, "low_confidence", "the scanners' confidence is too low") for issue in unsure)
+    filtered = [issue for issue in filtered if not any(issue is other for other in unsure)]
     logger.info(f"After confidence threshold ({confidence_threshold}): {len(filtered)} issues")
 
     return filtered
@@ -162,122 +138,6 @@ def _is_likely_false_positive(issue: Dict) -> bool:
 
     # DEFAULT: Do NOT filter - show the issue to the user
     return False
-
-
-def _deduplicate_and_score(issues: List[Dict]) -> List[Dict]:
-    """
-    Deduplicate similar issues and calculate confidence scores
-    Issues found by multiple scanners get higher confidence
-    """
-    # Group issues by fingerprint
-    issue_groups = defaultdict(lambda: {
-        'issues': [],
-        'scanners': set(),
-        'severities': defaultdict(int)
-    })
-
-    for issue in issues:
-        # Create fingerprint based on location and type
-        fingerprint = _create_fingerprint(issue)
-
-        group = issue_groups[fingerprint]
-        group['issues'].append(issue)
-        group['scanners'].update(issue.get('detected_by_scanners') or [issue.get('detected_by') or 'unknown'])
-        # Normalize severity before using as dictionary key
-        normalized_severity = _normalize_severity(issue.get('severity', 'medium'))
-        group['severities'][normalized_severity] += 1
-
-    # Build deduplicated list with confidence scores
-    deduplicated = []
-
-    for fingerprint, group in issue_groups.items():
-        # Use the most detailed issue as the base
-        base_issue = max(group['issues'], key=lambda x: len(x.get('description', '')))
-
-        # Calculate confidence score
-        scanner_count = len(group['scanners'])
-        scanner_names = sorted(group['scanners'], key=str.lower)
-
-        # Base confidence from scanner reliability
-        reliability_scores = [
-            SCANNER_RELIABILITY.get(scanner.lower(), 0.5)
-            for scanner in scanner_names
-        ]
-        avg_reliability = sum(reliability_scores) / len(reliability_scores) if reliability_scores else 0.5
-
-        # Boost confidence if multiple scanners agree
-        multi_scanner_boost = min(scanner_count * 0.1, 0.3)  # Up to +0.3 for 3+ scanners
-
-        confidence_score = min(avg_reliability + multi_scanner_boost, 1.0)
-
-        # Most common severity; with a tie the worst one
-        most = max(group['severities'].values())
-        tied = [{'severity': name} for name, count in group['severities'].items() if count == most]
-        consensus_severity = worst_severity(tied)
-        for issue in group['issues']:
-            if issue is not base_issue:
-                combine_evidence(base_issue, issue)
-
-        # Enhance the base issue
-        base_issue['confidence_score'] = confidence_score
-        base_issue['detection_count'] = scanner_count
-        base_issue['detected_by_scanners'] = scanner_names
-        base_issue['severity'] = consensus_severity  # Use consensus severity
-
-        # Add confidence label
-        if confidence_score >= 0.85:
-            base_issue['confidence_label'] = 'Very High'
-        elif confidence_score >= 0.75:
-            base_issue['confidence_label'] = 'High'
-        elif confidence_score >= 0.5:
-            base_issue['confidence_label'] = 'Medium'
-        else:
-            base_issue['confidence_label'] = 'Low'
-
-        deduplicated.append(base_issue)
-
-    return deduplicated
-
-
-def _normalize_string(value, default=""):
-    """Normalize a string value (handle string, list, or other types)"""
-    if isinstance(value, list):
-        return value[0].lower().strip() if value else default
-    elif isinstance(value, str):
-        return value.lower().strip()
-    else:
-        return default
-
-
-def _create_fingerprint(issue: Dict) -> str:
-    """
-    Create a fingerprint for issue deduplication
-    Groups issues that are essentially the same finding
-    """
-    if is_dependency(issue):
-        # All of them sit at line 0 of one manifest; the package and advisory tell them apart.
-        name, version = package_of(issue)
-        ids = ','.join(sorted(advisory_ids(issue))) or issue.get('title')
-        return f"dependency:{name}@{version}:{ids}"
-
-    file_path = issue.get('file_path', 'unknown')
-    if issue.get('dedup_key'):
-        return f"{file_path}:{issue['dedup_key']}"
-    line_start = issue.get('line_start') or 0
-
-    # Normalize CWE and rule id (handle potential list values). WHY both: two
-    # DIFFERENT rules can share a CWE on nearby lines (e.g. "session cookie
-    # not Secure" vs "default session cookie name", both CWE-522) and are
-    # different defects; keying on CWE alone merged them and kept only one.
-    cwe = _normalize_string(issue.get('cwe', '') or issue.get('owasp_category', ''))
-    rule = _normalize_string(issue.get('category', ''))
-
-    # Use line range (±5 lines) to catch the same rule re-reported nearby
-    # ...except for secrets, where the next line can hold a different, real key.
-    line_bucket = line_start if is_secret_finding(issue) else (line_start // 5) * 5
-
-    fingerprint = f"{file_path}:{line_bucket}:{cwe}:{rule}"
-    return fingerprint
 
 
 def get_filter_stats(original_count: int, filtered_count: int) -> Dict:

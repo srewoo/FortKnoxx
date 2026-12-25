@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict, List, Optional
 
-from utils.scanner_env import scanner_env
+from utils import scanner_proc
 
 logger = logging.getLogger(__name__)
 
@@ -136,9 +136,9 @@ def check_binary_tool(name: str, version_flag: str = "--version") -> ScannerHeal
         )
 
     try:
-        result = subprocess.run(
+        result = scanner_proc.run(
             [path, version_flag],
-            capture_output=True, text=True, timeout=10, env=scanner_env()
+            capture_output=True, text=True, timeout=10, needs_network=False
         )
         version = result.stdout.strip() or result.stderr.strip()
         # Extract just the first line for cleaner output

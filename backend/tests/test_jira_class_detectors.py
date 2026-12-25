@@ -27,6 +27,9 @@ class _MemCol:
 
         return _Cursor()
 
+    async def find_one(self, query=None, projection=None):
+        return next((dict(d) for d in self.docs if d.get("id") == (query or {}).get("id")), None)
+
     async def insert_many(self, docs):
         self.docs.extend(dict(d) for d in docs)
 

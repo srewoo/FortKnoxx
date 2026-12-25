@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import date, timedelta
 
 import pytest
 
@@ -111,6 +112,7 @@ def test_ignore_rules_suppress_by_cwe_family_with_glob(tmp_path):
         "  - cwe_family: xss\n"
         "    path_glob: '**/test/**'\n"
         "    justification: test fixtures\n"
+        f"    expires_at: {date.today() + timedelta(days=30)}\n"
     )
     findings = [
         {"fingerprint": "1", "cwe_family": "xss", "file_path": "src/test/foo.py"},

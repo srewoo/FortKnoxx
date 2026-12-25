@@ -26,10 +26,14 @@ def is_safe_to_open(address: str) -> bool:
 
 
 # For tools that take URL patterns (ZAP): addresses that, by their name, wipe or stop the application.
-WIPES_STATE_URL = r".*/(createdb|initdb|resetdb|reset|dropdb|drop|wipe|purge|shutdown|restart|reboot|uninstall)([/?#].*)?$"
+WIPES_STATE_URL = (
+    r".*/(createdb|initdb|resetdb|reset|dropdb|drop|wipe|purge|shutdown|restart|reboot|uninstall)([/?#].*)?$"
+)
 
 # A field the scan must not change or resubmit: it could lock a test user out or change who they are.
-ACCOUNT_FIELD = re.compile(r"user.?name|login|e?mail|phone|mobile|passw|pwd|role|otp|token|admin|permission", re.IGNORECASE)
+ACCOUNT_FIELD = re.compile(
+    r"user.?name|login|e?mail|phone|mobile|passw|pwd|role|otp|token|admin|permission", re.IGNORECASE
+)
 # Words in an address, a button or a field name that mean submitting does something beyond the record:
 # moves money, writes to people, ends a session, changes an account's standing.
 HAS_SIDE_EFFECT = re.compile(

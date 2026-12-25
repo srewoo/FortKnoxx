@@ -13,6 +13,7 @@ from typing import Any
 from urllib.parse import quote
 
 from engines.triage.advisories import advisory_ids, is_dependency, package_of, primary_id
+from services.finding_triage import settled_status
 
 _CONTEXT = "https://openvex.dev/ns/v0.2.0"
 _ECOSYSTEMS = {"npm": "npm", "pypi": "pypi", "python": "pypi", "pip": "pypi", "go": "golang", "gomod": "golang",
@@ -34,7 +35,7 @@ def package_url(finding: dict[str, Any]) -> str:
 
 
 def _status(finding: dict[str, Any]) -> dict[str, str]:
-    status, reason = finding.get("triage_status"), str(finding.get("triage_reason") or "")
+    status, reason = settled_status(finding), str(finding.get("triage_reason") or "")
     if status == "false_positive":
         return {"status": "not_affected", "impact_statement": reason or "Reviewed and rejected"}
     if status == "resolved":

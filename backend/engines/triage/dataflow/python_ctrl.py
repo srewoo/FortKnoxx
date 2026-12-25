@@ -76,8 +76,11 @@ class CtrlMixin:
         return True
 
     def _s_for_statement(self, node: Any) -> bool:
-        source = self.eval(node.child_by_field_name("right"))
-        return self._loop(node, node.child_by_field_name("left"), source)
+        right = node.child_by_field_name("right")
+        source = self.eval(right)
+        falls_through = self._loop(node, node.child_by_field_name("left"), source)
+        self._share_with_loop(node, right, source)
+        return falls_through
 
     def _s_while_statement(self, node: Any) -> bool:
         if truth(self.eval(node.child_by_field_name("condition"))) is False:

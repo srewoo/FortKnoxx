@@ -19,6 +19,7 @@ from auth.api_auth import Principal, require_api_auth
 from auth.permissions import allowed
 from services.approvals import Environment, build_approval, can_approve
 from services.audit_writer import record_audit
+from services.review_events import approval_changed
 
 router = APIRouter(tags=["approvals"])
 logger = logging.getLogger(__name__)
@@ -29,7 +30,7 @@ class ApprovalCreateRequest(BaseModel):
 
     repo_id: str = Field(min_length=1, max_length=128)
     environment: Environment
-    actions: list[str] = Field(min_length=1, max_length=3)
+    actions: list[str] = Field(min_length=1, max_length=6)
     reason: str = Field(min_length=10, max_length=1000)
     ttl_hours: int = Field(default=24, ge=1, le=168)
 
@@ -71,6 +72,7 @@ async def create_approval(
     await record_audit(
         action="approval.created", target_type="approval", target_id=approval["id"], diff=approval["scope"]
     )
+    await approval_changed(db, approval)
     return approval
 
 
@@ -105,4 +107,5 @@ async def revoke_approval(
         {"id": approval_id}, {"$set": {"revoked_at": revoked_at, "revoked_by": principal.token_id}}
     )
     await record_audit(action="approval.revoked", target_type="approval", target_id=approval_id)
+    await approval_changed(db, approval, revoked=True)
     return {"id": approval_id, "revoked_at": revoked_at, "changed": True}

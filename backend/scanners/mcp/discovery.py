@@ -9,9 +9,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from scanners.read_locations import FOLDER_CONFIGS, MCP_CONFIG_NAMES
+
 from .data import SKIP_DIRS
 
-_CONFIG_NAMES = frozenset({".mcp.json", "mcp.json", "claude_desktop_config.json"})
 _JSONC_LINE = re.compile(r"^\s*//.*$", re.MULTILINE)
 _TRAILING_COMMA = re.compile(r",(\s*[}\]])")
 
@@ -29,9 +30,9 @@ class McpServer:
 
 
 def _is_config(path: Path) -> bool:
-    if path.name in _CONFIG_NAMES:
+    if path.name in MCP_CONFIG_NAMES:
         return True
-    return path.name == "settings.json" and path.parent.name == ".vscode"
+    return FOLDER_CONFIGS.get(path.name) == path.parent.name
 
 
 def find_config_files(root: Path) -> list[Path]:

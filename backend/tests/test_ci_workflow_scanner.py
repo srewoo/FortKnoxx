@@ -13,6 +13,7 @@ from scanners import ci_workflow_scanner
 from scanners.ci_rules_github import scan_github_workflow
 from scanners.ci_rules_gitlab_jenkins import scan_gitlab_ci, scan_jenkinsfile
 from scanners.ci_workflow_scanner import CIWorkflowScanner, parse_zizmor_sarif
+from utils import scanner_proc
 
 SHA = "b4ffde65f46336ab88eb53be808477a3936bae11"
 
@@ -175,7 +176,7 @@ def test_should_prefer_zizmor_for_github_and_keep_builtin_for_others(monkeypatch
         return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(sarif), stderr="")
 
     monkeypatch.setattr(ci_workflow_scanner.shutil, "which", lambda _name: "/usr/bin/zizmor")
-    monkeypatch.setattr(ci_workflow_scanner.subprocess, "run", fake_run)
+    monkeypatch.setattr(scanner_proc, "run", fake_run)
     findings = asyncio.run(CIWorkflowScanner().scan(str(repo)))
 
     assert "--offline" in calls[0]

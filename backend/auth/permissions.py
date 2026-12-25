@@ -26,11 +26,19 @@ PERMISSIONS: dict[str, frozenset[UserRole]] = {
     "scan:view": frozenset({A, L, D, V}),
     "scan:delete": frozenset({A, L}),
     "dast:run_prod": frozenset({A, L}),
+    # Lets a repository's scans reach addresses inside the operator's own network.
+    "dast:allow_private": frozenset({A, L}),
+    # An agent-driven live run: started by a person, never by an agent token.
+    "pentest:run": frozenset({A, L}),
     # Findings
     "vuln:view": frozenset({A, L, D, V}),
     "vuln:update": frozenset({A, L, D}),
     "vuln:delete": frozenset({A, L}),
     "risk:accept": frozenset({A, L}),
+    # Take a finding out of the release gate, alone or by approving someone's request.
+    "vuln:dismiss_blocking": frozenset({A, L}),
+    # Sends a finding to an issue tracker (ADR-031)
+    "ticket:write": frozenset({A, L, D}),
     # Reports
     "report:view": frozenset({A, L, D, V}),
     "report:export": frozenset({A, L, V}),
@@ -57,6 +65,7 @@ MCP_DENIED_PREFIXES = (
     "approval:create",
     "approval:revoke",
     "risk:accept",
+    "vuln:dismiss_blocking",
     "token:",
     "tenant:",
     "secrets:",
@@ -64,6 +73,11 @@ MCP_DENIED_PREFIXES = (
     "user:",
     "identity:",
     "dast:run_prod",
+    "dast:allow_private",
+    "pentest:",
+    # Both send findings, or signed scan results, out of the product.
+    "ticket:",
+    "webhook:",
 )
 
 # A token's optional ``scopes`` narrow its role further.

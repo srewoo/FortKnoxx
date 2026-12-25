@@ -11,8 +11,7 @@ from typing import Any
 from engines.triage.placeholder_secrets import is_test_file, only_harmless_values
 from engines.triage.secret_tier import secret_format
 from scanners.problems import scan_problem
-from utils import checkout_remotes
-from utils.scanner_env import scanner_env
+from utils import checkout_remotes, scanner_proc
 
 _FETCH_TIMEOUT_S = 900
 # Checksums look like keys to a pattern.
@@ -26,11 +25,14 @@ def fetch_history(repo_path: str) -> None:
     """Scans clone only the latest commit; fetch the others. Without them only the current code is checked."""
 
     remote = checkout_remotes.find(repo_path)
-    env = scanner_env(**(remote.env if remote else {}))
+    env = remote.env if remote else {}
 
     def git(*args: str) -> subprocess.CompletedProcess[str]:
         cmd = ["git", "-C", repo_path, *args]
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=_FETCH_TIMEOUT_S, env=env)  # noqa: S603
+        return scanner_proc.run(
+            cmd, capture_output=True, text=True, timeout=_FETCH_TIMEOUT_S, extra_env=env,
+            needs_network=args[0] == "fetch", checkout=repo_path, repo_writable=True,
+        )  # fmt: skip
 
     if git("rev-parse", "--is-shallow-repository").stdout.strip() != "true":
         return
@@ -53,15 +55,24 @@ def merge_copies(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """One finding per old secret, however many files it was in; none if it only moved to another file."""
     # A copy that counts comes before one that was suppressed.
     findings = sorted(findings, key=lambda f: "suppressed_reason" in f)
-    current = {f["_hash"] for f in findings if not f.get("in_history")}
-    findings = [f for f in findings if not (f.get("in_history") and f["_hash"] in current)]
+    current: dict[str, dict[str, Any]] = {}
     for finding in findings:
-        del finding["_hash"]
+        if not finding.get("in_history"):
+            current.setdefault(finding["_hash"], finding)
     merged: dict[str, dict[str, Any]] = {}
     for finding in findings:
+        now = current.get(finding.pop("_hash")) if finding.get("in_history") else None
+        # One judged harmless where it is now must not take an old copy that counts off the list.
+        if now and ("suppressed_reason" in finding or "suppressed_reason" not in now):
+            now.setdefault("folded_copies", []).append(finding)  # the pipeline records each one
+            continue
+        finding.pop("_hash", None)
         key = finding.get("dedup_key") or f"current-{len(merged)}"
         first = merged.setdefault(key, finding)
-        if first is not finding and first["description"].count("Also in") < 20:
+        if first is finding:
+            continue
+        first.setdefault("folded_copies", []).append(finding)
+        if first["description"].count("Also in") < 20:
             first["description"] += f"\n\nAlso in {finding['file_path']}"
     return list(merged.values())
 

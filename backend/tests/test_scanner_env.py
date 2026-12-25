@@ -16,6 +16,7 @@ _RUN = {
     "subprocess.check_call",
     "subprocess.Popen",
     "subprocess.call",
+    "scanner_proc.run",  # builds the environment itself (utils/scanner_env.py)
 }
 _AIO = ("create_subprocess_exec", "create_subprocess_shell")
 
@@ -50,7 +51,10 @@ LAUNCHES = list(_launches())
 
 def test_every_tool_gets_an_explicit_environment():
     assert len(LAUNCHES) > 50
-    assert [place for place, call, _ in LAUNCHES if not any(k.arg == "env" for k in call.keywords)] == []
+    direct = [
+        (place, call) for place, call, _ in LAUNCHES if "scanner_proc" not in ast.unparse(call)
+    ]  # the launcher and the few git calls outside it
+    assert [p for p, call in direct if not any(k.arg in ("env", None) for k in call.keywords)] == []
     # Only scanner_env and cloud_env decide what is passed on.
     offenders = [
         str(path.relative_to(BACKEND))

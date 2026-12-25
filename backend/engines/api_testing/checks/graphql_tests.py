@@ -13,6 +13,7 @@ suggestion leak and authorisation, each behind baseline/control/attack.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -30,7 +31,11 @@ from engines.api_testing.checks.gql_common import (
 from engines.api_testing.checks.gql_schema import DepthSpec, discover_depth_spec
 from engines.api_testing.identities import IdentitySession
 from engines.api_testing.ledger import attack_context
+from engines.api_testing.login_gate import run_signed_in
+from engines.api_testing.login_state import SessionUnavailable
 from engines.api_testing.proof import ProofResult, ProofTest, Run, Verdict, run_proof, timing_oracle
+
+logger = logging.getLogger(__name__)
 
 ALIAS_PREFIX = "fk"
 DEPTH_SHALLOW, DEPTH_DEEP = 3, 15
@@ -205,7 +210,10 @@ async def build_graphql_tests(
     spec = depth_spec
     if spec is None:
         with attack_context("graphql"):
-            spec, _ = await discover_depth_spec(a, url)
+            try:
+                spec, _ = await discover_depth_spec(a, url)
+            except SessionUnavailable as exc:  # the tests below are then listed as skipped, with the reason
+                logger.warning("GraphQL schema of %s not read: %s", url, exc)
     if spec is not None:
         tests.append(depth_proof(url, session=a, spec=spec))
     tests.append(suggestion_proof(url, session=a, field_hints=field_hints))
@@ -224,5 +232,5 @@ async def run_graphql_tests(
         gated = getattr(test, "requires_approval_in_production", False)
         if gated and is_production and not allow_production_burst:
             continue
-        results.append(await run_proof(test))
+        results.append(await run_signed_in(test, run_proof))
     return results

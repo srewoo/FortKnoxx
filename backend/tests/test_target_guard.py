@@ -113,3 +113,40 @@ class TestVerifyRegisteredDastTarget:
         )
         assert found_repo["id"] == "repo-1"
         assert verified_url == "https://staging.example.com/api"
+
+
+class TestRefusalSaysWhy:
+    """A refusal names the kind of address, and whether the private-address setting could ever help."""
+
+    @pytest.mark.parametrize(
+        ("address", "kind"),
+        [
+            ("127.0.0.1", "loopback"),
+            ("169.254.169.254", "link-local"),
+            ("0.0.0.0", "unspecified"),
+            ("224.0.0.1", "multicast"),
+        ],
+    )
+    def test_should_say_an_address_is_never_allowed_even_with_private_addresses_on(self, address, kind):
+        with pytest.raises(TargetGuardError) as refused:
+            validate_target_url(f"http://{address}/", allow_private=True)
+        text = str(refused.value)
+        assert kind in text and "never allowed for live tests" in text
+        assert "private-address setting does not change this" in text
+
+    def test_should_say_the_same_for_a_name_that_resolves_to_loopback(self):
+        with pytest.raises(TargetGuardError) as refused:
+            validate_target_url(
+                "http://app.internal/", allow_private=True, resolver=_fake_resolver("127.0.0.1")
+            )
+        assert "loopback" in str(refused.value) and "never allowed for live tests" in str(refused.value)
+
+    def test_should_point_to_the_setting_when_a_private_address_is_refused(self):
+        with pytest.raises(TargetGuardError) as refused:
+            validate_target_url("http://10.0.0.5/")
+        text = str(refused.value)
+        assert "private" in text and "never allowed" not in text
+        assert "private-address setting" in text
+
+    def test_should_still_allow_a_private_address_when_the_setting_is_on(self):
+        assert validate_target_url("http://10.0.0.5/", allow_private=True).startswith("http://10.0.0.5")

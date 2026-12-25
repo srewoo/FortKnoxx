@@ -8,8 +8,8 @@ rule that turns per-scanner outcomes into a terminal status:
 
   * every attempted scanner succeeded            -> COMPLETED
   * some scanner errored / timed out, or a
-    scanner the profile *requires* is missing    -> PARTIAL
-  * nothing succeeded and at least one errored   -> FAILED
+    scanner the scan *requires* did not run      -> PARTIAL
+  * no scanning engine produced a result         -> FAILED
 
 A PARTIAL scan keeps its findings but can never be reported as clean.
 """
@@ -19,6 +19,8 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from enum import StrEnum
 from typing import Any
+
+from utils.checkout_links import failures
 
 
 class ScanState(StrEnum):
@@ -64,7 +66,26 @@ ACTIVE_STATUSES: tuple[str, ...] = (
     *(name for name, state in _LEGACY.items() if state not in TERMINAL_STATES and name != "pending"),
 )
 
-_UNAVAILABLE_MARKERS = ("not available", "not installed", "not found")
+# The tracked runner's own words for a failed install check; also in older reports.
+NOT_INSTALLED = "Scanner not available/installed"
+# Every repository scan promises code and secret scanning, with or without a profile.
+_BASELINE = ("semgrep", "gitleaks")
+
+
+# FortKnoxx's own narrow checks. They "succeed" on a repository with nothing for
+# them to look at, so their success alone does not mean the code was scanned.
+BUILTIN_ANALYSERS = frozenset(
+    {
+        "agent_skill_scanner",
+        "api_fuzzer",
+        "auth_scanner",
+        "business_logic",
+        "ci_workflow_scanner",
+        "dependency_confusion_scanner",
+        "fortknoxx_dataflow",
+        "llm_security",
+    }
+)
 
 
 class InvalidScanTransition(ValueError):
@@ -97,16 +118,53 @@ def assert_transition(current: str | None, target: ScanState) -> ScanState:
 
 
 def classify_outcome(detail: Mapping[str, Any]) -> str:
-    """Return one of ``succeeded | failed | unavailable | skipped`` for a scanner."""
+    """Return one of ``succeeded | failed | unavailable | skipped | not_run`` for a scanner."""
     status = str(detail.get("status", "")).lower()
     if status in {"success", "succeeded", "completed", "passed"}:
         return "succeeded"
-    if status == "skipped":
-        return "skipped"
-    message = str(detail.get("error_message") or detail.get("error") or "").lower()
-    if any(marker in message for marker in _UNAVAILABLE_MARKERS):
+    if status in {"skipped", "not_run"}:
+        return status
+    # Never guessed from a tool's own words: "404 Not Found" is a crash, not a missing tool.
+    message = detail.get("error_message") or detail.get("error")
+    if status == "unavailable" or detail.get("unavailable") or message == NOT_INSTALLED:
         return "unavailable"
     return "failed"
+
+
+# A status reason that informs without making the scan incomplete.
+REPOSITORY_IGNORE_FILE = "repository_ignore_file"
+
+
+def coverage_gaps(scan: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The status reasons that name something which could not be checked."""
+    # Not: a note about the checkout, a setting that was not used, or an ignore file in effect.
+    return [r for r in failures(scan.get("status_reasons")) if r.get("reason") != REPOSITORY_IGNORE_FILE]
+
+
+def ignore_file_notes(scan: Mapping[str, Any]) -> list[str]:
+    """What a report must say about the repository narrowing its own scan."""
+    reasons = scan.get("status_reasons") or []
+    return [str(r.get("detail")) for r in reasons if r.get("reason") == REPOSITORY_IGNORE_FILE]
+
+
+def _narrowed(scanner_details: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {"scanner": name.lower(), "reason": REPOSITORY_IGNORE_FILE, "detail": sentence}
+        for name, detail in sorted(scanner_details.items())
+        for sentence in detail.get("repository_ignore_files") or []
+    ]
+
+
+def promised_scanners(required: Iterable[str], categories: Iterable[str], settings: Any) -> tuple[str, ...]:
+    """Scanners without which this repository scan cannot claim to be complete.
+
+    A category scan brings its own list. Otherwise the baseline counts, unless
+    the user or the tier switched it off.
+    """
+    if tuple(categories):
+        return tuple(required)
+    baseline = [name for name in _BASELINE if getattr(settings, f"enable_{name}", False)]
+    return tuple(sorted({*required, *baseline}))
 
 
 def derive_terminal_status(
@@ -128,16 +186,24 @@ def derive_terminal_status(
             reasons.append({"scanner": name, "reason": "failed"})
         elif outcome == "unavailable" and name in required:
             reasons.append({"scanner": name, "reason": "required_scanner_unavailable"})
-    for name in sorted(required - outcomes.keys()):
-        reasons.append({"scanner": name, "reason": "required_scanner_not_run"})
+        elif outcome == "not_run" and name in required:
+            reasons.append({"scanner": name, "reason": "required_scanner_not_run"})
+    for name in sorted(required):
+        if outcomes.get(name, "skipped") == "skipped":
+            why = next((d.get("skip_reason") for n, d in scanner_details.items() if n.lower() == name), None)
+            detail = {"detail": why} if why else {}
+            reasons.append({"scanner": name, "reason": "required_scanner_not_run", **detail})
 
-    succeeded = sum(1 for o in outcomes.values() if o == "succeeded")
-    failed = sum(1 for o in outcomes.values() if o == "failed")
-    if failed and not succeeded:
-        return ScanState.FAILED, reasons
-    if reasons:
-        return ScanState.PARTIAL, reasons
-    return ScanState.COMPLETED, reasons
+    if not any(o == "succeeded" and name not in BUILTIN_ANALYSERS for name, o in outcomes.items()):
+        listed = {reason["scanner"] for reason in reasons}
+        reasons += [
+            {"scanner": name, "reason": "unavailable"}
+            for name, outcome in sorted(outcomes.items())
+            if outcome == "unavailable" and name not in listed
+        ]
+        return ScanState.FAILED, reasons + _narrowed(scanner_details)
+    state = ScanState.PARTIAL if reasons else ScanState.COMPLETED
+    return state, reasons + _narrowed(scanner_details)
 
 
 def scanner_runs_from_details(scanner_details: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -156,5 +222,9 @@ def scanner_runs_from_details(scanner_details: Mapping[str, Mapping[str, Any]]) 
         error = detail.get("error_message") or detail.get("skip_reason")
         if error:
             run["error"] = str(error)[:500]
+        if detail.get("warnings"):
+            run["warnings"] = list(detail["warnings"])
+        if detail.get("isolation"):
+            run["isolation"] = detail["isolation"]  # "sandbox" or "env_only"
         runs.append(run)
     return runs

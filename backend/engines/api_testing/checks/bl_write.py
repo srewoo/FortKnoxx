@@ -17,10 +17,12 @@ from engines.api_testing.actions import act
 from engines.api_testing.context import ContextEngine, _json, _unwrap
 from engines.api_testing.identities import IdentitySession
 from engines.api_testing.proof import ProofTest, Run, Verdict, is_real_success
+from engines.api_testing.proofs_owner import forged_owner_proof
 from engines.api_testing.proofs_write import (
     cross_user_delete_proof,
     cross_user_update_proof,
-    forged_owner_proof,
+    unusable,
+    update_methods,
 )
 
 _TEXT_KEYS = ("name", "username", "bio", "about", "address", "city", "comment", "description", "title")
@@ -34,17 +36,24 @@ def writable_collections(routes: list[tuple[str, str]]) -> list[str]:
     return sorted(posts & items)
 
 
+def item_methods(routes: list[tuple[str, str]], collection: str) -> set[str]:
+    """The methods of the item routes under ``collection``."""
+    items = [(m, t.rstrip("/")) for m, t in routes if t.rstrip("/").endswith("}")]
+    return {m for m, t in items if re.sub(r"/\{[^}]+\}$", "", t) == collection}
+
+
 def write_tests(routes: list[tuple[str, str]], base_url: str, owner: IdentitySession,
                 attacker: IdentitySession, owner_id: str | None) -> list[ProofTest]:
     base = base_url.rstrip("/") + "/"
-    methods = {(m, re.sub(r"/\{[^}]+\}$", "", t.rstrip("/"))) for m, t in routes}
     tests: list[ProofTest] = []
     for coll in writable_collections(routes):
         url = urljoin(base, coll.lstrip("/"))
-        template = f"{coll}/{{id}}"
-        if {("PUT", coll), ("ANY", coll), ("PATCH", coll)} & methods:
-            tests.append(cross_user_update_proof(url, owner=owner, attacker=attacker, template=template))
-        if {("DELETE", coll), ("ANY", coll)} & methods:
+        template, allowed = f"{coll}/{{id}}", item_methods(routes, coll)
+        for method in update_methods(allowed):
+            test = cross_user_update_proof(url, owner=owner, attacker=attacker, template=template, method=method)
+            test.cell = (f"{method} {template}", "other_user")
+            tests.append(test)
+        if {"DELETE", "ANY"} & allowed:
             tests.append(cross_user_delete_proof(url, owner=owner, attacker=attacker, template=template))
         if owner_id:
             tests.append(forged_owner_proof(url, owner=owner, attacker=attacker, owner_id=owner_id,
@@ -56,14 +65,14 @@ def profile_update_tests(engine: ContextEngine, routes: list[tuple[str, str]], b
                          sessions: dict[str, IdentitySession], owner: str, attacker: str) -> list[ProofTest]:
     """FK-BL008: PUT/PATCH on a user-ID route as another user, self-reversing."""
     base, tests = base_url.rstrip("/") + "/", []
-    owner_ids = sorted(engine.self_values.get(owner, set()))
+    owner_id = engine.user_id(owner)
     for method, template in sorted(routes):
         names = re.findall(r"\{([^}]+)\}", template)
         if method not in ("PUT", "PATCH") or len(names) != 1 or engine.params.get((template, names[0])) != "user_id":
             continue
-        if not owner_ids:
+        if not owner_id:
             continue
-        url = urljoin(base, template.replace(f"{{{names[0]}}}", owner_ids[0]).lstrip("/"))
+        url = urljoin(base, template.replace(f"{{{names[0]}}}", owner_id).lstrip("/"))
         tests.append(_self_reversing_update(method, url, template, sessions[owner], sessions[attacker]))
     return tests
 
@@ -84,7 +93,9 @@ def _self_reversing_update(method: str, url: str, template: str, owner: Identity
         _, w = await act(label, writer, method, url, {state["key"]: marker})
         read, r = await act("read_back", owner, "GET", url)
         hit = is_real_success(read) and marker in read.text
-        return Run([w, r], verdict=Verdict(hit, "read_back", "marker visible to owner" if hit else "unchanged"))
+        why = "" if w.status in (404, 405) else unusable(method, w.status)  # a refusal is an answer
+        detail = "marker visible to owner" if hit else "unchanged"
+        return Run([w, r], verdict=Verdict(hit, "read_back", detail, undecided=why))
 
     async def control() -> Run:
         # Same oracle, request that must not change anything: attacker edits with an empty body.
@@ -97,11 +108,18 @@ def _self_reversing_update(method: str, url: str, template: str, owner: Identity
         return await _write_and_read("attack", attacker)
 
     async def cleanup() -> None:
-        if state.get("key") and isinstance(state.get("original"), dict):
-            await act("cleanup", owner, method, url, {state["key"]: state["original"][state["key"]]})
+        key, original = state.get("key"), state.get("original")
+        if not key or not isinstance(original, dict):
+            return
+        await act("cleanup", owner, method, url, {key: original[key]})
+        read, _ = await act("read_back", owner, "GET", url)
+        now = _unwrap(_json(read.text)) if is_real_success(read) else None
+        if not isinstance(now, dict) or now.get(key) != original[key]:
+            test.left_data = True
+            test.description += f" It could NOT be put back: please check '{key}' at {url}."
 
-    return ProofTest("FK-BL008", "Broken Object Level Authorization (write via user id)", "CWE-639", "high",
+    test = ProofTest("FK-BL008", "Broken Object Level Authorization (write via user id)", "CWE-639", "high",
                      template, baseline, control, attack, cleanup=cleanup,
                      method=method,
-                     description="Another user changed this user's record; the owner read the change back. "
-                                 "The original value was restored.")
+                     description="Another user changed this user's record; the owner read the change back.")
+    return test

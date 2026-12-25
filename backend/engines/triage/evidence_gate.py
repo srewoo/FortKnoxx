@@ -17,6 +17,8 @@ import os
 import re
 from typing import Any
 
+from services.finding_triage import settled_status
+
 IN_TEST_CODE = "in test code, which doesn't run in production"
 NEEDS_REVIEW = "needs_review"
 CONFIRMED_QUERY: dict[str, Any] = {"triage_tier": {"$ne": NEEDS_REVIEW}}
@@ -52,12 +54,12 @@ def enabled() -> bool:
 
 def review_reason(finding: dict[str, Any]) -> str | None:
     """Why a finding lacks evidence, or None if it is evidence-backed."""
-    decided = finding.get("triage_status") in ("confirmed", "remediation", "false_positive")
+    status = settled_status(finding)  # a requested dismissal decides nothing yet
+    decided = status in ("confirmed", "remediation", "false_positive")
     if finding.get("in_test_code") and not decided:
         return IN_TEST_CODE  # even with a proven data flow
     if finding.get("runtime_verified") or (finding.get("dataflow") or {}).get("status") == "confirmed":
         return None
-    status = finding.get("triage_status")
     if status in ("confirmed", "remediation"):
         return None  # a person confirmed it
     if status == "false_positive":

@@ -1,7 +1,7 @@
 # CNAPP-lite + OpenTelemetry
 
 Two parts of Task #7. The full microservice split (api-gateway →
-scan-orchestrator → report-service over Redis Streams) was deferred —
+scan-orchestrator → report-service over a message broker) was deferred —
 that's a multi-week refactor and the docker-compose stack already gives
 us most of its operational value. The pieces shipped here are the ones
 with the highest leverage.
@@ -76,8 +76,8 @@ service→resource linking.
 ## What was deliberately deferred
 
 * **Full microservice split.** Splitting `server.py` into
-  `api-gateway` + `scan-orchestrator` + `report-service` over Redis
-  Streams is an MR-sized refactor that mostly buys deployment
+  `api-gateway` + `scan-orchestrator` + `report-service` over a message
+  broker is an MR-sized refactor that mostly buys deployment
   flexibility, not user-visible behaviour. The docker-compose stack
   already runs each component in its own container so the operational
   story is reasonable today. Revisit when scale demands it.

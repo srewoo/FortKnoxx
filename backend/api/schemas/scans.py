@@ -81,10 +81,21 @@ class Vulnerability(BaseModel):
     triage_reason: str | None = None
     triage_due_date: str | None = None
     risk_acceptance: dict[str, Any] | None = None
+    # Who asked to dismiss it and who decided (services.dismissal_review).
+    dismissal: dict[str, Any] | None = None
     risk_score: float | None = None
+    # Triage notes. merged_reports: the reports folded into this finding.
+    merged_reports: list[dict[str, Any]] | None = None
+    noise_hint: str | None = None
+    ai_review_hint: str | None = None
+    review_source: str | None = None
     # Stable identity: carries a person's decision over to the next scan.
     fingerprint: str | None = None
     rule_id: str | None = None
+    # A comment in the code mutes it; in a pull request that added the comment it is shown anyway.
+    inline_suppressed: bool | None = None
+    inline_suppression: str | None = None
+    suppression_note: str | None = None
     detected_by_scanners: list[str] | None = None
     confidence_score: float | None = None
     # Dependency findings. ``reachable``: does the scanned code call the vulnerable function?
@@ -135,6 +146,9 @@ class Scan(BaseModel):
     # Explicit per-scanner verdict for PARTIAL / FAILED scans (SIE §7.7).
     status_reasons: list[dict[str, Any]] = Field(default_factory=list)
     error_message: str | None = None
+    # Live scans: things to act on even when the scan completed, and what the access tests did.
+    warnings: list[str] = Field(default_factory=list)
+    access_suite: dict[str, Any] | None = None
     scan_type: str | None = None
     commit_sha: str | None = None
     pull_request: dict[str, Any] | None = None
@@ -142,20 +156,35 @@ class Scan(BaseModel):
     started_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     completed_at: datetime | None = None
     total_files: int = 0
-    vulnerabilities_count: int = 0
+    vulnerabilities_count: int | None = None  # None until a scan records it
     # Held back by the evidence gate / refuted by the dataflow verifier.
     review_count: int = 0
     suppressed_count: int = 0
+    # Everything left out of the findings list, by pipeline stage.
+    # None: this scan did not record it (older scans, and scans still running).
+    hidden_total: int | None = None
+    hidden_counts: dict[str, int] = Field(default_factory=dict)
     quality_issues_count: int = 0
     compliance_issues_count: int = 0
-    critical_count: int = 0
-    high_count: int = 0
-    medium_count: int = 0
-    low_count: int = 0
-    security_score: int = 0
-    quality_score: int = 100
-    compliance_score: int | None = 100
+    # None: nobody recorded it. A default here would show a scan that never
+    # counted (a live test, an old record) as "0 critical, quality 100".
+    critical_count: int | None = None
+    high_count: int | None = None
+    medium_count: int | None = None
+    low_count: int | None = None
+    security_score: int | None = None  # also None when the scan did not finish or checked nothing
+    quality_score: int | None = None
+    compliance_score: int | None = None
     scan_results: dict[str, Any] = Field(default_factory=dict)
+
+    @classmethod
+    def new_code_scan(cls, *, repo_id: str, profile: str | None) -> Scan:
+        """A queued scan of the code: its counts start at zero and are replaced when it ends."""
+        return cls(
+            repo_id=repo_id, profile=profile, vulnerabilities_count=0,
+            critical_count=0, high_count=0, medium_count=0, low_count=0,
+            security_score=0, quality_score=100, compliance_score=100,
+        )  # fmt: skip
 
     @field_validator("status", mode="before")
     @classmethod

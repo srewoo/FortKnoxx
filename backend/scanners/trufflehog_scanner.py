@@ -9,10 +9,12 @@ import logging
 import os
 import shutil
 import subprocess
+import tempfile
 
 from scanners.git_history import fetch_history, merge_copies, place
+from scanners.inline_suppression import copy_without_directives, files_with, mark, on_lines
 from scanners.problems import scan_problem
-from utils.scanner_env import scanner_env
+from utils import scanner_proc
 
 logger = logging.getLogger(__name__)
 
@@ -63,26 +65,46 @@ class TruffleHogScanner:
         if scan_history:
             await asyncio.to_thread(fetch_history, repo_path)
             source = ["git", f"file://{repo_path}"]
+        vulnerabilities = self._parse_output(await self._run(source, repo_path), repo_path)
+        vulnerabilities += await self._ignored(repo_path)
+        logger.info(f"TruffleHog found {len(vulnerabilities)} secrets")
+        return vulnerabilities
+
+    async def _run(self, source: list[str], checkout: str) -> str:
         cmd = [self.trufflehog_path, *source, "--json", "--no-update"]
         try:
             result = await asyncio.to_thread(
-                subprocess.run,
+                scanner_proc.run,
                 cmd,
                 capture_output=True,
                 text=True,
                 timeout=1200,
-                env=scanner_env()  # the history of a large repository takes a while
+                needs_network=True, checkout=checkout  # the history of a large repository takes a while
             )
-
         except subprocess.TimeoutExpired as exc:
             # Raise, so the scan records a failed scanner instead of "no secrets".
             raise RuntimeError("TruffleHog timed out") from exc
         if result.returncode != 0:
             raise RuntimeError(f"TruffleHog exited {result.returncode}: {result.stderr[-300:]}")
+        return result.stdout
 
-        vulnerabilities = self._parse_output(result.stdout, repo_path)
-        logger.info(f"TruffleHog found {len(vulnerabilities)} secrets")
-        return vulnerabilities
+    async def _ignored(self, repo_path: str) -> list[dict]:
+        """``trufflehog:ignore`` has no switch: those files are read again without it."""
+        files = list(files_with(repo_path, "trufflehog", lambda _: True))
+        if not files:
+            return []
+        with tempfile.TemporaryDirectory(prefix="fkx-trufflehog-") as work:
+            work = os.path.realpath(work)
+            copy_without_directives(repo_path, files, "trufflehog", work)
+            found = self._parse_output(await self._run(["filesystem", work], work), work)
+        marked = []
+        for finding in found:
+            relative = os.path.relpath(os.path.join(work, finding["file_path"]), work)
+            line = finding["line_start"]
+            if directive := on_lines(os.path.join(repo_path, relative), line, line, "trufflehog"):
+                finding["file_path"] = relative
+                marked.append(mark(finding, directive))
+        return marked
 
     def _parse_output(self, stdout: str, repo_path: str) -> list[dict]:
         """One JSON object per line. A bad line must not hide the good ones."""
@@ -102,7 +124,7 @@ class TruffleHogScanner:
         if unreadable and not found:
             raise RuntimeError(f"TruffleHog output could not be read ({unreadable} lines)")
         if unreadable:
-            logger.warning(f"TruffleHog: {unreadable} output lines could not be read")
+            scan_problem(f"TruffleHog: {unreadable} output lines could not be read")
         placed = [place(v, v.pop('_secret'), v['extra_data']['commit'], repo_path) for v in found.values()]
         return merge_copies(placed)
 

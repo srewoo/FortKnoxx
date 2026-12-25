@@ -67,7 +67,10 @@ async def ensure_indexes(db: Any) -> None:
         await db[name].create_index([("tenant_id", 1), (field, 1)])
     for name in ("scans", "vulnerabilities"):
         await db[name].create_index([("tenant_id", 1), ("id", 1)])
+    for name in ("vulnerabilities", "pull_request_findings"):  # requests waiting for review
+        await db[name].create_index([("tenant_id", 1), ("dismissal.state", 1)])
     await db.settings.create_index([("tenant_id", 1), ("category", 1), ("key", 1)])
+    await db.hidden_findings.create_index([("tenant_id", 1), ("scan_id", 1), ("stage", 1), ("seq", 1)])
 
 
 async def migrate(db: Any) -> dict[str, int]:

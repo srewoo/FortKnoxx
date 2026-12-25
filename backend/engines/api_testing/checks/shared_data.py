@@ -39,7 +39,7 @@ def _victim_values(engine: ContextEngine) -> tuple[set[str], set[str]]:
     private_ids = {
         value
         for res in engine.resources.values()
-        if res.owner == VICTIM and res.private is True
+        if res.owner == VICTIM and res.private is True and not res.maybe_listed
         for value in (res.ids or (res.rid,))
         if len(value) >= MIN_ID_LENGTH
     }

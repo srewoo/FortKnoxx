@@ -13,12 +13,16 @@ from typing import Any
 
 from .values import CLEAN, NO_CONST, UNKNOWN, Val, combine, join
 
-_LIBRARY_ROOTS = frozenset({"java", "javax", "org", "com"})
 STATIC = "static:"
 
 
 def is_object(value: Val) -> bool:
     return (value.kind or "").startswith("local_object:")
+
+
+def as_text(value: Val) -> Val:
+    """What an object reads as in text is whatever its ``toString()``, ours or inherited, returns."""
+    return join(value, UNKNOWN) if value.kind == "this" or is_object(value) else value
 
 
 class FieldMixin:
@@ -57,10 +61,16 @@ class FieldMixin:
         mutable = self.mutable_fields if cls in self.local_classes else self.project.mutable_fields(cls)
         if name in mutable:
             return UNKNOWN  # any other request may have written it
-        if name.isupper():
-            return CLEAN  # constants and enum values
+        if name in (self.fixed_fields if cls in self.local_classes else self.project.fixed_fields(cls)):
+            return CLEAN  # enum value, or set at class load: never request data
         known = self.project.constant_field(cls, name) if self.project is not None else None
         return known if known is not None and known.const is not NO_CONST else UNKNOWN
+
+    def member_types(self, cls: str, name: str) -> set[str]:
+        """Declared types of ``name`` in the file of the project class ``cls``."""
+        if cls in self.local_classes:
+            return self.types.get(name, set())
+        return self.project.declared_types(cls, name) if self.project is not None else set()
 
     # -------------------------------------------------------------- objects
     def forget_fields(self, node: Any) -> None:
@@ -105,8 +115,10 @@ class FieldMixin:
             head, cls = path.split(".")[0], path.split(".")[-1]
             if head not in self.env and cls[:1].isupper() and self.has_local_class(cls):
                 return self._static_field(cls, name)
-            if head not in self.env and (head[:1].isupper() or head in _LIBRARY_ROOTS):
-                return CLEAN  # static constant such as Locale.US / File.separator
+            if head not in self.env and f"this.{head}" not in self.env and head not in self.field_names:
+                if self.constant_of(path, name):
+                    return CLEAN  # such as Locale.US / File.separator
+                return self.class_ref(f"{path}.{name}")
         if obj is not None and obj.type == "this":
             if f"this.{name}" in self.env:
                 return self.env[f"this.{name}"]
@@ -130,9 +142,9 @@ class FieldMixin:
             self._assign_field(target, value)
         elif target.type == "array_access":
             arr = target.child_by_field_name("array")
-            if arr is not None and arr.type == "identifier":
-                name = self.text(arr)
-                self.env[name] = join(self.env.get(name, CLEAN), value)
+            name = self._root_variable(arr)
+            if name is not None:
+                self._replace(name, join(self.env[name], value))
 
     def _assign_field(self, target: Any, value: Val) -> None:
         obj, name = target.child_by_field_name("object"), self.text(target.child_by_field_name("field"))
@@ -157,4 +169,4 @@ def _open(value: Val) -> Val:
     return replace(value, fields={k: join(v, UNKNOWN) for k, v in value.fields.items()})
 
 
-__all__ = ["STATIC", "FieldMixin", "is_object"]
+__all__ = ["STATIC", "FieldMixin", "as_text", "is_object"]

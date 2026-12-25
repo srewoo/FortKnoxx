@@ -192,7 +192,7 @@ class ScannerSettings(BaseModel):
 
     # Core Security Scanners (SAST)
     enable_semgrep: bool = Field(default=True, description="Semgrep - Multi-language SAST")
-    enable_bandit: bool = Field(default=True, description="Bandit - Python security scanner")
+    enable_bandit: bool = Field(default=True, description="Bandit - Python security scanner (all severities, LOW included)")
     enable_gitleaks: bool = Field(default=True, description="Gitleaks - Secret detection")
     enable_trufflehog: bool = Field(default=True, description="TruffleHog - Secret scanning")
     enable_trivy: bool = Field(default=True, description="Trivy - Vulnerability scanner")

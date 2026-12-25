@@ -5,8 +5,8 @@ export default function CodeQualityCard({ qualityIssues, scan }) {
   return (
     <>
       {/* Code Quality Group */}
-      <Card className="border-2">
-        <CardHeader className="pb-3 bg-gradient-to-br from-purple-500/10 to-pink-500/10 rounded-t-lg">
+      <Card>
+        <CardHeader className="pb-3 border-b border-border">
           <CardTitle className="flex items-center gap-2 text-lg">
             <FileCode className="h-5 w-5 text-purple-600 dark:text-purple-400" />
             Code Quality

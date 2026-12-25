@@ -16,7 +16,8 @@ import os
 import shutil
 import subprocess
 
-from utils.scanner_env import scanner_env
+from scanners.inline_suppression import files_with, mark_hidden, nearest_above
+from utils import scanner_proc
 
 logger = logging.getLogger(__name__)
 
@@ -110,19 +111,31 @@ class Flake8Scanner:
             ]
             if config_file and os.path.exists(config_file):
                 cmd.insert(1, f"--config={config_file}")
+            else:
+                cmd.insert(1, "--isolated")  # a repository's local-plugins are Python to import
 
-            result = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, text=True, timeout=300, env=scanner_env())
-            # rc 1 = violations found; anything else with no output is a crash.
-            if result.returncode not in (0, 1):
-                raise RuntimeError(f"flake8 exited {result.returncode}: {result.stderr[:300]}")
-            results = self._parse_default_results(result.stdout, repo_path) if result.stdout else []
-            if result.stdout.strip() and not results:
-                raise RuntimeError(f"flake8 output could not be read: {result.stdout[:200]!r}")
-            return results
+            if not config_file:
+                cmd.insert(1, "--isolated")  # never setup.cfg or tox.ini
+            every = await self._lint([*cmd, "--disable-noqa"], repo_path, config_file)
+            if not any(files_with(repo_path, "flake8", lambda name: name.endswith(".py"))):
+                return every
+            visible = await self._lint(cmd, repo_path, config_file)
+            return mark_hidden(every, visible, _key, lambda f: _directive(repo_path, f))
 
         except subprocess.TimeoutExpired as exc:
             # Raise so the execution report records a failed scanner, not a clean result.
             raise RuntimeError("flake8 timed out") from exc
+
+    async def _lint(self, cmd: list[str], repo_path: str, config_file: str | None) -> list[dict]:
+        result = await asyncio.to_thread(scanner_proc.run, cmd, capture_output=True, text=True, timeout=300,
+            needs_network=False, checkout=repo_path, readable=[config_file] if config_file else [])
+        # rc 1 = violations found; anything else with no output is a crash.
+        if result.returncode not in (0, 1):
+            raise RuntimeError(f"flake8 exited {result.returncode}: {result.stderr[:300]}")
+        results = self._parse_default_results(result.stdout, repo_path) if result.stdout else []
+        if result.stdout.strip() and not results:
+            raise RuntimeError(f"flake8 output could not be read: {result.stdout[:200]!r}")
+        return results
 
     def _parse_json_results(self, findings: dict, repo_path: str) -> list[dict]:
         """Parse Flake8 JSON output"""
@@ -253,3 +266,11 @@ class Flake8Scanner:
         summary["pep8_score"] = max(0, 100 - deductions)
 
         return summary
+
+
+def _key(finding: dict) -> tuple:
+    return finding["file_path"], finding["line_start"], finding.get("column"), finding["title"]
+
+
+def _directive(repo_path: str, finding: dict) -> str:
+    return nearest_above(os.path.join(repo_path, finding["file_path"]), finding["line_start"], "flake8")

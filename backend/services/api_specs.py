@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 import yaml
 
 from engines.api_testing.safe_get import WIPES_STATE_URL
+from utils.bounded_yaml import BoundedCSafeLoader
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +24,7 @@ _SKIP = frozenset({".git", "node_modules", "vendor", "venv", ".venv", "site-pack
 _MAX_BYTES, _MAX_SPECS, _HEAD = 10_000_000, 50, 4096
 # The version key stands near the top; checking it first avoids parsing every YAML file.
 _VERSION = re.compile(r"""^\s*\{?\s*["']?(?:openapi|swagger)["']?\s*:\s*["']?[23]\.""", re.MULTILINE)
-_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_LOADER = BoundedCSafeLoader
 _WIPES = re.compile(WIPES_STATE_URL)
 
 
@@ -45,7 +46,7 @@ def _read(path: Path) -> dict[str, Any] | None:
             if not _VERSION.search(head):
                 return None
             doc = yaml.load(head + handle.read(), Loader=_LOADER)  # noqa: S506 - a safe loader; reads JSON too
-    except (OSError, yaml.YAMLError, RecursionError, ValueError) as exc:
+    except Exception as exc:  # noqa: BLE001 - the loader raises many kinds on text it did not expect
         logger.warning("Could not read the API description %s: %s", path.name, type(exc).__name__)
         return None
     return doc if isinstance(doc, dict) and isinstance(doc.get("paths"), dict) else None
@@ -105,7 +106,8 @@ def retarget_text(text: str, target_url: str) -> str | None:
     """As ``retargeted``, for a description already in memory (fetched from the application)."""
     try:
         doc = yaml.load(text, Loader=_LOADER) if _VERSION.search(text[:_HEAD]) else None  # noqa: S506 - safe loader
-    except (yaml.YAMLError, RecursionError, ValueError):
+    except Exception as exc:  # noqa: BLE001 - as in _read
+        logger.warning("Could not read the fetched API description: %s", type(exc).__name__)
         return None
     return _retarget(
         doc if isinstance(doc, dict) and isinstance(doc.get("paths"), dict) else None, target_url
@@ -126,7 +128,7 @@ def _fits(node: Any, budget: list[int]) -> bool:
 
 def _one_target(paths: dict[str, Any]) -> dict[str, Any]:
     """Without addresses that wipe the application by name, and without servers of their own."""
-    kept = {}
+    kept: dict[str, Any] = {}
     for path, item in paths.items():
         if _WIPES.match(str(path)):
             continue

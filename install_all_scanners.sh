@@ -204,7 +204,7 @@ if have mongod || (have lsof && lsof -i:27017 >/dev/null 2>&1); then
 elif [ "$OS" = "mac" ]; then
     brew tap mongodb/brew && brew install mongodb-community@7.0 && ok "MongoDB 7.0" || warn mongodb "brew install failed"
 else
-    echo "  · Install MongoDB 7: https://www.mongodb.com/docs/manual/installation/ (or: docker compose up mongo)"
+    echo "  · Install MongoDB 7: https://www.mongodb.com/docs/manual/installation/"
 fi
 
 # ---------------------------------------------------------------- verify

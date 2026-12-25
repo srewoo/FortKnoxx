@@ -20,6 +20,14 @@ INDEXES: dict[str, list[tuple[list[tuple[str, int]], dict[str, Any]]]] = {
     "api_imported_routes": [([("repo_id", 1), ("method", 1), ("template", 1)], {"unique": True})],
     "access_matrix": [([("repo_id", 1), ("scan_id", 1)], {}), ([("repo_id", 1), ("baseline", 1)], {})],
     "api_canaries": [([("scan_id", 1)], {})],
+    "api_request_shapes": [
+        ([("repo_id", 1), ("source", 1), ("method", 1), ("template", 1)], {"unique": True})
+    ],
+    "api_request_overrides": [([("repo_id", 1), ("method", 1), ("route_key", 1)], {"unique": True})],
+    "api_request_attempts": [
+        ([("repo_id", 1), ("scan_id", 1), ("template", 1), ("method", 1)], {"unique": True}),
+        ([("at", 1)], {"expireAfterSeconds": 90 * 24 * 3600}),
+    ],
 }
 
 

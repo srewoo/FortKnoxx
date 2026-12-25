@@ -9,7 +9,7 @@ import logging
 import shutil
 import subprocess
 
-from utils.scanner_env import scanner_env
+from utils import scanner_proc
 
 logger = logging.getLogger(__name__)
 
@@ -59,12 +59,12 @@ class GrypeScanner:
             ]
 
             result = await asyncio.to_thread(
-                subprocess.run,
+                scanner_proc.run,
                 cmd,
                 capture_output=True,
                 text=True,
                 timeout=600,
-                env=scanner_env()
+                needs_network=True, checkout=repo_path
             )
 
             if result.returncode == 0 or result.returncode == 1:  # 1 means vulnerabilities found

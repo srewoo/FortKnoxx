@@ -11,6 +11,7 @@ by an on-call engineer who has never seen the code**.
 | [scan-failure](./scan-failure.md)        | Scans complete with `Error processing scan` in logs    |
 | [scanner-timeout](./scanner-timeout.md)  | Scans stall or exceed configured timeout              |
 | [mongo-down](./mongo-down.md)            | API returns 5xx from `/api/repositories`, `/api/scans` |
+| [mongo-enable-auth](./mongo-enable-auth.md) | Upgrading an install whose database has no login |
 | [postgres-down](./postgres-down.md)      | Postgres unreachable, migrations failing               |
 | [model-fallback](./model-fallback.md)    | AI scanners silently return 0 findings                 |
 | [mcp-pat-rotation](./mcp-pat-rotation.md)| MCP server PAT issuance, rotation, leak response       |

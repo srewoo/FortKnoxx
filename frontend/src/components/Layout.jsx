@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
-import { FileCode, HelpCircle, Settings } from "lucide-react";
+import { HelpCircle, Settings } from "lucide-react";
+import ReviewsLink from "@/components/dismissal/ReviewsLink";
 import { Can } from "@/lib/auth";
 
 export default function Layout({ children }) {
@@ -24,17 +25,15 @@ export default function Layout({ children }) {
                   Add Repository
                 </Link>
               </Can>
+              <ReviewsLink />
               <Link to="/help" className="text-sm font-medium hover:text-primary transition-colors flex items-center gap-1" data-testid="nav-help">
                 <HelpCircle className="h-5 w-5" />
                 Help
               </Link>
-              <a href={`${process.env.REACT_APP_BACKEND_URL}/docs`} target="_blank" rel="noopener noreferrer" className="text-sm font-medium hover:text-primary transition-colors flex items-center gap-1" data-testid="nav-api-docs">
-                <FileCode className="h-5 w-5" />
-                API Docs
-              </a>
               <Can permission="settings:view">
-                <Link to="/settings" className="text-sm font-medium hover:text-primary transition-colors" data-testid="nav-settings">
-                  <Settings className="h-5 w-5" />
+                <Link to="/settings" className="text-sm font-medium hover:text-primary transition-colors flex items-center gap-1" data-testid="nav-settings">
+                  <Settings className="h-5 w-5" aria-hidden="true" />
+                  Settings
                 </Link>
               </Can>
             </nav>

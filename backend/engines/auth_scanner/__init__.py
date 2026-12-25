@@ -1,14 +1,5 @@
-"""
-Authentication & Authorization Logic Scanner
-Detects auth vulnerabilities and misconfigurations
-"""
+"""Authentication and authorisation checks on source code (static analysis only)."""
 
 from .static_analyzer import AuthStaticAnalyzer, AuthVulnerability
-from .runtime_simulator import AuthAttackSimulator, AuthAttackResult
 
-__all__ = [
-    "AuthStaticAnalyzer",
-    "AuthVulnerability",
-    "AuthAttackSimulator",
-    "AuthAttackResult"
-]
+__all__ = ["AuthStaticAnalyzer", "AuthVulnerability"]

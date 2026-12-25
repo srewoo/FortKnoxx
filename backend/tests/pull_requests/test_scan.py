@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -164,3 +165,109 @@ async def test_known_findings_come_from_the_last_finished_repository_scan():
     ])  # fmt: skip
     await db.vulnerabilities.insert_many([{"scan_id": s, "fingerprint": s} for s in ("old", "last", "pr")])
     assert (await pr_scan.known_findings(db, "r")).fingerprints == {"last"}
+
+
+async def test_what_a_pull_request_scan_leaves_out_is_recorded(origin, repo, monkeypatch):
+    async def twice(ctx):
+        return 2 * await _eval_scanner(ctx)
+
+    monkeypatch.setattr(collect, "ALL_SCANNERS", (ScannerSpec("semgrep", None, twice),))
+    origin.commit(app_dot_py="x = 1\n")
+    origin.git("checkout", "-q", "-b", "feature")
+    head = origin.commit(app_dot_py="x = 1\neval(new)\n")
+    db = MemDB()
+    await db.repositories.insert_one(repo)
+    scan = await _run(db, repo, head_sha=head)
+    assert scan["hidden_counts"] == {"deduplication": 1}
+    assert [(r["scan_id"], r["stage"]) for r in db.hidden_findings.docs] == [(scan["id"], "deduplication")]
+
+
+async def _never(_ctx):
+    await asyncio.sleep(60)
+    return []
+
+
+def _one_scanner_hangs(monkeypatch) -> None:
+    specs = (ScannerSpec("semgrep", None, _eval_scanner), ScannerSpec("gitleaks", None, _never))
+    monkeypatch.setattr(collect, "ALL_SCANNERS", specs)
+    monkeypatch.setattr(collect, "AGGREGATION", (("add_enhanced_security", ("semgrep", "gitleaks")),))
+    monkeypatch.setenv("FORTKNOXX_SCANNER_CONCURRENCY", "4")
+
+
+async def _queued_pull_request(origin, repo, **job):
+    origin.commit(app_dot_py="x = 1\n", other_dot_py="eval(untouched)\n")
+    origin.git("checkout", "-q", "-b", "feature")
+    head = origin.commit(app_dot_py="x = 1\neval(new)\n")
+    db = MemDB()
+    await db.repositories.insert_one(repo)
+    scan_id, _ = await enqueue_pull_request(db, repo, base_ref="main", head_sha=head)
+    db.scans.docs[-1].update(tenant_id="default")
+    db.scans.docs[-1]["job"].update(job)
+    return db, scan_id, await scan_queue.claim(db, "me:1")
+
+
+async def _scanner_done(db) -> None:
+    for _ in range(6000):
+        if await db.scan_checkpoints.find_one({"scanner": "semgrep", "kind": "done"}):
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("the scanner never finished")
+
+
+async def _assert_kept(db, scan_id, status: str) -> None:
+    scan = await db.scans.find_one({"id": scan_id})
+    assert scan["status"] == status and scan["security_score"] is None
+    assert [(f["file_path"], f["pull_request_role"]) for f in db.pull_request_findings.docs] == [
+        ("app.py", "new")
+    ]
+    assert (scan["vulnerabilities_count"], scan["high_count"], scan["related_count"]) == (1, 1, 0)
+    assert not (await verdict(db, scan))["passed"]
+    assert not db.vulnerabilities.docs and not db.scan_checkpoints.docs
+    assert db.repositories.docs[0]["scan_status"] == "completed"
+
+
+def _time_out_after_the_first_scanner(monkeypatch, db) -> None:
+    """The real time limit, started once there is something to keep: clone time varies."""
+
+    async def limited(work, timeout):
+        running = asyncio.ensure_future(work)
+        await _scanner_done(db)
+        return await asyncio.wait_for(running, timeout=0.05)
+
+    clock = SimpleNamespace(wait_for=limited, CancelledError=asyncio.CancelledError)
+    monkeypatch.setattr(pr_scan, "asyncio", clock)
+
+
+async def test_a_pull_request_scan_that_times_out_keeps_what_was_found(origin, repo, monkeypatch):
+    _one_scanner_hangs(monkeypatch)
+    db, scan_id, claimed = await _queued_pull_request(origin, repo)
+    _time_out_after_the_first_scanner(monkeypatch, db)
+    await scan_jobs.run_job(db, claimed)
+    await _assert_kept(db, scan_id, "timed_out")
+
+
+async def test_a_cancelled_pull_request_scan_keeps_what_was_found(origin, repo, monkeypatch):
+    _one_scanner_hangs(monkeypatch)
+    db, scan_id, claimed = await _queued_pull_request(origin, repo)
+    job = asyncio.create_task(scan_jobs.run_job(db, claimed))
+    await _scanner_done(db)
+    await db.scans.update_one({"id": scan_id}, {"$set": {"status": "cancelled"}})
+    job.cancel()
+    await asyncio.gather(job, return_exceptions=True)
+    await _assert_kept(db, scan_id, "cancelled")
+
+
+async def test_a_pull_request_scan_that_lost_its_workers_is_finished_from_what_was_stored(
+    origin, repo, monkeypatch
+):
+    _one_scanner_hangs(monkeypatch)
+    monkeypatch.setattr(scan_queue, "MAX_ATTEMPTS", 1)
+    db, scan_id, claimed = await _queued_pull_request(origin, repo)
+    job = asyncio.create_task(scan_jobs.run_job(db, claimed))
+    await _scanner_done(db)
+    job.cancel()  # the worker dies
+    await asyncio.gather(job, return_exceptions=True)
+    await db.scans.update_one({"id": scan_id}, {"$set": {"lease.until": 0}})
+    for scan in await scan_queue.requeue_abandoned(db, "me:2"):
+        await scan_jobs.report_given_up(db, scan)
+    await _assert_kept(db, scan_id, "failed")

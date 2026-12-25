@@ -23,9 +23,13 @@ from engines.triage.secret_tier import looks_random
 logger = logging.getLogger(__name__)
 
 _CONTEXT_LINES = 15
-# An opinion alone must be surer the more there is to lose, and never hides a critical finding.
-_MIN_CONFIDENCE = {"high": 0.9}
-_DEFAULT_CONFIDENCE = 0.7
+_LINE_CHARS = 300
+_MASK_WINDOW = 20_000  # secrets are masked before lines are cut to what the model sees
+# A model's opinion is advice: the text it judges comes from the scanned repository, so it
+# never moves what the release gate blocks (allow_ai_suppression is off).
+_NEVER_DEMOTED = frozenset({"critical", "high"})
+_MIN_CONFIDENCE = 0.7
+_PROMPT_VERSION = 2  # verdicts given before repository text was fenced off are not reused
 _TOKEN = re.compile(r"[A-Za-z0-9+/=_\-.]{16,}")
 _NAME_BEFORE = (
     r"(?:passw(?:or)?d|pwd|passphrase|secret|token|api_?key|credential)\w*[\"'`\]]*\s*(?::=|=>|==|[:=,])\s*"
@@ -62,7 +66,10 @@ def code_context(finding: dict[str, Any], repo_path: str) -> str | None:
     lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     first = max(1, line - _CONTEXT_LINES)
     shown = lines[first - 1 : line + _CONTEXT_LINES]
-    return mask_secrets("\n".join(f"{n}: {text[:300]}" for n, text in enumerate(shown, first)))
+    masked = mask_secrets("\n".join(f"{n}: {text[:_MASK_WINDOW]}" for n, text in enumerate(shown, first)))
+    return "\n".join(
+        line[: len(str(n)) + 2 + _LINE_CHARS] for n, line in enumerate(masked.split("\n"), first)
+    )
 
 
 def _is_settled(finding: dict[str, Any]) -> bool:
@@ -88,7 +95,7 @@ def _load_code(findings: list[dict[str, Any]], repo_path: str) -> list[dict[str,
         if code:
             digest = hashlib.sha256(code.encode()).hexdigest()[:16]
             finding["code"], finding["_identity"] = code, finding.get("fingerprint")
-            finding["fingerprint"] = tenant_key(f"{finding['_identity']}:{digest}")
+            finding["fingerprint"] = tenant_key(f"{finding['_identity']}:{digest}:{_PROMPT_VERSION}")
             loaded.append(finding)
     return loaded
 
@@ -126,15 +133,17 @@ def _candidates(findings: list[dict[str, Any]], answered: set[str]) -> list[dict
 
 def _demote(finding: dict[str, Any]) -> bool:
     severity = str(finding.get("severity") or "").lower()
-    if severity == "critical":
-        return False
-    needed = _MIN_CONFIDENCE.get(severity, _DEFAULT_CONFIDENCE)
     for stage, negative in (("adversarial_triage", "disproved"), ("triage", "likely_fp")):
         verdict = finding.get(stage) or {}
-        if verdict.get("verdict") == negative and float(verdict.get("confidence") or 0) >= needed:
-            finding["review_hint"] = f"AI review: {verdict.get('reason') or 'probably not exploitable'}"
-            finding["review_source"] = "llm"  # the release gate still counts these
-            return True
+        if verdict.get("verdict") != negative or float(verdict.get("confidence") or 0) < _MIN_CONFIDENCE:
+            continue
+        hint = f"AI review: {verdict.get('reason') or 'probably not exploitable'}"
+        finding["ai_review_hint"] = hint
+        if severity in _NEVER_DEMOTED:
+            return False
+        finding["review_hint"] = hint
+        finding["review_source"] = "llm"  # the release gate still counts these
+        return True
     return False
 
 

@@ -58,9 +58,13 @@ def _entries_reaching(flow: JavaFlow, targets: list[Any], project: Any) -> list[
             seen.add(key)
             src = project.context_for(path)[0] if (project is not None and path) else flow.src
             name_node = meth.child_by_field_name("name")
-            name = src[name_node.start_byte:name_node.end_byte].decode("utf-8", "replace")
+            name = src[name_node.start_byte : name_node.end_byte].decode("utf-8", "replace")
             params_node = meth.child_by_field_name("parameters")
-            params = src[params_node.start_byte:params_node.end_byte].decode("utf-8", "replace") if params_node else ""
+            params = (
+                src[params_node.start_byte : params_node.end_byte].decode("utf-8", "replace")
+                if params_node
+                else ""
+            )
             open_world = False
             if project is not None and path:
                 callers, open_world = project.callers_of(name, path, project.class_of(path, meth))
@@ -90,8 +94,13 @@ def _local_callers(flow: JavaFlow, name: str) -> list[Any]:
 
 
 def verify_java(
-    source: bytes, line: int, family: str, end_line: int | None = None,
-    *, project: Any = None, path: str | None = None,
+    source: bytes,
+    line: int,
+    family: str,
+    end_line: int | None = None,
+    *,
+    project: Any = None,
+    path: str | None = None,
 ) -> Verdict:
     if family not in m.VERIFIABLE_FAMILIES:
         return Verdict("unsupported", f"family {family} not verified by dataflow")
@@ -121,13 +130,20 @@ def verify_java(
         return Verdict("unknown", ESCAPING_REASON)
     if worst == Taint.CLEAN:
         return Verdict("refuted", f"every sink input is constant or sanitized for {family}")
+    if flow.vacuous:
+        return Verdict("unknown", "no sink input to judge on this line; kept")
     if any((path, meth.start_byte) in flow.walked_methods for meth in target):
         return Verdict("refuted", "sink is only reachable through constant-false branches")
     return Verdict("unknown", "enclosing method never reached from an entry point")
 
 
 def verify_file(
-    path: str | Path, line: int, family: str, end_line: int | None = None, *, project: Any = None,
+    path: str | Path,
+    line: int,
+    family: str,
+    end_line: int | None = None,
+    *,
+    project: Any = None,
 ) -> Verdict:
     from .registry import adapter_for  # lazy: adapters import this module
 

@@ -251,7 +251,7 @@ _PROMPTS: dict[str, tuple[str, str, str]] = {
     "security_review_merge_request": (
         "repo_id",
         "Review a merge request's changes with a fast diff scan and the release gate.",
-        "Review the merge request for `{arg}`:\n1. `fortknoxx.scan_diff` with the MR branch and changed files.\n"
+        "Review the merge request for `{arg}`:\n1. `fortknoxx.scan_diff` with the MR branch.\n"
         "2. Poll `fortknoxx.get_scan_status` until terminal; a PARTIAL scan cannot pass.\n"
         "3. `fortknoxx.policy_check`, then `fortknoxx.explain_finding` for each breach.\n"
         "4. Offer `fortknoxx.suggest_fix` diffs. Do not claim a finding is a false positive — "

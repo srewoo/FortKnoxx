@@ -11,8 +11,9 @@ import tempfile
 
 import defusedxml.ElementTree as ET  # scanner output can carry hostile data
 
-from scanners.problems import output_of, scan_problem
-from utils.scanner_env import scanner_env
+from scanners.jvm_coverage import check_coverage
+from scanners.problems import ScannerNotRun, output_of, scan_problem
+from utils import scanner_proc
 
 logger = logging.getLogger(__name__)
 
@@ -36,9 +37,7 @@ async def scan(repo_path: str) -> list[dict]:
 
         # Find compiled Java files
         class_dirs = _find_class_directories(repo_path)
-        if not class_dirs:
-            logger.info("No compiled Java classes found. Build the project first or ensure .class files exist.")
-            return []
+        check_coverage(repo_path, class_dirs)
 
         issues = []
 
@@ -49,6 +48,8 @@ async def scan(repo_path: str) -> list[dict]:
         logger.info(f"SpotBugs found {len(issues)} Java issues")
         return issues
 
+    except ScannerNotRun:
+        raise
     except Exception as e:
         scan_problem(f"SpotBugs scan failed: {str(e)}")
         return []
@@ -73,12 +74,12 @@ async def _scan_directory(class_dir: str, repo_path: str) -> list[dict]:
         ]
 
         result = await asyncio.to_thread(
-            subprocess.run,
+            scanner_proc.run,
             cmd,
             capture_output=True,
             text=True,
             timeout=300,
-            env=scanner_env()
+            needs_network=False, checkout=repo_path, writable=[output_file]
         )
 
         output_of(result, "SpotBugs")
@@ -161,12 +162,12 @@ def _parse_spotbugs_xml(xml_file: str, repo_path: str) -> list[dict]:
 def _is_spotbugs_installed() -> bool:
     """Check if SpotBugs is installed"""
     try:
-        result = subprocess.run(
+        result = scanner_proc.run(
             ["spotbugs", "-version"],
             capture_output=True,
             text=True,
             timeout=10,
-            env=scanner_env()
+            needs_network=False
         )
         return result.returncode == 0
     except Exception:
@@ -187,7 +188,7 @@ def _find_class_directories(repo_path: str) -> list[str]:
 
     for common_dir in common_dirs:
         full_path = os.path.join(repo_path, common_dir)
-        if os.path.exists(full_path):
+        if _holds_bytecode(full_path):  # an empty one, or bin/ full of scripts, was never built
             class_dirs.add(full_path)
 
     # Search for .class files
@@ -202,6 +203,10 @@ def _find_class_directories(repo_path: str) -> list[str]:
                 break
 
     return list(class_dirs)
+
+
+def _holds_bytecode(folder: str) -> bool:
+    return any(name.endswith((".class", ".jar")) for _, _, files in os.walk(folder) for name in files)
 
 
 def _find_source_file(repo_path: str, source_path: str) -> str:

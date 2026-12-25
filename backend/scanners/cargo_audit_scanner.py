@@ -11,7 +11,7 @@ import subprocess
 from typing import Dict, List
 
 from scanners.problems import scan_problem
-from utils.scanner_env import scanner_env
+from utils import scanner_proc
 
 logger = logging.getLogger(__name__)
 
@@ -41,19 +41,21 @@ async def scan(repo_path: str) -> List[Dict]:
                 logger.info("No Cargo.lock found in repository")
                 return []
 
+        # The program itself, not "cargo audit": a repository's cargo alias would replace that.
         cmd = [
-            "cargo", "audit",
+            "cargo-audit", "audit",
             "--json",
             "--file", cargo_lock
         ]
 
         result = await asyncio.to_thread(
-            subprocess.run,
+            scanner_proc.run,
             cmd,
             capture_output=True,
             text=True,
             timeout=120,
-            env=scanner_env(),
+            needs_network=True,
+            checkout=repo_path,
         )
 
         # cargo-audit returns non-zero when vulnerabilities found
@@ -156,12 +158,12 @@ async def scan(repo_path: str) -> List[Dict]:
 def _is_cargo_audit_installed() -> bool:
     """Check if cargo-audit is installed"""
     try:
-        result = subprocess.run(
-            ["cargo", "audit", "--version"],
+        result = scanner_proc.run(
+            ["cargo-audit", "--version"],
             capture_output=True,
             text=True,
             timeout=10,
-            env=scanner_env(),
+            needs_network=False,
         )
         return result.returncode == 0
     except Exception:

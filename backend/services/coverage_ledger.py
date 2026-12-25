@@ -8,6 +8,31 @@ from typing import Any
 
 from services.wstg import build_wstg_coverage
 
+_MAX_NOTE = 500
+_MAX_WARNINGS = 50
+_MAX_DETAIL = 200
+_AUTH_STATES = ("authenticated", "unauthenticated", "unverified")
+
+
+def _bounded(detail: Any) -> Any:
+    """A stage's list, cut to what a scan document should carry."""
+    return detail[:_MAX_DETAIL] if isinstance(detail, list) else detail
+
+
+def _run_notes(run: dict[str, Any]) -> dict[str, Any]:
+    """What the engine said about its own run: without it a reader cannot tell how far to trust a result."""
+    notes: dict[str, Any] = {}
+    if run.get("reason"):
+        notes["reason"] = str(run["reason"])[:_MAX_NOTE]
+    if warnings := run.get("warnings"):
+        notes["warnings"] = [str(w)[:_MAX_NOTE] for w in warnings[:_MAX_WARNINGS]]
+    if run.get("auth_state") in _AUTH_STATES:
+        notes["auth_state"] = run["auth_state"]
+    return notes
+
+# What a stage did not check, and what it left on the target.
+_STAGE_DETAIL = ("inconclusive", "not_run", "tests_errored", "left_out", "test_data_left_at")
+
 
 def build_coverage_ledger(
     *,
@@ -38,6 +63,10 @@ def build_coverage_ledger(
         }
         if run.get("error"):
             entry["error"] = str(run["error"])
+        entry.update(_run_notes(run))
+        if run.get("executability"):
+            entry["executability"] = run["executability"]
+        entry.update({k: _bounded(run[k]) for k in _STAGE_DETAIL if run.get(k)})
 
         if status in {"completed", "success", "passed"}:
             executed.append(entry)

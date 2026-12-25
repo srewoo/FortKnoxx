@@ -114,24 +114,40 @@ FEATURES: dict[str, Feature] = {
     "feature:recording_proxy": Feature(X, note="listen-mode capture proxy (ADR-011)"),
     "feature:oob_server": Feature(X, note="apps/oob-server"),
     "feature:oauth_checks": Feature(X, note="engines/api_testing/checks/oauth_*; not wired into scans"),
-    "feature:graphql_checks": Feature(X, note="gql_* checks; a scan runs them only with FORTKNOXX_EXPERIMENTAL=graphql_checks"),
+    "feature:graphql_checks": Feature(
+        X, note="gql_* checks; a scan runs them only with FORTKNOXX_EXPERIMENTAL=graphql_checks"
+    ),
     "feature:form_write_checks": Feature(
-        S, ("test:tests/api_testing/test_form_writes.py",),
+        S,
+        ("test:tests/api_testing/test_form_writes.py",),
         note="FK-BL015/016 change data through HTML forms and put it back; never on production. On by default "
         "by the owner's decision (2026-12-23) although proven on a fake app only; see benchmarks/dast/README.md",
     ),
     "feature:request_seeds": Feature(
-        S, ("test:tests/api_testing/test_request_seeds.py",),
+        S,
+        ("test:tests/api_testing/test_request_seeds.py",),
         note="requests for ZAP built from handler source; bodies only in an attacking scan off production",
     ),
     "feature:own_update_checks": Feature(
-        S, ("test:tests/api_testing/test_own_update.py",),
+        S,
+        ("test:tests/api_testing/test_own_update.py",),
         note="FK-BL013 sets a quantity/price of the test user's own object to -1 and puts it back; never on "
         "production. Proven on crAPI (orders), see benchmarks/dast/README.md",
     ),
     "feature:shared_data_checks": Feature(
-        S, ("test:tests/api_testing/test_shared_data.py",),
+        S,
+        ("test:tests/api_testing/test_shared_data.py",),
         note="FK-SDE004 reads only; confirmed needs both the other test user's e-mail and a private object id",
+    ),
+    "feature:agent_pentest": Feature(
+        X,
+        note="a model chooses which access-control checks to run; the proof protocol decides them (ADR-018)",
+    ),
+    "feature:notifications": Feature(
+        X,
+        note="Slack, Teams, email, webhook and Jira messages (ADR-031); not yet run against a real service. "
+        "No message means nothing was learned, not that a scan passed. Jira issues are commented on, "
+        "never moved or closed, and their status changes nothing here",
     ),
     "feature:llm_api_checks": Feature(X, note="engines/api_testing/checks/llm_*; not wired into scans"),
 }

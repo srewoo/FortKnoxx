@@ -1,0 +1,29 @@
+# Minimum quality a benchmark run must reach, per dataset and scanner.
+# Each figure sits a small margin below the one published in
+# docs/benchmarks/latest.md; raise them when the published figures go up.
+# Checked by: python -m benchmarks.harness.floors <result.json>...
+#
+# Semgrep's registry rules change over time, so a breach can come from upstream.
+# The result file records a digest per rule pack to tell the two apart.
+
+owasp_benchmark:
+  # Precision fell from 0.954 when the Java verifier stopped removing findings it could not
+  # disprove (2026-12-25); recall is unchanged. Raise these when a sound verifier wins it back.
+  fortknoxx: {min_recall: 0.925, min_precision: 0.885, max_fp_rate: 0.125, max_soundness_violations: 0}
+  semgrep: {min_recall: 0.850, min_precision: 0.680, max_fp_rate: 0.420}
+
+juliet_java:
+  fortknoxx: {min_recall: 0.575, min_precision: 0.780, max_fp_rate: 0.165, max_soundness_violations: 0}
+  semgrep: {min_recall: 0.390, min_precision: 0.700, max_fp_rate: 0.175}
+
+# Positive-only: precision 1.0 and FP rate 0.0 are true by construction, recall is the signal.
+security_eval:
+  fortknoxx: {min_recall: 0.495, min_precision: 0.990, max_fp_rate: 0.000, max_soundness_violations: 0}
+  semgrep: {min_recall: 0.370, min_precision: 0.990, max_fp_rate: 0.000}
+  bandit: {min_recall: 0.200, min_precision: 0.990, max_fp_rate: 0.000}
+
+# 22 vulnerable and 20 benign cases: one miss or one new false positive breaches.
+go_suite:
+  fortknoxx: {min_recall: 0.990, min_precision: 0.940, max_fp_rate: 0.060, max_soundness_violations: 0}
+  semgrep: {min_recall: 0.990, min_precision: 0.710, max_fp_rate: 0.420}
+  gosec: {min_recall: 0.570, min_precision: 0.660, max_fp_rate: 0.320}

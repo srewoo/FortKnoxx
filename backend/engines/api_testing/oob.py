@@ -2,7 +2,10 @@
 
 Scanners embed ``OOBPayload.url`` / ``.hostname`` in a request; if the target
 fetches it, the server records the interaction and ``wait_for_hit`` returns it.
-A hit is proof of server-side fetching (blind SSRF, XXE, jku/x5u, ...).
+An HTTP hit (``path`` or ``host``) is proof of server-side fetching (blind SSRF,
+XXE, jku/x5u, ...). A ``dns`` hit only shows that something resolved the name,
+which safe code does before refusing a URL: ``wait_for_callback`` reports it
+apart, with everything else that makes silence inconclusive.
 """
 
 from __future__ import annotations
@@ -46,6 +49,31 @@ class Interaction:
     body_sha256: str = ""
 
 
+_WARNING_TEXT = {
+    "public_base_unreachable": "the payload address points at loopback, so targets elsewhere cannot call back",
+}
+
+
+@dataclass(frozen=True)
+class CallbackResult:
+    hit: Interaction | None = None  # the target fetched the URL
+    dns: Interaction | None = None  # the name was looked up, nothing more
+    dropped: int = 0  # callbacks the server's rate limit discarded
+    warnings: tuple[str, ...] = ()
+
+    @property
+    def undecided(self) -> str | None:
+        """Why the absence of a fetch must not be read as "not vulnerable"."""
+        if self.hit is not None:
+            return None
+        reasons = [_WARNING_TEXT.get(code, code) for code in self.warnings]
+        if self.dns is not None:
+            reasons.append("the name was looked up but never fetched")
+        if self.dropped:
+            reasons.append(f"{self.dropped} callback(s) were discarded by the server's rate limit")
+        return "; ".join(reasons) or None
+
+
 class OOBProvider(Protocol):
     async def new_payload(self) -> OOBPayload: ...
     async def interactions(self, cid: str) -> list[Interaction]: ...
@@ -71,6 +99,8 @@ class HTTPOOBProvider:
         self._session_id: str | None = None
         self._secret: str | None = None
         self._lock = asyncio.Lock()
+        self.warnings: tuple[str, ...] = ()
+        self._dropped: dict[str, int] = {}
 
     @classmethod
     def from_env(cls, client: httpx.AsyncClient | None = None) -> HTTPOOBProvider:
@@ -95,6 +125,7 @@ class HTTPOOBProvider:
             if self._session_id is None or self._secret is None:
                 data = (await self._request("POST", "/v1/sessions", self._token)).json()
                 self._session_id, self._secret = data["session_id"], data["secret"]
+                self.warnings = tuple(data.get("warnings", ()))
             return self._session_id, self._secret
 
     async def new_payload(self) -> OOBPayload:
@@ -105,8 +136,14 @@ class HTTPOOBProvider:
     async def interactions(self, cid: str) -> list[Interaction]:
         sid, secret = await self._ensure_session()
         resp = await self._request("GET", f"/v1/sessions/{sid}/interactions", secret, params={"cid": cid})
+        data = resp.json()
+        self._dropped[cid] = data.get("dropped", 0)
         known = set(Interaction.__dataclass_fields__)
-        return [Interaction(**{k: v for k, v in item.items() if k in known}) for item in resp.json()["interactions"]]
+        return [Interaction(**{k: v for k, v in item.items() if k in known}) for item in data["interactions"]]
+
+    def dropped(self, cid: str) -> int:
+        """As of the last ``interactions(cid)`` call."""
+        return self._dropped.get(cid, 0)
 
     async def close(self) -> None:
         try:
@@ -120,16 +157,29 @@ class HTTPOOBProvider:
                 await self._client.aclose()
 
 
-async def wait_for_hit(
+async def wait_for_callback(
     provider: OOBProvider, cid: str, timeout_s: float = 10.0, poll_s: float = 1.0
-) -> Interaction | None:
-    """Poll until the first interaction for ``cid`` arrives; None on timeout."""
+) -> CallbackResult:
+    """Poll until ``cid`` is fetched or time runs out. A lookup alone keeps the wait going."""
     deadline = time.monotonic() + timeout_s
     while True:
         hits = await provider.interactions(cid)
-        if hits:
-            return hits[0]
+        fetch = next((h for h in hits if h.via != "dns"), None)
         remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            return None
+        if fetch is not None or remaining <= 0:
+            break
         await asyncio.sleep(min(poll_s, remaining))
+    dropped = getattr(provider, "dropped", None)
+    return CallbackResult(
+        hit=fetch,
+        dns=next((h for h in hits if h.via == "dns"), None),
+        dropped=dropped(cid) if dropped else 0,
+        warnings=getattr(provider, "warnings", ()),
+    )
+
+
+async def wait_for_hit(
+    provider: OOBProvider, cid: str, timeout_s: float = 10.0, poll_s: float = 1.0
+) -> Interaction | None:
+    """The first HTTP interaction for ``cid``; None on timeout (see ``wait_for_callback``)."""
+    return (await wait_for_callback(provider, cid, timeout_s, poll_s)).hit

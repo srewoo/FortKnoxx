@@ -27,38 +27,14 @@ from typing import Any
 
 from api.schemas import Vulnerability
 from engines.triage.cwe_map import normalise_cwe
+from scanners.inline_suppression import suppression_fields
 from services.finding_shape import complete_finding
-from services.normalisation import map_to_owasp, normalize_severity
+from services.normalisation import map_to_owasp, normalize_severity, semgrep_severity
 from services.result_safety import safe_findings
+from services.semgrep_snippet import semgrep_snippet as _semgrep_snippet
+from services.unreadable import unreadable_result
 
 logger = logging.getLogger(__name__)
-
-
-_SNIPPET_MAX_LINES = 12
-
-
-def _semgrep_snippet(finding: dict) -> str:
-    """Source lines for a Semgrep finding.
-
-    Semgrep's registry returns the literal ``"requires login"`` instead of
-    ``extra.lines`` for logged-out users, which used to be stored as the
-    snippet of every registry finding. Read the lines from the file instead.
-    """
-    lines = (finding.get("extra") or {}).get("lines") or ""
-    if lines and lines.strip() != "requires login":
-        return lines
-    path = finding.get("path") or ""
-    start = (finding.get("start") or {}).get("line") or 0
-    end = (finding.get("end") or {}).get("line") or start
-    if not path or start <= 0:
-        return ""
-    try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            src = fh.readlines()
-    except OSError:
-        return ""
-    end = min(end, start + _SNIPPET_MAX_LINES - 1, len(src))
-    return "".join(src[start - 1:end]).rstrip("\n")
 
 
 @dataclass
@@ -79,6 +55,7 @@ class ScanAggregator:
     severity_counts: dict[str, int] = field(
         default_factory=lambda: {"critical": 0, "high": 0, "medium": 0, "low": 0}
     )
+    unreadable: list[dict[str, Any]] = field(default_factory=list)  # results skipped, to be shown
 
     # ----- helpers --------------------------------------------------- #
 
@@ -100,9 +77,9 @@ class ScanAggregator:
     # ----- structured-output scanners (Semgrep / Gitleaks / Trivy / Checkov) #
 
     def add_semgrep(self, findings: Iterable[Any]) -> None:
-        for finding in safe_findings(findings, "Semgrep"):
+        for finding in safe_findings(findings, "Semgrep", self.unreadable):
             try:
-                severity = normalize_severity(finding.get("extra", {}).get("severity", "medium"))
+                severity = semgrep_severity(finding.get("extra", {}).get("severity", "medium"))
                 category = finding.get("check_id", "unknown")
                 vuln = Vulnerability(
                     repo_id=self.repo_id,
@@ -121,14 +98,15 @@ class ScanAggregator:
                     # broke cross-scanner dedup and CWE-based compliance mapping.
                     cwe=normalise_cwe((finding.get("extra", {}).get("metadata") or {}).get("cwe")),
                     detected_by="Semgrep",
+                    **suppression_fields(finding),
                 )
                 self.vulnerabilities.append(vuln.model_dump())
                 self._bump(severity)
             except Exception as exc:  # noqa: BLE001
-                logger.warning("Failed to process Semgrep finding, skipping: %s", exc)
+                self.unreadable.append(unreadable_result("Semgrep", finding, exc))
 
     def add_gitleaks(self, findings: Iterable[Any]) -> None:
-        for secret in safe_findings(findings, "Gitleaks"):
+        for secret in safe_findings(findings, "Gitleaks", self.unreadable):
             try:
                 shown = f"{str(secret.get('Secret') or '')[:3]}***"  # never store the secret itself
                 vuln = Vulnerability(
@@ -145,14 +123,15 @@ class ScanAggregator:
                     code_snippet=shown,
                     rule_id=secret.get("RuleID"),
                     detected_by="Gitleaks",
+                    **suppression_fields(secret),
                 )
                 self.vulnerabilities.append(vuln.model_dump())
                 self._bump("critical")
             except Exception as exc:  # noqa: BLE001
-                logger.warning("Failed to process Gitleaks finding, skipping: %s", exc)
+                self.unreadable.append(unreadable_result("Gitleaks", secret, exc))
 
     def add_trivy(self, findings: Iterable[Any]) -> None:
-        for dep in safe_findings(findings, "Trivy"):
+        for dep in safe_findings(findings, "Trivy", self.unreadable):
             try:
                 severity = normalize_severity(dep.get("Severity", "MEDIUM"))
                 cvss_field = dep.get("CVSS")
@@ -181,13 +160,13 @@ class ScanAggregator:
                 self.vulnerabilities.append(vuln.model_dump())
                 self._bump(severity)
             except Exception as exc:  # noqa: BLE001
-                logger.warning("Failed to process Trivy finding, skipping: %s", exc)
+                self.unreadable.append(unreadable_result("Trivy", dep, exc))
 
     def add_checkov(self, findings: Iterable[Any]) -> None:
         # Real Checkov output: ``check_result`` is {"result": "FAILED", "evaluated_keys": [...]}
         # and severity is top-level (None without a Prisma API key). Reading severity
         # from check_result.result crashed on every finding, so none were ever stored.
-        for check in safe_findings(findings, "Checkov"):
+        for check in safe_findings(findings, "Checkov", self.unreadable):
             try:
                 result = check.get("check_result") if isinstance(check.get("check_result"), dict) else {}
                 severity = normalize_severity(check.get("severity") or "MEDIUM")
@@ -213,11 +192,12 @@ class ScanAggregator:
                     description=description,
                     code_snippet="",
                     detected_by="Checkov",
+                    **suppression_fields(check),
                 )
                 self.vulnerabilities.append(vuln.model_dump())
                 self._bump(severity)
             except Exception as exc:  # noqa: BLE001
-                logger.warning("Failed to process Checkov finding, skipping: %s", exc)
+                self.unreadable.append(unreadable_result("Checkov", check, exc))
 
     # ----- dict-style scanners (already shaped like a Vulnerability dict) ---
 
@@ -231,7 +211,7 @@ class ScanAggregator:
         bump_severity: bool = True,
         extra_fields: dict[str, Any] | None = None,
     ) -> None:
-        for finding in safe_findings(findings, scanner_name):
+        for finding in safe_findings(findings, scanner_name, self.unreadable):
             try:
                 stamped = self._stamp(complete_finding(finding, scanner_name) if bump_severity else finding)
                 if extra_fields:
@@ -240,7 +220,7 @@ class ScanAggregator:
                 if bump_severity:
                     self._bump(normalize_severity(finding.get("severity", default_severity)))
             except Exception as exc:  # noqa: BLE001
-                logger.warning("Failed to process %s finding, skipping: %s", scanner_name, exc)
+                self.unreadable.append(unreadable_result(scanner_name, finding, exc))
 
     def add_bandit(self, findings: Iterable[Any]) -> None:
         self._add_dict_findings(findings, "Bandit", target=self.vulnerabilities)
@@ -274,7 +254,7 @@ class ScanAggregator:
     def add_dataflow(self, findings: Iterable[Any]) -> None:
         """FortKnoxx interprocedural Java dataflow detector (already vuln-shaped)."""
         enriched = []
-        for f in safe_findings(findings, "FortKnoxx Dataflow"):
+        for f in safe_findings(findings, "FortKnoxx Dataflow", self.unreadable):
             enriched.append({
                 **f,
                 "owasp_category": map_to_owasp(f.get("category", ""), f.get("title", ""), f.get("description", "")),
@@ -336,7 +316,7 @@ class ScanAggregator:
                 self.vulnerabilities.append(vuln.model_dump())
                 self._bump(violation.severity)
             except Exception as exc:  # noqa: BLE001
-                logger.warning("Failed to process Business Logic finding, skipping: %s", exc)
+                self.unreadable.append(unreadable_result("Business Logic", violation, exc))
 
     def add_llm_security(self, vulns: Iterable[Any]) -> None:
         for llm_vuln in vulns or []:
@@ -364,7 +344,7 @@ class ScanAggregator:
                 self.vulnerabilities.append(vuln.model_dump())
                 self._bump(llm_vuln.severity)
             except Exception as exc:  # noqa: BLE001
-                logger.warning("Failed to process LLM Security finding, skipping: %s", exc)
+                self.unreadable.append(unreadable_result("LLM Security", llm_vuln, exc))
 
     def add_auth_scanner(self, vulns: Iterable[Any]) -> None:
         for auth_vuln in vulns or []:
@@ -391,7 +371,7 @@ class ScanAggregator:
                 self.vulnerabilities.append(vuln.model_dump())
                 self._bump(auth_vuln.severity)
             except Exception as exc:  # noqa: BLE001
-                logger.warning("Failed to process Auth Scanner finding, skipping: %s", exc)
+                self.unreadable.append(unreadable_result("Auth Scanner", auth_vuln, exc))
 
     # ----- finalisation --------------------------------------------- #
 

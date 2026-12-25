@@ -62,25 +62,26 @@ BOOL_OR_INT_METHODS = frozenset(
 )
 
 # --- sanitizers: canonical callee -> the only families they neutralise --------
-# Canonical = import-resolved ("escape-html", "path.basename") or an unbound global.
+# Canonical = import-resolved. An unbound global (``_``, ``escapeHtml``) could be anything,
+# so only the language's own are trusted without an import.
 SANITIZERS: dict[str, frozenset[str]] = {
     "xss": frozenset(
         {
             "encodeURIComponent",
-            "DOMPurify.sanitize",
             "dompurify.sanitize",
             "isomorphic-dompurify.sanitize",
             "escape-html",
-            "escapeHtml",
             "validator.escape",
             "lodash.escape",
-            "_.escape",
             "he.encode",
             "he.escape",
         }
     ),
-    "path_traversal": frozenset({"path.basename", "path.posix.basename", "sanitize-filename"}),
+    "path_traversal": frozenset({"sanitize-filename"}),
 }
+# ``basename("..")`` is "..": narrower, but never proven harmless.
+LANGUAGE_SANITIZERS = frozenset({"encodeURIComponent"})
+PARTIAL_SANITIZERS = frozenset({"path.basename", "path.posix.basename", "path.win32.basename"})
 # Functions/methods whose result is the taint of receiver + arguments.
 PASSTHROUGH_CALLS = frozenset(
     "String JSON.stringify JSON.parse decodeURIComponent decodeURI encodeURI unescape escape "

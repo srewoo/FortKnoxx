@@ -3,8 +3,9 @@
 Two kinds of paths are probed with GET as anonymous, primary and secondary:
 
 * **Declared** paths (``paths``): the operator asserts they are protected, so
-  an anonymous 200, or the secondary user getting the primary's exact payload,
-  is reported directly.
+  an anonymous 200 is a candidate the proof protocol decides. Two users getting
+  the same payload is only a lead (shared content looks exactly like that), and
+  a GraphQL page or endpoint answering anyone is information, not a flaw.
 * **Harvested** templates (``templates``, e.g. ``/rest/basket/{id}`` scraped
   from JS bundles): nothing is known about them, so a finding needs evidence
   of *ownership* — a JSON object whose owner field (``UserId``, ``ownerId``…)
@@ -21,6 +22,7 @@ import base64
 import hashlib
 import json
 import logging
+import re
 import secrets
 from typing import Any
 from urllib.parse import urljoin
@@ -95,6 +97,10 @@ def _digest(resp: httpx.Response) -> str:
     return hashlib.sha256(resp.content).hexdigest()
 
 
+# A candidate nothing can prove: listed for a person, never counted as a finding.
+_LEAD = {"severity": "info", "runtime_verified": False, "triage_tier": "needs_review"}
+
+
 def _finding(title: str, category: str, cwe: str, target: str, description: str, evidence: str) -> dict[str, Any]:
     return {
         "title": title,
@@ -110,6 +116,21 @@ def _finding(title: str, category: str, cwe: str, target: str, description: str,
         "detected_by": "MultiRoleProber",
         "runtime_verified": True,
     }
+
+
+def _is_graphql(url: str, resp: httpx.Response) -> bool:
+    page = resp.text[:20_000].lower()
+    title = re.search(r"<title[^>]*>([^<]*)</title>", page)  # a page that merely links to a console is not one
+    console = bool(title) and any(n in title.group(1) for n in ("graphiql", "graphql playground", "apollo sandbox"))
+    return console or url.split("?")[0].rstrip("/").endswith(("graphql", "graphiql"))
+
+
+def _graphql_page(target: str, body: str) -> dict[str, Any]:
+    found = _finding(
+        "GraphQL page reachable without login", "information-disclosure", "CWE-200", target,
+        f"{target} answers without login. That is common for a GraphQL endpoint or console and proves no "
+        "access to protected data.", body)
+    return {**found, **_LEAD}
 
 
 class MultiRoleProber:
@@ -180,18 +201,32 @@ class _ProbeRun:
             anon = await self._get(target)
             if anon is None:
                 continue
+            graphql = _is_graphql(target, anon)
             if self.p_hdrs and self._real(anon):
-                findings.append(_finding(
-                    "Unauthenticated Access to Protected Endpoint", "unauthenticated-access", "CWE-306", target,
-                    f"Endpoint {target} returned HTTP 200 with body without authentication.", anon.text))
-            if self.p_hdrs and self.s_hdrs:
+                findings.append(_graphql_page(target, anon.text) if graphql else self._open(raw, target, anon.text))
+            if self.p_hdrs and self.s_hdrs and not graphql:
                 p_resp, s_resp = await self._get(target, self.p_hdrs), await self._get(target, self.s_hdrs)
                 if self._real(p_resp) and self._real(s_resp) and p_resp.text == s_resp.text:
-                    findings.append(_finding(
-                        "Potential Cross-Tenant Access / Missing Authorization", "cross-tenant-idor", "CWE-639",
-                        target, f"Endpoint {target} returned identical 200 payload for primary and secondary tenant sessions.",
-                        s_resp.text))
+                    findings.append(self._same_for_both(raw, target, s_resp.text))
         return findings
+
+    def _open(self, template: str, target: str, body: str) -> dict[str, Any]:
+        found = _finding(
+            "Unauthenticated Access to Protected Endpoint", "unauthenticated-access", "CWE-306", target,
+            f"Endpoint {target} returned HTTP 200 with body without authentication.", body)
+        found["replay"] = {"kind": "declared_anon", "url": target, "template": template, "base_url": self.base}
+        return found
+
+    def _same_for_both(self, template: str, target: str, body: str) -> dict[str, Any]:
+        found = _finding(
+            "Potential Cross-Tenant Access / Missing Authorization", "cross-tenant-idor", "CWE-639", target,
+            f"Endpoint {target} returned identical 200 payload for primary and secondary tenant sessions. "
+            "Shared content looks the same, so this needs a decision.", body)
+        if self.p_id and self.s_id and self.p_id != self.s_id and _owner_of(body) == self.p_id:
+            found["replay"] = {"kind": "bola_read", "url": target, "template": template, "owner_id": self.p_id,
+                               "attacker": "secondary", "attacker_id": self.s_id}
+            return found
+        return {**found, **_LEAD}
 
     async def harvested(self, templates: list[str]) -> list[dict[str, Any]]:
         findings: list[dict[str, Any]] = []

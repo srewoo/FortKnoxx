@@ -16,6 +16,11 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 _problems: ContextVar[list[str] | None] = ContextVar("scanner_problems", default=None)
+_notes: ContextVar[list[str] | None] = ContextVar("scanner_notes", default=None)
+
+
+class ScannerNotRun(Exception):
+    """The tool could not check this repository at all; the message says why."""
 
 
 def start_collecting() -> list[str]:
@@ -23,6 +28,20 @@ def start_collecting() -> list[str]:
     found: list[str] = []
     _problems.set(found)
     return found
+
+
+def start_notes() -> list[str]:
+    """Like ``start_collecting``, for what a reader must know about a run that did not fail."""
+    found: list[str] = []
+    _notes.set(found)
+    return found
+
+
+def scan_note(message: str) -> None:
+    logger.warning(message)
+    current = _notes.get()
+    if current is not None and message not in current:
+        current.append(message[:500])
 
 
 def scan_problem(message: object, *args: object) -> None:

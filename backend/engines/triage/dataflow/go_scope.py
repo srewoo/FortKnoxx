@@ -107,6 +107,47 @@ def _is_fprint_target(node: Any) -> bool:
     return fn is not None and text(fn).startswith("fmt.Fprint") and named(args)[0] == node
 
 
+# A closure returning only these hands back a copy, never the variable itself.
+_COPIED_RESULTS = frozenset(
+    "string bool byte rune error int int8 int16 int32 int64 uint uint8 uint16 uint32 uint64 "
+    "float32 float64".split()
+)
+
+
+def _shared_results(closure: Any) -> set[str]:
+    """Outer slices, maps and pointers a closure hands to whoever calls it."""
+    result = field(closure, "result")
+    if result is None or set(text(result).strip("()").replace(",", " ").split()) <= _COPIED_RESULTS:
+        return set()
+    returns = (n for n in walk(field(closure, "body")) if n.type == "return_statement")
+    values = [value for ret in returns for listed in named(ret) for value in expressions(listed)]
+    given = {name for value in values if value.type != "call_expression" and (name := root_name(value))}
+    return _through_locals(field(closure, "body"), given)
+
+
+def _through_locals(body: Any, given: set[str]) -> set[str]:
+    """``given`` plus what a local among them was bound to (``q := parts; return q``)."""
+    kinds = {"short_var_declaration": ("left", "right"), "assignment_statement": ("left", "right")}
+    kinds["var_spec"] = ("name", "value")
+    binds = [
+        (target, value)
+        for n in walk(body)
+        if n.type in kinds
+        for target, value in zip(
+            expressions(field(n, kinds[n.type][0])), expressions(field(n, kinds[n.type][1])), strict=False
+        )
+    ]
+    while True:
+        more = {
+            name
+            for target, value in binds
+            if text(target) in given and value.type != "call_expression" and (name := root_name(value))
+        }
+        if more <= given:
+            return given
+        given = given | more
+
+
 def _scan_node(node: Any, out: Hazards) -> None:
     kind = node.type
     if kind in {"goto_statement", "labeled_statement"}:
@@ -123,6 +164,7 @@ def _scan_node(node: Any, out: Hazards) -> None:
             out.pinned.add(name)
     elif kind == "func_literal":
         out.pinned.update(written_names(field(node, "body")))
+        out.pinned.update(_shared_results(node))
     elif kind in {"qualified_type", "selector_expression"} and text(node).startswith(("reflect.", "unsafe.")):
         out.fatal = "reflection/unsafe is not modelled"
 

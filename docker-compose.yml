@@ -1,11 +1,13 @@
 # FortKnoxx full-stack local environment.
 # Usage:
-#   cp env.sample .env && edit secrets
+#   cp env.sample .env && edit secrets (compose refuses to start without
+#   MONGO_ROOT_USERNAME and MONGO_ROOT_PASSWORD)
 #   docker compose up --build
 #
 # Services:
-#   mongo     — primary datastore for scans, findings, settings
-#   redis     — job queue + LLM triage cache
+#   mongo     — datastore for scans, findings, settings and the scan queue.
+#               Needs a login and publishes no port. Upgrading a volume made
+#               without one: docs/runbooks/mongo-enable-auth.md
 #   backend   — FastAPI app (uvicorn on :8000). No Docker socket, no Docker
 #               CLI, read-only root filesystem, all capabilities dropped.
 #   scanner-broker — the ONLY service with the Docker socket. Runs
@@ -20,28 +22,18 @@ services:
   mongo:
     image: mongo:7
     restart: unless-stopped
+    # Anyone who can write here can make themselves an admin: no host port, and
+    # these make the image start mongod with --auth. Hex passwords only: the
+    # value is placed in MONGO_URL as is.
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USERNAME:?set it in .env, see env.sample}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?set it in .env, generate with openssl rand -hex 24}
     volumes:
       - mongo_data:/data/db
-    ports:
-      - "27017:27017"
     healthcheck:
       test: ["CMD", "mongosh", "--quiet", "--eval", "db.runCommand({ ping: 1 }).ok"]
       interval: 10s
       timeout: 5s
-      retries: 5
-
-  redis:
-    image: redis:7-alpine
-    restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
-    volumes:
-      - redis_data:/data
-    ports:
-      - "6379:6379"
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 3s
       retries: 5
 
   backend: &backend
@@ -52,13 +44,16 @@ services:
     depends_on:
       mongo:
         condition: service_healthy
-      redis:
-        condition: service_healthy
     environment: &backend-environment
-      MONGO_URL: mongodb://mongo:27017
+      MONGO_URL: mongodb://${MONGO_ROOT_USERNAME}:${MONGO_ROOT_PASSWORD}@mongo:27017/?authSource=admin
       DB_NAME: ${DB_NAME:-fortknox_db}
-      REDIS_URL: redis://redis:6379
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      # /docs, /redoc and /openapi.json without a login: development only.
+      FORTKNOXX_API_DOCS: ${FORTKNOXX_API_DOCS:-false}
+      # Rejected tokens allowed per address and minute, counted per API process.
+      FORTKNOXX_AUTH_RATE_LIMIT: ${FORTKNOXX_AUTH_RATE_LIMIT:-10}
+      # A reverse proxy whose X-Forwarded-For uvicorn may believe.
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
       # API auth: set a token hash, or read the generated one with
       #   docker compose exec backend cat .fortknoxx_admin_token
       FORTKNOXX_API_TOKEN_HASHES: ${FORTKNOXX_API_TOKEN_HASHES:-}
@@ -85,6 +80,9 @@ services:
       FORTKNOXX_SCAN_WORK_DIR: /scan_work
       FORTKNOXX_STATE_DIR: /var/lib/fortknoxx
       FORTKNOXX_ZAP_WORKDIR: /scan_work
+      # Blind-flaw callbacks (see the oob-server service). No scan reads these yet.
+      FORTKNOXX_OOB_URL: ${FORTKNOXX_OOB_URL:-}
+      FORTKNOXX_OOB_TOKEN: ${FORTKNOXX_OOB_TOKEN:-}
     # Read the generated admin token with:
     #   docker compose exec backend cat /var/lib/fortknoxx/.fortknoxx_admin_token
     user: "1000:1000"
@@ -100,7 +98,7 @@ services:
       - backend_state:/var/lib/fortknoxx
       - backend_tmp:/tmp
       - scan_work:/scan_work
-    networks: [default, broker]
+    networks: [default, broker, oob_link]
     ports:
       - "8000:8000"
 
@@ -111,6 +109,8 @@ services:
     environment:
       <<: *backend-environment
       FORTKNOXX_SCAN_WORKERS: ${FORTKNOXX_SCAN_WORKERS:-2}
+      # Empty: worked out from the cores and memory of the machine.
+      FORTKNOXX_SCANNER_CONCURRENCY: ${FORTKNOXX_SCANNER_CONCURRENCY:-}
     ports: []
     healthcheck:
       disable: true  # the image's check asks the API
@@ -126,6 +126,12 @@ services:
       BROKER_SCAN_WORK_ROOT: /scan_work
       BROKER_SCAN_WORK_VOLUME: fortknoxx_scan_work
       BROKER_REQUIRE_DIGEST: "1"
+      # Scanner containers get their own network, never Docker's shared default
+      # bridge, so the only thing on it is the scanner and an operator has one
+      # place to attach firewall rules. The network still routes out (external
+      # targets must be reachable): confine it further for your engagement.
+      BROKER_ZAP_NETWORK: fortknoxx_scan_targets
+      BROKER_REQUIRE_CONFINED_NETWORK: "1"
     # Group 1000 reads job directories the backend (uid 1000) creates;
     # DOCKER_SOCKET_GID is the group owning /var/run/docker.sock on the host.
     group_add: ["1000", "${DOCKER_SOCKET_GID:-0}"]
@@ -138,6 +144,45 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - scan_work:/scan_work:ro
     networks: [broker]
+
+  # Callback listener for blind flaws (SSRF, XXE, command injection).
+  # No scan in this build uses it yet. Off unless
+  # started with `docker compose --profile oob up`. Scan targets must be able to
+  # reach it: set FORTKNOXX_OOB_BIND, FORTKNOXX_OOB_PUBLIC_BASE, and in .env
+  # FORTKNOXX_OOB_URL=http://oob-server:8080 plus a random FORTKNOXX_OOB_TOKEN.
+  # Put a TLS proxy in front of it on the internet. See apps/oob-server/README.md.
+  oob-server:
+    profiles: ["oob"]
+    build:
+      context: ./apps/oob-server
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      FORTKNOXX_OOB_TOKENS: ${FORTKNOXX_OOB_TOKEN:-}
+      FORTKNOXX_OOB_PUBLIC_BASE: ${FORTKNOXX_OOB_PUBLIC_BASE:-http://127.0.0.1:8080}
+      FORTKNOXX_OOB_DOMAIN: ${FORTKNOXX_OOB_DOMAIN:-}
+      FORTKNOXX_OOB_DNS_ENABLED: ${FORTKNOXX_OOB_DNS_ENABLED:-0}
+      FORTKNOXX_OOB_DNS_ANSWER_IP: ${FORTKNOXX_OOB_DNS_ANSWER_IP:-}
+      FORTKNOXX_OOB_DNS_TTL: ${FORTKNOXX_OOB_DNS_TTL:-60}
+      FORTKNOXX_OOB_IP_RATE_PER_S: ${FORTKNOXX_OOB_IP_RATE_PER_S:-20}
+      FORTKNOXX_OOB_CID_RATE_PER_S: ${FORTKNOXX_OOB_CID_RATE_PER_S:-5}
+      FORTKNOXX_OOB_SESSION_TTL_S: ${FORTKNOXX_OOB_SESSION_TTL_S:-3600}
+      FORTKNOXX_OOB_MAX_SESSION_TTL_S: ${FORTKNOXX_OOB_MAX_SESSION_TTL_S:-86400}
+      FORTKNOXX_OOB_INTERACTION_TTL_S: ${FORTKNOXX_OOB_INTERACTION_TTL_S:-3600}
+      FORTKNOXX_OOB_MAX_SESSIONS: ${FORTKNOXX_OOB_MAX_SESSIONS:-1000}
+      FORTKNOXX_OOB_MAX_INTERACTIONS: ${FORTKNOXX_OOB_MAX_INTERACTIONS:-500}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    tmpfs: [/tmp]
+    # DNS needs host port 53 to work on the internet: FORTKNOXX_OOB_DNS_HOST_PORT=53.
+    ports:
+      - "${FORTKNOXX_OOB_BIND:-127.0.0.1}:${FORTKNOXX_OOB_HTTP_PORT:-8080}:8080"
+      - "${FORTKNOXX_OOB_BIND:-127.0.0.1}:${FORTKNOXX_OOB_DNS_HOST_PORT:-10053}:10053/udp"
+      - "${FORTKNOXX_OOB_BIND:-127.0.0.1}:${FORTKNOXX_OOB_DNS_HOST_PORT:-10053}:10053/tcp"
+    # Shares no network with the database, which publishes no host port either.
+    networks: [oob_link, oob_public]
 
   frontend:
     build:
@@ -156,10 +201,18 @@ networks:
   # No route out: only backend and the broker share it.
   broker:
     internal: true
+  # Backend and workers talk to the callback listener here; no route out.
+  oob_link:
+    internal: true
+  # The listener's published ports: the only side that faces scan targets.
+  oob_public:
+  # Where the broker attaches scanner containers (ZAP). Separate from the app's
+  # own network: a scanner never shares a network with Mongo or the API.
+  scan_targets:
+    name: fortknoxx_scan_targets
 
 volumes:
   mongo_data:
-  redis_data:
   backend_state:
   backend_tmp:
   scan_work:

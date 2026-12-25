@@ -19,6 +19,9 @@ from engines.api_testing.ledger import heuristic_template
 
 MASK = "<masked>"
 MAX_BODY_CHARS = 8192
+FILE = "<file>"  # stands for an uploaded file; neither its name nor its content is kept
+URLENCODED, MULTIPART = "application/x-www-form-urlencoded", "multipart/form-data"
+FormFields = list[tuple[str, str]]
 _SENSITIVE_NAME = re.compile(
     r"(authori[sz]ation|cookie|api[-_]?key|x-auth|auth[-_]?token|token|secret|passw(or)?d|passwd|"
     r"credential|session|csrf|xsrf|signature|bearer|jwt)", re.IGNORECASE)
@@ -42,6 +45,7 @@ class ImportedExchange:
     request_body: Any = None
     status: int | None = None
     response_content_type: str | None = None
+    request_content_type: str | None = None
 
 
 def mask_headers(headers: list[tuple[str, str]]) -> tuple[dict[str, str], tuple[str, ...]]:
@@ -78,13 +82,29 @@ def _mask_json(value: Any, depth: int = 0) -> Any:
     return value
 
 
-def mask_body(raw: bytes | str | None) -> Any:
-    """Bounded, masked body: parsed JSON when possible, else truncated masked text."""
-    if raw is None or raw == b"" or raw == "":
+def _mask_form(pairs: FormFields) -> dict[str, Any]:
+    """A form as an object; a repeated name becomes a list."""
+    out: dict[str, Any] = {}
+    for name, value in pairs[:100]:
+        item = MASK if _BODY_KEY_RE.search(name) else str(value)[:512]
+        if name not in out:
+            out[name] = item
+        else:
+            out[name] = [*(out[name] if isinstance(out[name], list) else [out[name]]), item][:50]
+    return out
+
+
+def mask_body(raw: bytes | str | FormFields | None, content_type: str | None = None) -> Any:
+    """Bounded, masked body: parsed JSON or form when possible, else truncated masked text."""
+    if raw is None or raw == b"" or raw == "" or raw == []:
         return None
+    if isinstance(raw, list):
+        return _mask_form(raw)
     text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw
     if len(text) > MAX_BODY_CHARS * 4:
         return {"_truncated": True}
+    if content_type == URLENCODED:
+        return _mask_form(parse_qsl(text[:MAX_BODY_CHARS], keep_blank_values=True))
     try:
         masked: Any = _mask_json(json.loads(text))
         if len(json.dumps(masked)) <= MAX_BODY_CHARS:
@@ -94,16 +114,24 @@ def mask_body(raw: bytes | str | None) -> Any:
         return _TEXT_SECRET.sub(lambda m: f"{m.group(1)}={MASK}", text[:MAX_BODY_CHARS])
 
 
-def build_exchange(method: str, url: str, headers: list[tuple[str, str]], body: bytes | str | None,
+def _media(value: str | None) -> str | None:
+    return (value or "").split(";")[0].strip().lower() or None
+
+
+def build_exchange(method: str, url: str, headers: list[tuple[str, str]], body: bytes | str | FormFields | None,
                    status: int | None, response_content_type: str | None,
-                   extra_auth: tuple[str, ...] = (), template: str | None = None) -> ImportedExchange | None:
+                   extra_auth: tuple[str, ...] = (), template: str | None = None,
+                   request_content_type: str | None = None) -> ImportedExchange | None:
     parts = urlsplit(url)
     if parts.scheme not in {"http", "https"} or not parts.hostname:
         return None
     masked, auth = mask_headers(headers)
     names = tuple(dict.fromkeys((*auth, *extra_auth)))
+    sent_as = _media(request_content_type
+                     or next((v for k, v in headers if k.lower() == "content-type"), None))
     return ImportedExchange(
         method=method.upper(), url=mask_url(url), template=template or heuristic_template(parts.path or "/"),
         host=parts.hostname.lower().rstrip("."), request_headers=masked, auth_header_names=names,
-        request_body=mask_body(body), status=status,
-        response_content_type=(response_content_type or "").split(";")[0].strip().lower() or None)
+        request_body=mask_body(body, sent_as), status=status,
+        response_content_type=_media(response_content_type),
+        request_content_type=sent_as if body else None)

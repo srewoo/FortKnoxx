@@ -12,6 +12,7 @@ from services.scan_state import ScanState, normalize_status
 from services.scan_verdict import findings_of, verdict
 
 from .hosts import Host, HostError, host_for
+from .manual import is_manual, refusal
 from .report import MARKER, by_severity, fingerprint_marker, headline, inline, scan_url, summary
 
 logger = logging.getLogger(__name__)
@@ -36,7 +37,9 @@ async def _note_failure(db: Any, scan_id: str, error: Exception) -> None:
 
 
 async def publish_pending(db: Any, scan: dict[str, Any], repo: dict[str, Any], token: str | None) -> None:
-    if not _wanted(scan, token):
+    # A scan asked for through the API only ever reports a result: "pending" or
+    # "stopped" from it would replace what the webhook's scan said.
+    if not _wanted(scan, token) or is_manual(scan):
         return
     try:
         async with _client() as client:
@@ -87,6 +90,16 @@ async def _publish(host: Host, scan: dict[str, Any], gate: dict[str, Any], findi
     await _line_comments(host, by_severity(f for f in findings if f.get("id") in blocking))
 
 
+async def _publish_allowed(
+    db: Any, host: Host, scan: dict[str, Any], gate: dict[str, Any], findings: list[dict]
+) -> None:
+    if is_manual(scan) and (why := await refusal(db, host, scan, gate)):
+        note = {"pull_request.report_error": f"Not reported on the pull request: {why}"}
+        await db.scans.update_one({"id": scan["id"]}, {"$set": note})
+        return
+    await _publish(host, scan, gate, findings)
+
+
 async def publish_result(db: Any, scan_id: str, repo: dict[str, Any], token: str | None) -> None:
     scan = await db.scans.find_one({"id": scan_id}, {"_id": 0})
     if not scan or not _wanted(scan, token) or normalize_status(scan["status"]) is ScanState.CANCELLED:
@@ -95,7 +108,8 @@ async def publish_result(db: Any, scan_id: str, repo: dict[str, Any], token: str
     findings = await findings_of(db, scan, {})
     try:
         async with _client() as client:
-            await _publish(host_for(client, repo, scan["pull_request"], token), scan, gate, findings)
+            host = host_for(client, repo, scan["pull_request"], token)
+            await _publish_allowed(db, host, scan, gate, findings)
     except Exception as exc:  # noqa: BLE001 - see _note_failure
         await _note_failure(db, scan_id, exc)
 
@@ -105,7 +119,7 @@ async def publish_ended(db: Any, git: Any, scan: dict[str, Any]) -> None:
     repo = await db.repositories.find_one({"id": scan["repo_id"]}, {"_id": 0})
     try:
         token = await clone_token(git, repo) if repo else None
-        if not _wanted(scan, token):
+        if not _wanted(scan, token) or is_manual(scan):
             return
         now = await db.scans.find_one({"id": scan["id"]}, {"_id": 0}) or scan
         async with _client() as client:

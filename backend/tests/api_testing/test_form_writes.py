@@ -83,7 +83,7 @@ async def test_should_say_so_when_a_change_cannot_be_undone():
     found, result = await _run(app)
     profile = next(f for f in found if f["file_path"] == "/profile/{userId}")
     assert "could not undo everything" in profile["description"]
-    assert result["summary"]["test_data_left_at"] == ["/profile/{userId}"]
+    assert [e["url"] for e in result["summary"]["test_data_left_at"]] == ["/profile/{userId}"]
 
 
 @pytest.mark.asyncio

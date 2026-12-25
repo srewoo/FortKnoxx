@@ -57,6 +57,7 @@ async def record(state: AppState, request: Request, cid: str, via: str) -> None:
     """Record an interaction if the cid is live and rate limits allow. Never raises to the caller."""
     remote = request.client.host if request.client else "unknown"
     if not (state.cid_limiter.allow(cid) and state.ip_limiter.allow(remote)):
+        await state.storage.count_dropped(cid)
         state.log.warning("interaction_rate_limited", extra={"cid_prefix": cid[:8]})
         return
     if await state.storage.session_id_for_cid(cid) is None:

@@ -2,7 +2,10 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Clock, Sparkles } from "lucide-react";
+import ProposedFix from "@/components/fix/ProposedFix";
 import useExtraProviders from "./useExtraProviders";
+
+const PROVIDER_LABELS = { openai: "OpenAI", anthropic: "Claude", gemini: "Gemini" };
 
 export default function AiFixSection({
   aiRecommendation,
@@ -17,12 +20,13 @@ export default function AiFixSection({
 }) {
   const extraProviders = useExtraProviders(selectedProvider, setSelectedProvider);
   const custom = extraProviders.find((p) => p.provider === selectedProvider);
+  const providerLabel = custom?.label ?? PROVIDER_LABELS[selectedProvider] ?? selectedProvider;
 
   return (
     <div className="space-y-3">
-      <div className="flex gap-3">
+      <div className="flex flex-wrap gap-3">
         <Select value={selectedProvider} onValueChange={setSelectedProvider}>
-          <SelectTrigger className="w-40" data-testid="ai-provider-select">
+          <SelectTrigger className="w-40" aria-label="AI provider" data-testid="ai-provider-select">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -39,7 +43,7 @@ export default function AiFixSection({
           <span className="w-56 self-center truncate font-mono text-sm" title={custom.model}>{custom.model}</span>
         ) : (
         <Select value={selectedModel} onValueChange={setSelectedModel}>
-          <SelectTrigger className="w-56" data-testid="ai-model-select">
+          <SelectTrigger className="w-56" aria-label="AI model" data-testid="ai-model-select">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -77,7 +81,7 @@ export default function AiFixSection({
           ) : (
             <Sparkles className="mr-2 h-4 w-4" />
           )}
-          Get AI Fix
+          Get advice
         </Button>
       </div>
 
@@ -86,7 +90,7 @@ export default function AiFixSection({
           <CardHeader>
             <CardTitle className="text-lg flex items-center gap-2">
               <Sparkles className="h-5 w-5" />
-              AI-Powered Fix Recommendation
+              Advice (not checked)
             </CardTitle>
           </CardHeader>
           <CardContent>
@@ -95,6 +99,10 @@ export default function AiFixSection({
             </div>
           </CardContent>
         </Card>
+      )}
+
+      {!vuln.issue_type && vuln.file_path && (
+        <ProposedFix finding={vuln} model={custom ? custom.model : selectedModel} provider={selectedProvider} providerLabel={providerLabel} />
       )}
     </div>
   );

@@ -11,6 +11,8 @@ Engine spec (`DevRepoCallAi/security-intelligence-platform-architecture.md`).
 | Scan statuses are canonical: `queued → running → normalizing → completed / partial / failed / cancelled / timed_out` | Old documents (`scanning`, `timeout`, `completed_with_warnings`, `pending`) are mapped when read. `repositories.scan_status` still uses `scanning` while a scan runs. |
 | Production verify/DAST needs a **stored approval** | `authorization_id` used to accept any string. A repository whose DAST target is registered as `production` now needs an approval for every verify/DAST call, whatever environment the client claims. |
 | Checkov multi-framework output is parsed | Repos with e.g. Terraform + Dockerfiles previously produced zero Checkov findings. |
+| A required scanner that is switched off in settings counts as not run | A category or pull request scan that requires it ends **`partial`** and fails the gate, and the gate says it was disabled. A default repository scan is different: switching off Semgrep or Gitleaks removes it from what the scan requires. |
+| No security score when it cannot be backed | A scan that did not run something it requires has no security score. So does a scan with nothing required (both Semgrep and Gitleaks off) in which any tool failed. |
 | `/health` no longer echoes database exception text | It returns `"database": "disconnected"`; details go to the log. |
 | MCP `policy_check` relays the server gate | Verdict now includes triage status, KEV and profile policy. |
 

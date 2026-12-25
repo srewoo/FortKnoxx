@@ -44,7 +44,6 @@ class ExprMixin:
     env: dict[str, Val]
     imports: dict[str, str]
 
-    # ----------------------------------------------------------- helpers
     def text(self, node: Any) -> str:
         return (
             self.src[node.start_byte : node.end_byte].decode("utf-8", "replace") if node is not None else ""
@@ -102,18 +101,8 @@ class ExprMixin:
         for p in parts:
             expr = p.child_by_field_name("expression")
             inner.append(self.eval(expr) if expr is not None else UNKNOWN)
-            inner.extend(self._spec_values(p))
+            inner.extend(_spec_values(self, p))
         return combine(inner)
-
-    def _spec_values(self, interp: Any) -> list[Val]:
-        spec = interp.child_by_field_name("format_specifier")
-        if spec is None:
-            return []
-        return [
-            self.eval(c.child_by_field_name("expression"))
-            for c in spec.named_children
-            if c.type == "format_expression" and c.child_by_field_name("expression") is not None
-        ]
 
     def _e_concatenated_string(self, node: Any) -> Val:
         vals = self.eval_all(list(node.named_children))
@@ -138,6 +127,8 @@ class ExprMixin:
             if attr in pm.REQUEST_SAFE_ATTRS:
                 return CLEAN
             return TAINTED if attr in pm.REQUEST_TAINTED_ATTRS else UNKNOWN
+        if attr in pm.MUTATORS and base.container is not None:
+            self._escape([base])  # ``add = parts.append`` writes whenever called
         return base.flat()
 
     def _e_subscript(self, node: Any) -> Val:
@@ -145,10 +136,10 @@ class ExprMixin:
         index_node = node.child_by_field_name("subscript")
         index = self.eval(index_node) if index_node is not None else UNKNOWN
         model = base.container
-        if isinstance(model, MapModel):
-            return model.get(index.const)
-        if isinstance(model, ListModel) and index_node is not None and index_node.type != "slice":
-            return model.get(index.const)
+        sliced = index_node is None or index_node.type == "slice"
+        if isinstance(model, MapModel) or (isinstance(model, ListModel) and not sliced):
+            return base.item(index.const)
+        self._escape_inner([base])  # ``g[:]`` shares the inner lists
         return base.flat() if model is not None else base.edited()
 
     def _e_slice(self, node: Any) -> Val:
@@ -165,10 +156,13 @@ class ExprMixin:
                 return Val(const=fold(left.const, right.const))
             except TypeError:
                 pass
+        self._escape_inner([left, right])  # ``g + []`` shares the inner lists
         return combine([left, right])
 
     def _e_boolean_operator(self, node: Any) -> Val:
-        return combine(self.eval_all(list(node.named_children)))
+        vals = self.eval_all(list(node.named_children))
+        self._escape(vals)  # ``parts or []`` may be ``parts`` itself
+        return combine(vals)
 
     def _e_unary_operator(self, node: Any) -> Val:
         arg = self.eval(node.child_by_field_name("argument"))
@@ -198,7 +192,9 @@ class ExprMixin:
             return self.eval(then)
         if known is False:
             return self.eval(other)
-        return join(self.eval(then), self.eval(other))
+        either = [self.eval(then), self.eval(other)]
+        self._escape(either)  # the result is one of these objects, not a copy
+        return join(*either)
 
     def _e_await(self, node: Any) -> Val:
         return self.eval(node.named_children[0]) if node.named_children else UNKNOWN
@@ -216,7 +212,9 @@ class ExprMixin:
         for child in node.named_children:
             if child.type in {"list_splat", "parenthesized_list_splat"}:
                 exact = False
-                items.append(self.eval(child.named_children[0]).flat())
+                splatted = self.eval(child.named_children[0])
+                self._escape_inner([splatted])  # ``[*rows]`` shares the inner lists
+                items.append(splatted.flat())
             else:
                 items.append(self.eval(child))
         return Val(container=ListModel(items=items, exact=exact))
@@ -238,3 +236,14 @@ class ExprMixin:
             else:  # ``**other`` or a comprehension: contents unknown
                 model.put(NO_CONST, UNKNOWN)
         return Val(container=model)
+
+
+def _spec_values(flow: ExprMixin, interp: Any) -> list[Val]:
+    spec = interp.child_by_field_name("format_specifier")
+    if spec is None:
+        return []
+    return [
+        flow.eval(c.child_by_field_name("expression"))
+        for c in spec.named_children
+        if c.type == "format_expression" and c.child_by_field_name("expression") is not None
+    ]

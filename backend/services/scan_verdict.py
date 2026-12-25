@@ -30,7 +30,7 @@ async def findings_by_scan_id(db: Any, scan_id: str, query: dict[str, Any]) -> l
     return await findings_of(db, scan or {"id": scan_id}, query)
 
 
-def _policy(scan: dict[str, Any]) -> dict[str, Any]:
+def policy_of(scan: dict[str, Any]) -> dict[str, Any]:
     if not scan.get("profile"):
         return {}
     try:
@@ -42,11 +42,18 @@ def _policy(scan: dict[str, Any]) -> dict[str, Any]:
 
 async def verdict(db: Any, scan: dict[str, Any]) -> dict[str, Any]:
     """Deterministic pass or fail; never influenced by an LLM."""
-    # Also read what a person dismissed (reported as exempted) and what only an
-    # LLM demoted: a model's opinion must not open the gate.
-    considered = {"$or": [CONFIRMED_QUERY, {"triage_status": "false_positive"}, {"review_source": "llm"}]}
-    findings = await findings_of(db, scan, considered)
+    # Also read what a person dismissed (reported as exempted) and what only a
+    # model or a rule's record demoted: neither must open the gate.
+    policy = policy_of(scan)
+    considered: list[dict[str, Any]] = [
+        CONFIRMED_QUERY,
+        {"triage_status": "false_positive"},
+        {"review_source": {"$in": ["llm", "memory"]}},
+    ]
+    if policy.get("fail_on_kev", True):
+        considered.append({"kev": True})  # known exploited counts wherever it was filed
+    findings = await findings_of(db, scan, {"$or": considered})
     if is_pull_request(scan):
         new = [f for f in findings if f.get("pull_request_role") == "new"]
-        return evaluate_gate(scan, new, _policy(scan))
-    return evaluate_gate(scan, findings, _policy(scan), access=await access_changes(db, scan))
+        return evaluate_gate(scan, new, policy)
+    return evaluate_gate(scan, findings, policy, access=await access_changes(db, scan))

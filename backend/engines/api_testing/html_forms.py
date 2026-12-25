@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from html.parser import HTMLParser
 from urllib.parse import parse_qsl, urljoin, urlsplit
 
@@ -12,9 +12,11 @@ CSRF_NAME = re.compile(
     re.IGNORECASE,
 )
 _DELETE = re.compile(r"(?:^|[^a-z])(?:delete|remove|destroy)(?:[^a-z]|$)", re.IGNORECASE)
-_ID_SEGMENT = re.compile(r"^(?:\d+|[0-9a-f]{24}|[0-9a-f]{8}-[0-9a-f-]{27})$", re.IGNORECASE)
+ID_SEGMENT = re.compile(r"^(?:\d+|[0-9a-f]{24}|[0-9a-f]{8}-[0-9a-f-]{27})$", re.IGNORECASE)
 _TEXT_KINDS = frozenset({"text", "textarea", "search"})
 _NOT_SENT = frozenset({"button", "reset", "image"})
+_ROWS = frozenset({"li", "tr", "article"})  # what a page puts one record in
+_LISTS = frozenset({"ul", "ol", "table"})
 
 
 @dataclass(frozen=True)
@@ -37,6 +39,9 @@ class Form:
     fields: tuple[Field, ...]
     label: str = ""  # the words on its buttons
     submits: int = 0  # named submit buttons: with several, which one was meant is unknown
+    # The list item or table row holding it, and that row's words: what the page says about its record.
+    row: int | None = field(default=None, compare=False)
+    row_text: str = field(default="", compare=False)
 
     @property
     def path(self) -> str:
@@ -57,7 +62,7 @@ class Form:
     @property
     def shape(self) -> tuple[str, str, tuple[str, ...]]:
         """The same for two users' copies of one form, whatever record each is about."""
-        path = "/".join("{}" if _ID_SEGMENT.match(s) else s for s in self.path.split("/"))
+        path = "/".join("{}" if ID_SEGMENT.match(s) else s for s in self.path.split("/"))
         query = "&".join(k for k, _ in parse_qsl(urlsplit(self.action).query, keep_blank_values=True))
         names = tuple(
             f.name for f in self.fields if f.kind not in ("checkbox", "radio")
@@ -68,7 +73,7 @@ class Form:
     def record(self) -> tuple[str, ...]:
         """The values that say which record this form changes: ids in the address and hidden fields."""
         url = urlsplit(self.action)
-        segments = [s for s in url.path.split("/") if _ID_SEGMENT.match(s)]
+        segments = [s for s in url.path.split("/") if ID_SEGMENT.match(s)]
         query = [v for _, v in parse_qsl(url.query)]
         hidden = [
             f.value
@@ -91,7 +96,7 @@ class Form:
         return out
 
 
-class _Parser(HTMLParser):
+class PageParser(HTMLParser):
     def __init__(self, page_url: str) -> None:
         super().__init__(convert_charrefs=True)
         self.page_url = page_url
@@ -100,7 +105,9 @@ class _Parser(HTMLParser):
         self._meta: dict[str, str] = {}
         self._link: tuple[str, str] | None = None  # a link the page's script submits as a form
         self._link_text: list[str] = []
-        self._link_forms: list[tuple[str, str, str]] = []
+        self._link_forms: list[tuple[str, str, str, int | None]] = []
+        self._open: list[tuple[str, int | None]] = []  # lists and rows around the current position
+        self.rows: list[list[str]] = []
         self._form: dict | None = None
         self._area: Field | None = None
         self._select: list[tuple[str, bool]] | None = None
@@ -109,6 +116,9 @@ class _Parser(HTMLParser):
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         a = {k: v or "" for k, v in attrs}
+        self._enter(tag)
+        if a.get("value"):
+            self._say(a["value"])
         if tag == "meta" and a.get("name") in ("csrf-param", "csrf-token"):
             self._meta[a["name"]] = a.get("content", "")
         elif tag == "a" and a.get("href"):
@@ -119,6 +129,7 @@ class _Parser(HTMLParser):
         elif tag == "form":
             self._close_form()  # a missing </form> must not merge two forms
             self._form = {
+                "row": self._row(),
                 "method": (a.get("method") or "get").upper(),
                 "fields": [],
                 "label": [],
@@ -127,6 +138,28 @@ class _Parser(HTMLParser):
             }
         elif self._form is not None:
             self._control(tag, a)
+
+    def _enter(self, tag: str) -> None:
+        if tag in _ROWS:
+            if self._open and self._open[-1][0] == tag:  # its end tag was left out
+                self._open.pop()
+            self._open.append((tag, len(self.rows)))
+            self.rows.append([])
+        elif tag in _LISTS:
+            self._open.append((tag, None))
+
+    def _leave(self, tag: str) -> None:
+        if tag in _ROWS | _LISTS and any(name == tag for name, _ in self._open):
+            while self._open.pop()[0] != tag:
+                pass
+
+    def _row(self) -> int | None:
+        return next((row for _, row in reversed(self._open) if row is not None), None)
+
+    def _say(self, words: str) -> None:
+        for _, row in self._open:
+            if row is not None:
+                self.rows[row].append(words)
 
     def _control(self, tag: str, a: dict[str, str]) -> None:
         if tag == "option" and self._select is not None:
@@ -160,6 +193,7 @@ class _Parser(HTMLParser):
             self._form["fields"].append(Field(name, a.get("value", default), kind, _length(a), fixed))
 
     def handle_data(self, data: str) -> None:
+        self._say(data)
         if self._link is not None:
             self._link_text.append(data)
         if self._text is not None:
@@ -172,13 +206,15 @@ class _Parser(HTMLParser):
             (Field(self._meta.get("csrf-param") or "authenticity_token", token, "hidden"),) if token else ()
         )
         return [
-            Form("POST", action, (Field("_method", verb, "hidden"), *csrf), label)
-            for action, verb, label in self._link_forms
+            Form("POST", action, (Field("_method", verb, "hidden"), *csrf), label, row=row)
+            for action, verb, label, row in self._link_forms
         ]
 
     def handle_endtag(self, tag: str) -> None:
+        self._leave(tag)
         if tag == "a" and self._link is not None:
-            self._link_forms.append((*self._link, " ".join("".join(self._link_text).split())))
+            label = " ".join("".join(self._link_text).split())
+            self._link_forms.append((*self._link, label, self._row()))
             self._link = None
         if tag == "form":
             self._close_form()
@@ -203,7 +239,14 @@ class _Parser(HTMLParser):
         if self._form is not None:
             f = self._form
             self.forms.append(
-                Form(f["method"], f["action"], tuple(f["fields"]), " ".join(f["label"]), f["submits"])
+                Form(
+                    f["method"],
+                    f["action"],
+                    tuple(f["fields"]),
+                    " ".join(f["label"]),
+                    f["submits"],
+                    row=f["row"],
+                )
             )
         self._form = self._area = self._select = self._text = None
 
@@ -214,10 +257,13 @@ def _length(a: dict[str, str]) -> int | None:
 
 def parse_page(page_url: str, body: str) -> tuple[list[Form], list[str]]:
     """The POST forms on a page that stay on its own origin, and every link."""
-    parser = _Parser(page_url)
+    parser = PageParser(page_url)
     parser.feed(body)
     parser.close()
     parser._close_form()
     origin = urlsplit(page_url)[:2]
-    forms = [*parser.forms, *parser.link_forms()]
+    forms = [
+        f if f.row is None else replace(f, row_text=" ".join(parser.rows[f.row]))
+        for f in (*parser.forms, *parser.link_forms())
+    ]
     return [f for f in forms if f.method == "POST" and urlsplit(f.action)[:2] == origin], parser.links

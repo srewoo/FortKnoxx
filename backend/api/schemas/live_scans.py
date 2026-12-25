@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
 
 class GuardedDastScanRequest(BaseModel):
+    # ``allow_private`` is accepted from older clients and has no effect: only the repository's flag counts.
     target_url: str | None = None
-    profile: str = "safe"
+    # "passive" and "safe" only watch; "active" lets ZAP attack. Nothing else is accepted.
+    profile: Literal["passive", "safe", "active"] = "safe"
     allow_private: bool = False
     max_crawl_pages: int = Field(default=100, ge=1, le=1000)
     auth_config: dict[str, Any] | None = None
@@ -49,9 +51,13 @@ class ApiScanRequest(BaseModel):
     # A second user: Schemathesis runs once per configured identity.
     secondary_auth_config: dict[str, Any] | None = None
     enable_schemathesis: bool = True
+    # Required when the registered target is a production environment.
+    authorization_id: str | None = None
 
 
 class ReconScanRequest(BaseModel):
     target_url: str | None = None
     templates: list[str] | None = None
     allow_private: bool = False
+    # Required when the registered target is a production environment.
+    authorization_id: str | None = None

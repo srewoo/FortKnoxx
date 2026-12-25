@@ -18,7 +18,7 @@ import subprocess
 from typing import Dict, List
 
 from scanners.problems import json_of, scan_problem
-from utils.scanner_env import scanner_env
+from utils import scanner_proc
 
 logger = logging.getLogger(__name__)
 
@@ -103,12 +103,12 @@ class RadonScanner:
             ]
 
             result = await asyncio.to_thread(
-                subprocess.run,
+                scanner_proc.run,
                 cmd,
                 capture_output=True,
                 text=True,
                 timeout=300,
-                env=scanner_env()
+                needs_network=False, checkout=repo_path
             )
 
             return self._parse_cc_results(json_of(result, "Radon CC") or {}, repo_path)
@@ -134,12 +134,12 @@ class RadonScanner:
             ]
 
             result = await asyncio.to_thread(
-                subprocess.run,
+                scanner_proc.run,
                 cmd,
                 capture_output=True,
                 text=True,
                 timeout=300,
-                env=scanner_env()
+                needs_network=False, checkout=repo_path
             )
 
             return self._parse_mi_results(json_of(result, "Radon MI") or {}, repo_path)
@@ -164,12 +164,12 @@ class RadonScanner:
             ]
 
             result = await asyncio.to_thread(
-                subprocess.run,
+                scanner_proc.run,
                 cmd,
                 capture_output=True,
                 text=True,
                 timeout=300,
-                env=scanner_env()
+                needs_network=False, checkout=repo_path
             )
 
             if result.stdout:

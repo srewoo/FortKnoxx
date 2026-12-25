@@ -39,7 +39,7 @@ def repo_client_factory(repo: dict[str, Any]) -> httpx.AsyncClient:
     if not (urlparse(str(target)).hostname or ""):
         raise HTTPException(status.HTTP_409_CONFLICT, "Repository has no registered target URL")
     return scan_http_client(f"retest-{uuid.uuid4().hex[:12]}", str(target),
-                            allow_private=bool(repo.get("allow_private")))
+                            allow_private=bool(repo.get("allow_private_dast")))
 
 
 @router.post("/repositories/{repo_id}/retest")

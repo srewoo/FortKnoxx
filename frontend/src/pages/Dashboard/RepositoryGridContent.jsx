@@ -1,4 +1,5 @@
 import { Badge } from "@/components/ui/badge";
+import { scoreTone } from "@/lib/score";
 import { Button } from "@/components/ui/button";
 import { CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
@@ -41,24 +42,11 @@ export default function RepositoryGridContent({ deleteRepository, getSeverityCol
         <div className="space-y-3">
           {/* Security Score Display */}
           {repo.security_score !== null && repo.security_score !== undefined ? (
-            <div className="flex items-center justify-between p-3 rounded-lg" style={{
-              backgroundColor: repo.security_score >= 90 ? 'rgba(34, 197, 94, 0.1)' :
-                repo.security_score >= 70 ? 'rgba(245, 158, 11, 0.1)' :
-                  'rgba(239, 68, 68, 0.1)'
-            }}>
+            <div className={`flex items-center justify-between p-3 rounded-lg ${scoreTone(repo.security_score).wash}`}>
               <span className="text-sm font-medium">Security Score</span>
-              <div className="flex items-center gap-2">
-                <span className={`text-2xl font-bold ${repo.security_score >= 90 ? 'text-green-500' :
-                  repo.security_score >= 70 ? 'text-amber-500' :
-                    'text-red-500'
-                  }`}>
-                  {repo.security_score}
-                </span>
-                <div className={`w-3 h-3 rounded-full ${repo.security_score >= 90 ? 'bg-green-500' :
-                  repo.security_score >= 70 ? 'bg-amber-500' :
-                    'bg-red-500'
-                  }`} />
-              </div>
+              <span className={`text-2xl font-bold tabular-nums ${scoreTone(repo.security_score).text}`}>
+                {repo.security_score}
+              </span>
             </div>
           ) : (
             <div className="flex items-center justify-between p-3 rounded-lg bg-muted/50">

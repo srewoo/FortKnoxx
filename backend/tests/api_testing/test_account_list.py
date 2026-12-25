@@ -17,6 +17,8 @@ ACCOUNTS = [
 def _app(*, everyone: bool, anonymous: bool = False, fields=("id", "email", "role", "lastLogin")):
     def handle(request: httpx.Request) -> httpx.Response:
         who = request.headers.get("Authorization", "")
+        if request.url.path == "/api/me":  # what shows the test users are signed in
+            return httpx.Response(200 if who else 401, json={})
         if request.url.path != "/api/users" or (not who and not anonymous):
             return httpx.Response(401 if not who else 404, json={})
         rows = ACCOUNTS if everyone else [a for a in ACCOUNTS if a["email"].startswith(who[-1])]

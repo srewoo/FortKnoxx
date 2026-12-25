@@ -24,7 +24,7 @@ dependencies = [
 fortknoxx-oob = "fortknoxx_oob.__main__:main"
 
 [project.optional-dependencies]
-dev = ["pytest>=7.4", "httpx==0.28.1", "ruff>=0.7"]
+dev = ["pytest>=7.4", "httpx==0.28.1", "ruff>=0.7", "dnspython==2.7.0"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/fortknoxx_oob"]

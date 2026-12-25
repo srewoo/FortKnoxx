@@ -25,10 +25,14 @@ from collections.abc import Callable, Iterable
 from typing import Any
 from urllib.parse import urlparse
 
+from services.unreadable import unreadable_result
+
 logger = logging.getLogger(__name__)
 
 
-def safe_findings(findings: Iterable[Any], scanner_name: str) -> Iterable[dict]:
+def safe_findings(
+    findings: Iterable[Any], scanner_name: str, skipped: list[dict] | None = None
+) -> Iterable[dict]:
     """Yield only dict-shaped findings from a scanner output list.
 
     Non-dict entries (strings, None, lists) are logged once and
@@ -46,6 +50,8 @@ def safe_findings(findings: Iterable[Any], scanner_name: str) -> Iterable[dict]:
                 scanner_name,
                 type(finding).__name__,
             )
+            if skipped is not None:
+                skipped.append(unreadable_result(scanner_name, finding, TypeError()))
 
 
 def process_findings(

@@ -11,6 +11,7 @@ from api.schemas import Vulnerability
 from scanners import osv_scanner
 from services.finding_shape import complete_finding
 from services.scan_aggregator import ScanAggregator
+from utils import scanner_proc
 
 KUBE = {
     "id": "CIS-1.2.3",
@@ -52,7 +53,7 @@ async def test_osv_finding(tmp_path, monkeypatch):
 
         return SimpleNamespace(communicate=communicate)
 
-    monkeypatch.setattr(osv_scanner.asyncio, "create_subprocess_exec", run)
+    monkeypatch.setattr(scanner_proc, "create_subprocess_exec", run)
     scanner = osv_scanner.OSVScanner()
     scanner.binary = "osv-scanner"
     found = (await scanner.scan(str(tmp_path)))[0]

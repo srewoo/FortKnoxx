@@ -29,7 +29,7 @@ class Interaction:
     body: str
     body_sha256: str
     body_truncated: bool
-    via: str  # "path" | "host"
+    via: str  # "path" | "host" | "dns"
 
 
 class SessionRequest(BaseModel):
@@ -41,6 +41,7 @@ class SessionResponse(BaseModel):
     session_id: str
     secret: str
     expires_at: float
+    warnings: list[str] = Field(default_factory=list)
 
 
 class PayloadResponse(BaseModel):
@@ -65,3 +66,4 @@ class InteractionOut(BaseModel):
 
 class InteractionsResponse(BaseModel):
     interactions: list[InteractionOut]
+    dropped: int = 0  # rate-limited callbacks: seen but not recorded

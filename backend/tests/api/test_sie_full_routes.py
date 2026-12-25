@@ -9,6 +9,7 @@ from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
 
 from api import deps
+from api.routes import live_scans as live_scan_routes
 from api.routes import runners as runner_routes
 from api.routes import scan_start as scan_start_routes
 from api.routes import scans as scan_routes
@@ -48,6 +49,7 @@ def sie_client(sie_db):
     api_router = APIRouter(prefix="/api")
     api_router.include_router(scan_start_routes.router)
     api_router.include_router(scan_routes.router)
+    api_router.include_router(live_scan_routes.router)
     api_router.include_router(webhook_routes.router)
     api_router.include_router(runner_routes.router)
     app.include_router(api_router)
@@ -110,6 +112,11 @@ def test_webhook_crud_blocks_ssrf(sie_client, monkeypatch):
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
 
     monkeypatch.setattr("services.target_guard.socket.getaddrinfo", _public_dns)
+    # A signing secret is stored sealed, which needs a key that outlives the process.
+    from secrets_vault.encryption import EncryptionService
+    from services.stored_secrets import seal
+
+    monkeypatch.setattr(seal, "__defaults__", (EncryptionService(EncryptionService.generate_key()),))
     assert sie_client.post("/api/webhooks", json={"url": "http://169.254.169.254/hook"}).status_code == 400
     create = sie_client.post("/api/webhooks", json={"url": "https://hooks.example.com/sie", "secret": "s1"})
     assert create.status_code == 200

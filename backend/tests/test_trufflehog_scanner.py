@@ -10,6 +10,7 @@ import pytest
 from engines.triage.secret_tier import grade_secrets
 from scanners import trufflehog_scanner
 from scanners.trufflehog_scanner import TruffleHogScanner
+from utils import scanner_proc
 
 SECRET = "q7Zp9Lk2" + "Vx4Rt8Wm1Nc"
 
@@ -38,7 +39,7 @@ def scan(tmp_path, monkeypatch):
                 raise error
             return subprocess.CompletedProcess(cmd, code, stdout, "boom")
 
-        monkeypatch.setattr(trufflehog_scanner.subprocess, "run", fake)
+        monkeypatch.setattr(scanner_proc, "run", fake)
         scanner = TruffleHogScanner()
         scanner.trufflehog_path = "trufflehog"
         return await scanner.scan(str(tmp_path))

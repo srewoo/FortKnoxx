@@ -12,11 +12,13 @@ import json
 import logging
 import os
 import re
+import subprocess
 from pathlib import Path
 from typing import Any
 
+from engines.semgrep_policy import report_skipped, run_marked
 from scanners.problems import scan_problem
-from utils.scanner_env import scanner_env
+from utils import scanner_proc
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +85,9 @@ def missing_packs(errors: list[dict[str, Any]]) -> set[str]:
 
 
 def _has_invalid_rule(errors: list[dict[str, Any]]) -> bool:
-    return any(e.get("type") in {"InvalidRuleSchemaError", "RuleParseError", "InvalidPatternError"}
+    broken = {"InvalidRuleSchemaError", "RuleParseError", "InvalidPatternError"}
+    # Semgrep gives some errors a list as their type, e.g. ["PartialParsing", [...]].
+    return any((isinstance(e.get("type"), str) and e["type"] in broken)
                or "Invalid YAML" in str(e.get("message", "")) for e in errors)
 
 
@@ -99,7 +103,8 @@ def parse_semgrep_output(returncode: int, stdout: str, stderr: str = "") -> tupl
     try:
         data = json.loads(stdout)
     except json.JSONDecodeError:
-        scan_problem("Semgrep produced non-JSON output (rc=%s): %s", returncode, (stderr or stdout)[:400])
+        shown = (stderr or stdout)[:400] or "no output"
+        scan_problem("Semgrep produced non-JSON output (rc=%s): %s", returncode, shown)
         return [], [{"type": "NonJsonOutput", "message": (stderr or "")[:500]}]
     results = data.get("results", []) or []
     errors = data.get("errors", []) or []
@@ -127,6 +132,82 @@ def _report_unchecked_files(errors: list[dict]) -> None:
         scan_problem("Semgrep gave up on %d files, e.g. %s", len(gave_up), min(gave_up))
 
 
+# After the registry packs timed out: what the local rules get, inside the scanner's own time limit.
+LOCAL_RETRY_S = 600
+
+
+def _invoke(
+    semgrep_bin: str, target: str, configs: list[str], timeout: int, extra_args: tuple[str, ...]
+) -> scanner_proc.ScannerResult:
+    env = {"PATH": os.path.dirname(semgrep_bin) + os.pathsep + os.environ.get("PATH", "")}
+    env["SEMGREP_SEND_METRICS"] = os.environ.get("SEMGREP_SEND_METRICS", "off")
+    local = [cfg for cfg in configs if os.path.exists(cfg)]
+    cmd = [semgrep_bin, "--json", "--metrics=off", *extra_args]
+    for cfg in configs:
+        cmd.extend(["--config", cfg])
+    return run_marked(
+        cmd, target, timeout=timeout, extra_env=env,
+        needs_network=len(local) < len(configs), readable=local,
+    )  # fmt: skip
+
+
+def _has_report(stdout: str) -> bool:
+    try:
+        json.loads(stdout)
+    except json.JSONDecodeError:
+        return False
+    return True
+
+
+def _named_in_errors(configs: list[str], errors: list[dict]) -> set[str]:
+    """Rule files or folders of this machine that Semgrep says it could not read."""
+    text = " ".join(
+        str(part)
+        for e in errors
+        if not e.get("path")
+        for part in (e.get("message"), *(span.get("file") for span in e.get("spans") or []))
+    )
+    return {c for c in configs if re.search(re.escape(c) + rf"(?=$|[\s:{re.escape(os.sep)}])", text)}
+
+
+def _without(configs: list[str], gone: set[str]) -> list[str] | None:
+    scan_problem("Semgrep ran without rules it could not load: %s", ", ".join(sorted(gone)))
+    return [c for c in configs if c not in gone] or None
+
+
+def _usable_configs(proc: Any, configs: list[str], errors: list[dict]) -> list[str] | None:
+    """What to retry with after a run without results, or None when retrying cannot help.
+
+    Whatever is left out is reported: a scan that ran fewer rules is not a clean one.
+    """
+    local = [c for c in configs if os.path.exists(c)]
+    from_registry = len(local) < len(configs)
+    # A registry that cannot be reached ends Semgrep with no report at all, local rules included.
+    if local and from_registry and not _has_report(proc.stdout):
+        scan_problem(
+            "Semgrep could not run the registry rule packs (exit code %s), most likely because "
+            "they could not be downloaded; only the local rules ran",
+            proc.returncode,
+        )
+        return local
+    # A renamed pack, or a broken rule file here: leave out just that one.
+    if gone := missing_packs(errors) or _named_in_errors(local, errors):
+        return _without(configs, gone)
+    unusable = proc.returncode not in (0, 1) and any(not e.get("path") for e in errors)
+    # A proxy's block page or a mirror's junk is a "rule pack" Semgrep cannot read. It can look
+    # like an invalid rule, so our own rules are tried alone before any of them is blamed.
+    if unusable and local and from_registry:
+        scan_problem(
+            "Semgrep could not use the registry rule packs (exit code %s): %s; only the local rules ran",
+            proc.returncode,
+            str(errors[0].get("message") or errors[0].get("long_msg"))[:200],
+        )
+        return local
+    if _has_invalid_rule(errors) and str(CUSTOM_RULES_DIR) in configs:
+        return _without(configs, {str(CUSTOM_RULES_DIR)})  # a broken rule must not kill all of SAST
+    return None
+
+
 def run_semgrep(
     semgrep_bin: str,
     target: str,
@@ -134,34 +215,45 @@ def run_semgrep(
     configs: list[str] | None = None,
     timeout: int = 900,
     extra_args: tuple[str, ...] = (),
+    oversized_is_a_gap: bool = True,
+    processes: list | None = None,
 ) -> tuple[list[dict], list[dict]]:
-    """Run Semgrep with the FortKnoxx rule set; survive a removed registry pack.
+    """Run Semgrep with the FortKnoxx rule set; survive rules that cannot be loaded.
 
-    One 404'd pack makes Semgrep abort the entire run (rc 7, zero results).
-    We drop the missing pack(s), log loudly so the config gets fixed, and
-    retry once — losing one pack beats losing all of SAST.
+    One 404'd pack makes Semgrep abort the entire run (rc 7, zero results), and
+    an unreachable registry does too. Losing some rules beats losing all of SAST.
+    ``processes`` receives each finished run, for callers that must judge its exit code.
     """
-    import subprocess
-
     configs = list(configs or semgrep_configs())
-    env = {**scanner_env(), "PATH": os.path.dirname(semgrep_bin) + os.pathsep + os.environ.get("PATH", "")}
-    env.setdefault("SEMGREP_SEND_METRICS", "off")
     results: list[dict] = []
     errors: list[dict] = []
-    for _attempt in range(2):
-        cmd = [semgrep_bin, "--json", "--quiet", "--metrics=off", *extra_args]
-        for cfg in configs:
-            cmd.extend(["--config", cfg])
-        cmd.append(target)
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
-        results, errors = parse_semgrep_output(proc.returncode, proc.stdout, proc.stderr)
-        if results:
+    stdout = ""
+    for _attempt in range(3):  # registry unreachable, then a broken local rule
+        local = [c for c in configs if os.path.exists(c)]
+        try:
+            proc = _invoke(semgrep_bin, target, configs, timeout, extra_args)
+        except subprocess.TimeoutExpired:
+            if not local or len(local) == len(configs):
+                raise  # nothing smaller to fall back to
+            # An unreachable registry is retried pack after pack until the time is up.
+            scan_problem(
+                "Semgrep did not finish within %d seconds with the registry rule packs, most likely "
+                "because they could not be downloaded; only the local rules ran",
+                timeout,
+            )
+            configs, timeout = local, min(timeout, LOCAL_RETRY_S)
+            continue
+        if processes is not None:
+            processes.append(proc)
+        stdout = proc.stdout
+        errors = []
+        if _has_report(proc.stdout):
+            results, errors = parse_semgrep_output(proc.returncode, proc.stdout, proc.stderr)
+        retry = None if results else _usable_configs(proc, configs, errors)
+        if retry is None:
+            if not _has_report(proc.stdout):
+                results, errors = parse_semgrep_output(proc.returncode, proc.stdout, proc.stderr)
             break
-        gone = missing_packs(errors)
-        if not gone and _has_invalid_rule(errors) and str(CUSTOM_RULES_DIR) in configs:
-            gone = {str(CUSTOM_RULES_DIR)}  # a broken local rule must not kill all of SAST
-        if not gone:
-            break
-        logger.error("Semgrep config(s) unusable, retrying without: %s", sorted(gone))
-        configs = [c for c in configs if c not in gone]
+        configs = retry
+    report_skipped(stdout, oversized_is_a_gap)
     return results, errors

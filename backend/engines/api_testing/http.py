@@ -130,3 +130,13 @@ def add_observer(client: httpx.AsyncClient, observer: ResponseObserver) -> bool:
         transport.observers.append(observer)
         return True
     return False
+
+
+def policy_of(client: httpx.AsyncClient | None) -> EgressPolicy | None:
+    """The egress policy behind a guarded client; ``None`` for any other client.
+
+    Lets a scan's stop control reach the kill switch of the client it was handed,
+    without the orchestrator having to carry the policy object around.
+    """
+    transport = getattr(client, "_transport", None)
+    return transport.policy if isinstance(transport, GuardedTransport) else None

@@ -1,16 +1,1 @@
-"""
-Attack Payload Library
-Comprehensive payload collection inspired by PayloadsAllTheThings
-"""
-
-from .payload_generator import (
-    PayloadCategory,
-    PayloadGenerator,
-    PayloadLibrary
-)
-
-__all__ = [
-    'PayloadCategory',
-    'PayloadGenerator',
-    'PayloadLibrary'
-]
+"""Technology detection for live scans (``contextual_selector``)."""

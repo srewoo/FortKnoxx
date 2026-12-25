@@ -17,7 +17,9 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
-APPROVABLE_ACTIONS = frozenset({"verify", "dast", "accept_risk"})
+# "pentest": an agent-driven live run; such an approval starts one run and is then used up.
+# "dast" alone lets a production scan read; changing data and sending attack traffic are named separately.
+APPROVABLE_ACTIONS = frozenset({"verify", "dast", "dast_write", "dast_active", "accept_risk", "pentest"})
 Environment = Literal["development", "staging", "production"]
 MAX_TTL_HOURS = 24 * 7
 
@@ -60,6 +62,7 @@ def build_approval(
         "expires_at": (now + timedelta(hours=ttl_hours)).isoformat(),
         "revoked_at": None,
         "revoked_by": None,
+        "used_by_scan": None,
     }
 
 

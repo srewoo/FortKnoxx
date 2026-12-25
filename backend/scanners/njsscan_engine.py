@@ -11,13 +11,14 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import subprocess
 import tempfile
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from utils.scanner_env import scanner_env
+from engines.semgrep_policy import report_skipped, run_marked
+from scanners.inline_suppression import suppression_fields
+from utils import scanner_proc
 
 _ABOUT = """
 import json
@@ -46,7 +47,7 @@ def about(njsscan: str) -> dict[str, Any]:
         if not shebang.startswith("#!"):
             raise RuntimeError("njsscan is not a Python script; cannot find its rules")
         cmd = [*shebang[2:].split(), "-c", _ABOUT]
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=60, env=scanner_env())  # noqa: S603
+    result = scanner_proc.run(cmd, capture_output=True, text=True, timeout=60, needs_network=False)
     if result.returncode != 0:
         raise RuntimeError(f"njsscan's rules could not be read: {result.stderr[-300:]}")
     return json.loads(result.stdout)
@@ -83,14 +84,15 @@ def group_by_rule(results: list[dict[str, Any]], info: dict[str, Any]) -> dict[s
             },
         )
         text = _matched_lines(result["path"], start, end)
-        rule["files"].append({"file_path": result["path"], "match_lines": [start, end], "match_string": text})
+        entry = {"file_path": result["path"], "match_lines": [start, end], "match_string": text}
+        rule["files"].append({**entry, **suppression_fields(result)})
     return rules
 
 
 def scan_code(semgrep: str, repo_path: str, info: dict[str, Any], timeout: int) -> dict[str, Any]:
-    cmd = [semgrep, "scan", "--metrics=off", "--disable-version-check", "--quiet", "--no-rewrite-rule-ids"]
-    cmd += ["--json", "--config", info["rules"], repo_path]
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=scanner_env())  # noqa: S603
+    cmd = [semgrep, "scan", "--metrics=off", "--disable-version-check", "--no-rewrite-rule-ids"]
+    cmd += ["--json", "--config", info["rules"]]
+    result = run_marked(cmd, repo_path, timeout=timeout, needs_network=False, readable=[info["rules"]])
     try:
         report = json.loads(result.stdout)
     except json.JSONDecodeError as exc:
@@ -99,6 +101,7 @@ def scan_code(semgrep: str, repo_path: str, info: dict[str, Any], timeout: int) 
         raise RuntimeError(
             f"njsscan rules failed (rc {result.returncode}): {str(report.get('errors'))[:300]}"
         )
+    report_skipped(result.stdout)
     return group_by_rule(report.get("results") or [], info)
 
 
@@ -124,9 +127,10 @@ def scan_templates(njsscan: str, repo_path: str, info: dict[str, Any], timeout: 
         work = os.path.realpath(work)
         if not _copy_templates(repo_path, work, set(info["templates"])):
             return {}
-        result = subprocess.run(
-            [njsscan, "--json", work], capture_output=True, text=True, timeout=timeout, env=scanner_env()
-        )  # noqa: S603
+        result = scanner_proc.run(
+            [njsscan, "--json", work], capture_output=True, text=True, timeout=timeout,
+            needs_network=False, checkout=work,
+        )  # fmt: skip
         if not result.stdout:
             if result.returncode not in (0, 1):
                 raise RuntimeError(f"njsscan exited {result.returncode}: {result.stderr[-300:]}")

@@ -33,12 +33,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from engines.api_testing.credential_store import SECRET_FIELDS
 from engines.api_testing.identities import IdentitySession
 from engines.api_testing.proof import ProofTest
+from engines.api_testing.proofs_owner import forged_owner_proof
 from engines.api_testing.proofs_read import cross_user_read_proof, unauthenticated_read_proof
-from engines.api_testing.proofs_write import (
-    cross_user_delete_proof,
-    cross_user_update_proof,
-    forged_owner_proof,
-)
+from engines.api_testing.proofs_write import UPDATE_METHODS, cross_user_delete_proof, cross_user_update_proof
 from engines.specialized.multi_role_probe import _owner_of
 
 _SECRETISH = re.compile(r"token|password|secret|authorization|cookie|api[_-]?key", re.IGNORECASE)
@@ -115,6 +112,15 @@ def build_retest(record: RetestRecord, sessions: Sessions) -> ProofTest:
         raise RetestError(f"retest record is missing {exc.args[0]!r}") from exc
 
 
+def build_retests(record: RetestRecord, sessions: Sessions) -> list[ProofTest]:
+    """One test per method the finding covers: it is fixed only when all of them pass."""
+    methods = record.params.get("methods") or []
+    if not methods:
+        return [build_retest(record, sessions)]
+    return [build_retest(record.model_copy(update={"params": {**record.params, "method": m}}), sessions)
+            for m in methods]
+
+
 def _roles(record: RetestRecord, sessions: Sessions, *names: str) -> list[IdentitySession]:
     try:
         return [sessions[n] for n in names]
@@ -144,6 +150,8 @@ def _write(proof: Callable[..., ProofTest]) -> Builder:
         p, extra = record.params, {}
         if proof is forged_owner_proof:
             extra["owner_id"] = str(p["owner_id"])
+        if proof is cross_user_update_proof:
+            extra["method"] = p.get("method", "PUT")
         return proof(p["collection_url"], owner=owner, attacker=attacker, test_id=record.test_id,
                      template=p.get("template"), **extra)
     return build
@@ -194,16 +202,30 @@ def _from_chain(finding: Mapping[str, Any], kind: str) -> dict[str, Any]:
         item = kind in ("bola_update", "bola_delete")
         path = parsed.path.rsplit("/", 1)[0] if item else parsed.path
         params["collection_url"] = f"{parsed.scheme}://{parsed.netloc}{path}"
+        if kind == "bola_update" and attack.get("method") in UPDATE_METHODS:
+            params["method"] = attack["method"]
         if kind == "forged_owner":
             read_back = next((s for s in chain if s.get("label") == "read_back"), None)
             owner_id = _owner_of(str((read_back or {}).get("body_excerpt") or ""))
             if owner_id is None:
                 raise RetestError("owner id not recoverable from evidence; store retest_params")
             params["owner_id"] = owner_id
+            # The attacker makes the first record too: the named owner is who read it back, and only
+            # with that user's session can the retest show the new record and delete it.
+            identities["owner"] = str(read_back.get("identity"))
     return {"params": params, "identities": identities}
 
 
 def retest_record_from_finding(finding: Mapping[str, Any]) -> RetestRecord:
+    """The record, with every method of a finding that stands for more than one."""
+    record = _record_from_finding(finding)
+    methods = [m for m in finding.get("methods") or [] if m in UPDATE_METHODS]
+    if record.kind == "bola_update" and methods:
+        record.params["methods"] = methods
+    return record
+
+
+def _record_from_finding(finding: Mapping[str, Any]) -> RetestRecord:
     """Derive the retest record: stored ``retest`` > ``retest_params`` > probe ``replay`` > evidence chain."""
     test_id = str(finding.get("test_id") or finding.get("rule_id") or "")
     chain = list((finding.get("evidence_bundle") or {}).get("chain") or [])
@@ -216,7 +238,7 @@ def retest_record_from_finding(finding: Mapping[str, Any]) -> RetestRecord:
     replay = finding.get("replay")
     if isinstance(replay, dict) and replay.get("kind"):
         attacker = replay.get("attacker", "secondary")
-        keys = ("url", "collection_url", "owner_id", "attacker_id", "base_url", "template")
+        keys = ("url", "collection_url", "method", "owner_id", "attacker_id", "base_url", "template")
         ident = {"owner": "primary" if attacker == "secondary" else "secondary", "attacker": attacker}
         if replay["kind"] == "unauth_read":
             ident = {"owner": "primary"}

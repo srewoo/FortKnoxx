@@ -1,21 +1,15 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Activity } from "lucide-react";
+import { hasScore, SCORE_LABEL, scoreTone } from "@/lib/score";
 
-const grade = (score) => {
-  if (score >= 70) return { color: "text-green-500", label: "✓ Good" };
-  if (score >= 40) return { color: "text-yellow-500", label: "⚠ Fair" };
-  return { color: "text-red-500", label: "✗ Poor" };
-};
-
-/** 0 is a real (bad) score; only a missing one is unknown. */
-function ScoreTile({ name, score, testId, unknownLabel = "Not available" }) {
-  const known = typeof score === "number";
-  const { color, label } = known ? grade(score) : { color: "text-muted-foreground", label: unknownLabel };
+/** 0 is a real score; only a missing one is unknown. The words never grade it: the gate does that. */
+function ScoreTile({ name, score, testId, unknownLabel = "Not recorded" }) {
+  const known = hasScore(score);
   return (
     <div className="text-center p-3 bg-muted/50 rounded-lg">
       <div className="text-xs text-muted-foreground mb-1 font-medium">{name}</div>
-      <div className={`text-2xl font-bold ${color}`} data-testid={testId}>{known ? score : "–"}</div>
-      <div className="text-xs text-muted-foreground mt-1">{label}</div>
+      <div className={`text-2xl font-bold tabular-nums ${scoreTone(score).text}`} data-testid={testId}>{known ? score : "–"}</div>
+      <div className="text-xs text-muted-foreground mt-1">{known ? SCORE_LABEL : unknownLabel}</div>
     </div>
   );
 }
@@ -27,13 +21,13 @@ export default function HealthScoresCard({ complianceIssues = [], scan }) {
     complianceIssues.length > 0 &&
     (scan?.compliance_score == null || complianceIssues.every((i) => i.license_risk === "unknown" && !i.packages));
   return (
-    <Card className="border-2">
-      <CardHeader className="pb-3 bg-gradient-to-br from-blue-500/10 to-indigo-500/10 rounded-t-lg">
+    <Card>
+      <CardHeader className="pb-3 border-b border-border">
         <CardTitle className="flex items-center gap-2 text-lg">
           <Activity className="h-5 w-5 text-blue-600 dark:text-blue-400" />
           Health Scores
         </CardTitle>
-        <CardDescription>Overall health metrics (0-100, higher is better)</CardDescription>
+        <CardDescription>Scores from 0 to 100, higher is better. The release gate decides pass or fail, not these.</CardDescription>
       </CardHeader>
       <CardContent className="pt-4">
         <div className="grid grid-cols-3 gap-4">

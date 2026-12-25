@@ -10,6 +10,8 @@ import httpx
 from engines.api_testing.context import ContextEngine, param_values
 from engines.api_testing.html_forms import Form, parse_page
 from engines.api_testing.identities import Exchange, IdentitySession
+from engines.api_testing.login_state import SessionUnavailable
+from engines.api_testing.object_ids import safe_segment
 from engines.api_testing.safe_get import is_safe_to_open
 
 MAX_PAGES = 60
@@ -27,7 +29,7 @@ async def open_page(session: IdentitySession, template: str, url: str) -> tuple[
     """The page and its links; None when it isn't an HTML page this user may open."""
     try:
         resp = await session.send(Exchange("GET", url))
-    except httpx.HTTPError:
+    except (httpx.HTTPError, SessionUnavailable):
         return None, []
     if resp.status_code != 200 or "html" not in resp.headers.get("content-type", "").lower():
         return None, []
@@ -44,14 +46,14 @@ async def collect_pages(
     flat, keyed = [t for t in gets if "{" not in t], [t for t in gets if "{" in t]
     pages: list[Page] = []
     linked: dict[str, None] = {}
-    for template in flat[:MAX_PAGES]:
+    for template in engine.capped("pages to look for forms on", flat, MAX_PAGES):
         page, links = await open_page(session, template, urljoin(base, template.lstrip("/")))
         linked.update(dict.fromkeys(links))
         if page:
             pages.append(page)
     if not pages and not keyed:
         return []
-    own = sorted(engine.self_values.get(name, ()))[:1]
+    own = sorted(v for v in engine.self_values.get(name, ()) if safe_segment(v))[:1]
     for template in keyed[: MAX_PAGES - len(flat[:MAX_PAGES])]:
         urls = [
             u

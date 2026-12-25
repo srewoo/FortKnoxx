@@ -49,6 +49,12 @@ def normalize_severity(severity_value: Any, default: str = "medium") -> str:
     return default
 
 
+def semgrep_severity(value: Any) -> str:
+    """Semgrep's ``ERROR`` is its highest level for a rule; left as it is, it would be stored as medium."""
+    severity = normalize_severity(value)
+    return "high" if severity == "error" else severity
+
+
 def map_to_owasp(category: str, title: str, description: str) -> str:
     """Map a finding to its OWASP Top 10 (2021) bucket.
 

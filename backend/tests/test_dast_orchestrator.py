@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import socket
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
@@ -101,7 +102,8 @@ async def test_dast_orchestrator_passes_auth_zap_and_schemathesis(monkeypatch):
         return httpx.Response(200, text="ok")
 
     class _FakeZap:
-        async def scan_target(self, target_url, scan_type="baseline", api_spec_path=None, auth_config=None, seed_urls=None, seed_requests=None, enable_dom_xss=False, enable_beta_rules=False):
+        async def scan_target(self, target_url, scan_type="baseline", api_spec_path=None, auth_config=None, seed_urls=None, seed_requests=None, enable_dom_xss=False, enable_beta_rules=False, may_write=True):
+            assert may_write is True
             assert auth_config["bearer_token"] == "tok-xyz"
             assert api_spec_path == "https://staging.example.com/openapi.json"
             return [{"title": "ZAP Finding", "severity": "medium", "detected_by": "ZAP"}]
@@ -119,6 +121,11 @@ async def test_dast_orchestrator_passes_auth_zap_and_schemathesis(monkeypatch):
 
     db = SimpleNamespace(scans=_MemCol(), vulnerabilities=_MemCol(), webhooks=_MemCol(), repositories=_MemCol())
     db.scans.docs.append({"id": "scan-auth", "repo_id": "repo-1", "status": "queued"})
+    # ZAP imports a description only from a staging target whose control is proven (ADR-021).
+    proof = {"host": "staging.example.com", "verified_at": datetime.now(UTC).isoformat()}
+    db.repositories.docs.append(
+        {"id": "repo-1", "target_url": "https://staging.example.com", "target_environment": "staging",
+         "target_verification": proof})  # fmt: skip
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         res = await run_dast_scan(
@@ -163,7 +170,7 @@ async def test_concurrent_crawler_dedups_parameterized_urls_and_scales():
 
 
 def test_csrf_hint_only_for_post_forms_without_token():
-    from services.dast_orchestrator import _post_form_without_csrf_token as f
+    from services.dast_discovery import _post_form_without_csrf_token as f
 
     assert f('<form method="post" action="/profile"><input name="firstName"></form>')
     assert not f('<form method="get" role="search"><input name="q"></form>')
@@ -215,7 +222,7 @@ async def test_run_dast_scan_invokes_nosql_jwt_and_write_probes(monkeypatch):
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         await run_dast_scan(
             db, scan_id="s-probes", repo_id="r1", target_url="https://staging.example.com",
-            auth_config={"bearer_token": "a"}, secondary_auth_config={"bearer_token": "b"},
+            auth_config={"bearer_token": "a.b.c"}, secondary_auth_config={"bearer_token": "b"},
             enable_nosql=True, enable_jwt_tampering=True, enable_write_access=True,
             http_client=client)
     assert called == {"nosql": True, "jwt": True, "write": True}
@@ -224,7 +231,7 @@ async def test_run_dast_scan_invokes_nosql_jwt_and_write_probes(monkeypatch):
 
 
 def test_get_form_endpoints_builds_param_urls_and_skips_post_forms():
-    from services.dast_orchestrator import _get_form_endpoints
+    from services.dast_discovery import _get_form_endpoints
 
     html = ('<form action="/allocations/2" method="get"><input name="threshold"></form>'
             '<form action="/profile" method="post"><input name="firstName"></form>')
@@ -260,3 +267,32 @@ async def test_graphql_proof_suite_is_experimental(monkeypatch, flag, runs):
         await run_dast_scan(db, scan_id="g1", repo_id="r", target_url="https://staging.example.com",
                             auth_config={"bearer_token": "t"}, http_client=client)
     assert bool(called) is runs
+
+
+@pytest.mark.asyncio
+async def test_graphql_access_tests_that_did_not_run_are_not_reported_as_completed(monkeypatch):
+    import services.dast_orchestrator as orch
+
+    monkeypatch.setenv("FORTKNOXX_EXPERIMENTAL", "graphql_checks")
+    monkeypatch.setattr("services.target_guard.socket.getaddrinfo",
+                        lambda *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", a[1]))])
+
+    async def suite(*args, report=None, **kwargs):
+        report.update(status="not_run", reason="Some test users were not signed in.", warnings=["ann: no"])
+        return []
+
+    monkeypatch.setattr(orch, "run_graphql_suite", suite)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/graphql":
+            return httpx.Response(200, json={"data": {"__typename": "Query"}})
+        return httpx.Response(200, text="<html>app</html>")
+
+    db = SimpleNamespace(scans=_MemCol(), vulnerabilities=_MemCol(), webhooks=_MemCol(), repositories=_MemCol())
+    db.scans.docs.append({"id": "g2", "repo_id": "r", "status": "queued"})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        result = await run_dast_scan(db, scan_id="g2", repo_id="r", target_url="https://staging.example.com",
+                                     auth_config={"bearer_token": "t"}, http_client=client)
+    assert result["status"] == "partial"
+    run = next(r for r in result["coverage_ledger"]["scanners_failed_or_skipped"] if r["name"] == "GraphQLScanner")
+    assert run["status"] == "partial" and run["error"] == "Some test users were not signed in."

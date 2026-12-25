@@ -46,24 +46,39 @@ export function Results() {
     <Section id="results" title="Read the results">
       <p>
         Scanners often report the same problem, and many reports are wrong. FortKnoxx merges duplicates and sorts what
-        is left into three places:
+        is left into three places, on the tabs of a scan:
       </p>
       <Facts
         caption="Where findings go"
         head={["Place", "What is in it"]}
         rows={[
-          ["All Issues", "Findings with evidence. These count towards the score."],
-          ["Needs review", "Probably not a problem: matched only on a name, no exact location, a vulnerable Go package your code never calls, a package only used for building or testing, test code, or doubted by the AI review (never a critical one). Each one says why."],
-          ["Suppressed", "Shown to be harmless, such as dummy keys. Kept on the scan record with the reason, but not shown on the page."],
+          ["Findings", "Findings with evidence. These count towards the score."],
+          ["Left out, Held for review", "Probably not a problem: matched only on a name, no exact location, a vulnerable Go package your code never calls, a package only used for building or testing, test code, or doubted by the AI review (never a critical one). Each one says why, and you can still decide it. The release gate still counts findings that only the AI review held."],
+          ["Left out, Removed", "A read-only record of what the scan dropped and at which step: duplicates, dummy keys, third-party paths, and anything hidden by an ignore file or a comment in the code. Those last two are marked as hidden by the scanned repository itself."],
         ]}
       />
+      <Sub title="Release gate">
+        <p>
+          The line under the status of a scan, on the repository header and on the Triage page is the gate as the
+          server worked it out: <strong>Passed</strong>, <strong>Failed</strong> with the findings that fail it, or{" "}
+          <strong>Not passed: could not be decided</strong> when the scan did not finish. If the gate cannot be read,
+          the page says so; that is not a pass. A live test never reads plain &ldquo;Passed&rdquo;, only &ldquo;No
+          blocking findings from the checks that ran&rdquo;, because checks nobody asked for did not run.
+        </p>
+      </Sub>
       <Sub title="Your decisions">
         <p>
           Open a finding and choose <strong>Confirm issue</strong> or <strong>Not an issue</strong>. Later scans
           remember your answer until the code around the finding changes. If people reject a scanner rule at least 80% of
-          the time, after five or more decisions, its new findings go to Needs review.
+          the time, after five or more decisions, its new findings go to Held for review.
         </p>
-        <p>To ignore a finding for everyone, add a rule with a reason to <Code>.fortknoxx/ignore.yml</Code> in the repository.</p>
+        <p>
+          When second-person review is on, dismissing a finding that fails the gate only asks for it. The finding reads
+          &ldquo;Waiting for a second person&rdquo; and still counts until someone else approves it. People who may
+          approve see <Link to="/reviews" className={link}>Reviews</Link> in the navigation, with the oldest request
+          first. Nobody can approve their own request. <strong>Withdraw</strong> takes a request back.
+        </p>
+        <p>To ignore a finding for everyone, add a rule with a reason to <Code>.fortknoxx/ignore.yml</Code> in the repository. It then shows under Left out, Removed.</p>
       </Sub>
       <Sub title="Security score">
         <p>
@@ -82,10 +97,22 @@ export function Results() {
           <li>Then by severity.</li>
         </Bullets>
       </Sub>
+      <Sub title="Numbers that are missing">
+        <p>
+          &ldquo;Not recorded&rdquo; means the scan did not store that number. It is not a zero. Live tests have
+          severity counts but no scores.
+        </p>
+      </Sub>
       <Sub title="Export">
         <p>
-          <strong>Export CSV</strong> and <strong>Export JSON</strong> save the issues that match your filters. The Triage
-          page of a repository has an evidence pack for auditors.
+          <strong>Export</strong> at the top of a scan offers SARIF, VEX, an HTML report, the latest SBOM of the
+          repository, an evidence pack for auditors and <strong>Send to DefectDojo</strong>, which names the destination
+          and asks first. If the server refuses, for example because the scan is still running, its reason is shown.
+          An evidence pack of an unfinished scan has INCOMPLETE in its file name.
+        </p>
+        <p>
+          <strong>Export CSV</strong> and <strong>Export JSON</strong> above the list save the issues that match your
+          filters.
         </p>
       </Sub>
     </Section>

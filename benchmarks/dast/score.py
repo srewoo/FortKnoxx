@@ -9,7 +9,14 @@ Strict on purpose:
 * precision covers the whole main list (every tool), after collapsing
   duplicates of the same weakness on the same route. Anything the ground
   truth doesn't vouch for is ``unmatched`` and counts against precision;
-* hardening findings (headers, cookie flags) are shown separately.
+* hardening findings (headers, cookie flags) are shown separately;
+* ``precision_strict`` is that main-list figure. It is not the SAST harness's
+  strict precision, which counts everything: ``precision_all_findings`` is;
+* ``precision_all_findings`` also counts the needs-review and unproven
+  findings, so moving a doubtful finding off the main list cannot raise it;
+* answer-key entries with route ``*`` accept any address. They are listed in
+  ``wildcard_entries``, the cases they credited in ``hit_by_wildcard``, and
+  ``precision_without_wildcards`` is the main-list figure without them.
 """
 
 from __future__ import annotations
@@ -96,9 +103,36 @@ def _label(f: dict[str, Any], truth: dict[str, Any]) -> str:
     return "hardening" if _cwe(f) in truth.get("hardening", {}).get("cwe", []) else "unmatched"
 
 
+_SECTIONS = ("tier_a", "tier_b", "also_true")
+
+
+def _share_true(findings: list[dict[str, Any]], truth: dict[str, Any]) -> float | None:
+    unique = _dedupe(findings)
+    true = sum(1 for f in unique if _label(f, truth) == "true")
+    return round(true / len(unique), 3) if unique else None
+
+
+def _wildcards(truth: dict[str, Any]) -> list[str]:
+    return [
+        str(c.get("id") or "/".join(c.get("cwe") or []))
+        for section in _SECTIONS
+        for c in truth.get(section, [])
+        if c["route"] == "*"
+    ]
+
+
+def _without_wildcards(truth: dict[str, Any]) -> dict[str, Any]:
+    return truth | {s: [c for c in truth.get(s, []) if c["route"] != "*"] for s in _SECTIONS}
+
+
 def _recall(cases: list[dict[str, Any]], findings: list[dict[str, Any]]) -> dict[str, Any]:
     hit = [c["id"] for c in cases if any(matches(c, f) for f in findings)]
-    return {"score": f"{len(hit)}/{len(cases)}", "hit": hit, "missed": [c["id"] for c in cases if c["id"] not in hit]}
+    return {
+        "score": f"{len(hit)}/{len(cases)}",
+        "hit": hit,
+        "missed": [c["id"] for c in cases if c["id"] not in hit],
+        "hit_by_wildcard": [c["id"] for c in cases if c["route"] == "*" and c["id"] in hit],
+    }
 
 
 def score(app: str, findings: list[dict[str, Any]]) -> dict[str, Any]:
@@ -116,6 +150,9 @@ def score(app: str, findings: list[dict[str, Any]]) -> dict[str, Any]:
         "main_list": {"findings": len(main), "distinct": total, **count},
         "precision_strict": round(count["true"] / total, 3) if total else None,
         "precision_with_hardening": round((count["true"] + count["hardening"]) / total, 3) if total else None,
+        "precision_all_findings": _share_true(findings, truth),
+        "precision_without_wildcards": _share_true(main, _without_wildcards(truth)),
+        "wildcard_entries": _wildcards(truth),
         "unmatched": [
             f"{' '.join(finding_route(f)).strip()} | {_cwe(f)} | {f.get('detected_by', '')}: {f.get('title', '')}"
             for f, lab in labels

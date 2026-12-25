@@ -13,7 +13,9 @@ from engines.triage.dataflow.python_verifier import verify_python
 from tests.dataflow_python_cases import CASES, PRELUDE
 
 # Safe fixtures the verifier deliberately leaves ``unknown`` (name -> reason).
-EXPECTED_UNKNOWN: dict[str, str] = {}
+EXPECTED_UNKNOWN: dict[str, str] = {
+    "path_open_vs_basename": "basename('..') is '..', so it is not proven harmless",
+}
 
 
 def build(body: str, *, route: bool = True, params: str = "") -> str:
@@ -36,7 +38,7 @@ def test_should_never_refute_vulnerable_variant(name: str, family: str, vuln: st
 def test_should_refute_safe_variant_when_inputs_are_clean(
     name: str, family: str, vuln: str, safe: str
 ) -> None:
-    expected = EXPECTED_UNKNOWN.get(name, "refuted")
+    expected = "unknown" if name in EXPECTED_UNKNOWN else "refuted"
     assert run(build(safe), family) == expected
 
 

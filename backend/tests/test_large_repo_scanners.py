@@ -12,6 +12,7 @@ from engines.triage.evidence_gate import review_reason
 from scanners import horusec_scanner, njsscan_engine, njsscan_scanner
 from services.scan_pipeline.spec import DEFAULT_TIMEOUT_S
 from services.scan_state import derive_terminal_status
+from utils import scanner_proc
 
 
 @pytest.fixture
@@ -44,7 +45,7 @@ def _horusec(monkeypatch, *, crash=""):
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
     monkeypatch.setattr(horusec_scanner, "_is_horusec_installed", lambda: True)
-    monkeypatch.setattr(horusec_scanner.subprocess, "run", run)
+    monkeypatch.setattr(scanner_proc, "run", run)
     return batches
 
 
@@ -117,7 +118,7 @@ def njsscan(repo, monkeypatch):
         monkeypatch.setattr(njsscan_scanner.shutil, "which", lambda _: "njsscan")
         monkeypatch.setattr("services.scan_pipeline.core_runners.resolve_semgrep", lambda: "semgrep")
         monkeypatch.setattr(njsscan_engine, "about", lambda _: INFO)
-        monkeypatch.setattr(njsscan_engine.subprocess, "run", run)
+        monkeypatch.setattr(scanner_proc, "run", run)
         return commands
 
     return install
@@ -128,7 +129,8 @@ async def test_njsscan_gives_semgrep_the_folder_not_every_file(repo, njsscan):
     commands = njsscan()
     found = await njsscan_scanner.scan(str(repo))
     semgrep = next(c for c in commands if c[0] == "semgrep")
-    assert semgrep[-3:] == ["--config", "/rules", str(repo)]
+    assert semgrep[semgrep.index("--config") + 1] == "/rules"
+    assert semgrep[-1] == str(repo) and not [a for a in semgrep if a.startswith(f"{repo}/")]
     # The rule that reports a *present* protection is not a finding.
     assert [(f["rule_id"], f["line_start"]) for f in found] == [("os_exec", 2), ("xss", 1)]
     assert (found[0]["cwe"], found[0]["severity"], found[0]["code_snippet"]) == (

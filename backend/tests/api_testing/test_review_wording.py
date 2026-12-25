@@ -13,6 +13,7 @@ from engines.api_testing.proof import ProofResult, ProofTest, run_proof
 from engines.api_testing.proofs_write import cross_user_update_proof
 from engines.api_testing.scan_support import protected_candidates
 from engines.specialized.jwt_probe import crack_hs256, forge_hs256
+from tests.api_testing.listing_app import listing_app
 
 
 async def _phase():  # never run here
@@ -107,17 +108,15 @@ async def test_should_read_the_owners_list_when_the_item_page_is_broken():
 
 @pytest.mark.asyncio
 async def test_should_name_what_the_application_would_not_delete():
-    def handle(request: httpx.Request) -> httpx.Response:
-        if request.method == "POST":
-            return httpx.Response(201, json={"id": 9})
-        return httpx.Response(403 if request.method == "DELETE" else 404)
+    handle = listing_app(lambda body, rid: {"id": rid}, delete_status=403)
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
         a = IdentitySession(identity_from_auth_config("primary", {"bearer_token": "a"}), client)
         b = IdentitySession(identity_from_auth_config("secondary", {"bearer_token": "b"}), client)
         test = cross_user_update_proof("http://app.test/things", owner=a, attacker=b)
         await run_proof(test)
-    assert test.left_data and "Please remove: http://app.test/things/9" in test.description
+    assert test.left_data and "Please remove: " in test.description
+    assert "http://app.test/things/r1" in test.description
 
 
 def test_should_keep_anti_forgery_tokens_out_of_stored_pages():

@@ -1,362 +1,62 @@
-"""Live DAST / Recon / API scan orchestrator with endpoint auto-discovery."""
+"""Live DAST / Recon / API scan orchestrator with endpoint auto-discovery.
+
+This module holds the scan's sequence and its stop handling. The checks are in
+``live_probes`` / ``live_external``, the findings and stage results are kept by
+``live_run`` as the scan goes, and ``live_finish`` writes the ending.
+"""
 
 from __future__ import annotations
 
 import asyncio
-import html
 import logging
-import re
-import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import parse_qs, urlencode, urljoin, urlparse
 
 import httpx
 
 from engines.api_testing.ledger import tagged
-from engines.api_testing.probe_confirm import confirm_probe_findings
-from engines.api_testing.request_seeds import request_seeds
-from engines.api_testing.safe_get import is_safe_to_open
-from engines.api_testing.scan_access import run_graphql_suite
+from engines.api_testing.scan_access import graphql_run_fields, run_graphql_suite
 from engines.api_testing.scan_support import (  # noqa: F401 — schemathesis_identities re-exported
-    is_production,
     new_request_ledger,
     protected_candidates,
-    record_route_coverage,
-    run_status,
     scan_http_client,
     schemathesis_identities,
 )
 from engines.feature_tiers import experimental_enabled
-from engines.payloads.contextual_selector import detect_tech_stack
 from engines.specialized.graphql_ws_scanner import GraphQLScanner
-from engines.specialized.multi_role_probe import MultiRoleProber
-from engines.triage.evidence_gate import apply_evidence_gate
-from engines.triage.evidence_gate import enabled as evidence_gate_enabled
-from engines.triage.validation_gate import apply_validation_gate
-from scanners.zap.openapi_discovery import is_openapi_document
-from services.api_specs import spec_file
-from services.attack_chain import correlate_attack_chains
-from services.coverage_ledger import build_coverage_ledger
+from services.api_catalog import known_routes
+from services.dast_discovery import (
+    _build_auth_headers,
+    _harvest_templates,
+    crawl_same_origin,
+    discover_endpoints,
+)
+from services.dast_web_checks import _check_cors_reflection, _check_security_headers, page_findings
+from services.live_context import LiveContext
+from services.live_external import EXTERNAL
+from services.live_finish import finish, recorded_status
+from services.live_outcome import NOTHING_TESTED, StageOutcome, read_engine_status
+from services.live_policy import production_read_only
+from services.live_probes import PROBES
+from services.live_run import LiveRun
+from services.login_check import LoginCheck
 from services.recon_guard import validate_nuclei_templates
-from services.target_guard import validate_target_url
+from services.scan_control import ScanAborted, ScanControl
+from services.scan_control import register as register_control
+from services.scan_control import release as release_control
+from services.scan_logins import check_logins
+from services.scan_state import TERMINAL_STATES
+from services.target_health import TargetHealth
 from services.webhooks import dispatch_webhook_event
 
 logger = logging.getLogger(__name__)
 
-_GRAPHQL_CANDIDATES = ("/graphql", "/api/graphql", "/v1/graphql")
-_OPENAPI_CANDIDATES = ("/openapi.json", "/swagger.json", "/api-docs", "/v3/api-docs", "/api-docs/swagger.json")
-_HREF_RE = re.compile(r'(?:href|action)=["\']([^"\'#]+)["\']', re.IGNORECASE)
-_NUMERIC_SEG_RE = re.compile(r"/\d+(?=/|$)")
+_INTERNAL_ERROR = "The live scan failed because of an internal error"
+_INTERRUPTED = "The live scan was interrupted before it finished, for example by a server restart"
 
 
-_FORM_RE = re.compile(r"<form\b([^>]*)>(.*?)</form>", re.IGNORECASE | re.DOTALL)
-_METHOD_RE = re.compile(r"method\s*=\s*[\"']?\s*(\w+)", re.IGNORECASE)
-_CSRF_FIELD_RE = re.compile(r"csrf|xsrf|authenticity_token|__requestverificationtoken|_token", re.IGNORECASE)
-
-
-_INPUT_NAME_RE = re.compile(r"<(?:input|select|textarea)\b[^>]*\bname\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
-
-
-def _get_form_endpoints(page_url: str, html_text: str) -> list[str]:
-    """Synthesize ``action?field=1&...`` URLs for each GET form on the page.
-
-    GET search/filter forms are a prime NoSQL/SQLi sink, but the crawler
-    never submits them, so their parameterised URL is otherwise never tested.
-    """
-    urls: list[str] = []
-    for attrs, body in _FORM_RE.findall(html_text):
-        method = _METHOD_RE.search(attrs)
-        if method and method.group(1).lower() != "get":
-            continue  # POST forms are covered elsewhere
-        action = re.search(r"action\s*=\s*[\"']([^\"'#]+)[\"']", attrs, re.IGNORECASE)
-        target = urljoin(page_url, action.group(1)) if action else page_url
-        names = [n for n in dict.fromkeys(_INPUT_NAME_RE.findall(body)) if n]
-        if names:
-            urls.append(f"{target}?{urlencode({n: '1' for n in names})}")
-    return urls
-
-
-def _post_form_without_csrf_token(html_text: str) -> bool:
-    """True when a state-changing (POST) form carries no anti-CSRF field.
-
-    GET forms (search/filter) change no state, so they need no token;
-    the old page-wide substring check flagged them and missed real POST
-    forms whenever the word "csrf" appeared anywhere else on the page.
-    """
-    for attrs, body in _FORM_RE.findall(html_text):
-        method = _METHOD_RE.search(attrs)
-        if method and method.group(1).lower() == "post" and not _CSRF_FIELD_RE.search(body):
-            return True
-    return False
-
-
-def _normalize_url_pattern(url: str) -> str:
-    """Collapse numeric path IDs and query values so paginated/ID routes crawl once."""
-    parsed = urlparse(url)
-    norm_path = _NUMERIC_SEG_RE.sub("/*", parsed.path or "/")
-    if parsed.query:
-        keys = sorted(parse_qs(parsed.query, keep_blank_values=True).keys())
-        norm_query = "&".join(f"{k}=*" for k in keys)
-        return f"{parsed.scheme}://{parsed.netloc.lower()}{norm_path}?{norm_query}"
-    return f"{parsed.scheme}://{parsed.netloc.lower()}{norm_path}"
-
-
-async def crawl_same_origin(
-    base_url: str,
-    *,
-    max_pages: int = 100,
-    concurrency: int = 10,
-    headers: dict[str, str] | None = None,
-    http_client: httpx.AsyncClient | None = None,
-) -> list[dict[str, Any]]:
-    """Bounded concurrent same-origin BFS crawl with URL-pattern deduplication."""
-    origin_netloc = urlparse(base_url).netloc.lower()
-    frontier: list[str] = [base_url]
-    seen_patterns: set[str] = {_normalize_url_pattern(base_url)}
-    pages: list[dict[str, Any]] = []
-    sem = asyncio.Semaphore(max(1, concurrency))
-
-    owns = http_client is None
-    client = http_client or httpx.AsyncClient(timeout=10.0, follow_redirects=False)
-    try:
-        while frontier and len(pages) < max_pages:
-            remaining = max_pages - len(pages)
-            batch = frontier[:remaining]
-            frontier = frontier[remaining:]
-
-            async def _fetch(url: str) -> tuple[str, httpx.Response | None]:
-                async with sem:
-                    try:
-                        return url, await client.get(url, headers=headers)
-                    except Exception as exc:  # noqa: BLE001
-                        logger.debug("Crawl failed for %s: %s", url, exc)
-                        return url, None
-
-            responses = await asyncio.gather(*(_fetch(u) for u in batch))
-            for current, resp in responses:
-                if resp is None:
-                    continue
-                body_lower = resp.text.lower()
-                pages.append(
-                    {
-                        "url": current,
-                        "status_code": resp.status_code,
-                        "headers": {k.lower(): v for k, v in resp.headers.items()},
-                        "has_form": "<form" in body_lower,
-                        "has_password_input": 'type="password"' in body_lower or "type='password'" in body_lower,
-                        "missing_csrf_hint": _post_form_without_csrf_token(resp.text),
-                        # GET forms become query-param endpoints the NoSQL probe can fuzz.
-                        "get_form_urls": _get_form_endpoints(current, resp.text),
-                    }
-                )
-                if "text/html" in resp.headers.get("content-type", "").lower():
-                    for raw_link in _HREF_RE.findall(resp.text):
-                        cleaned_link = html.unescape(raw_link).strip()
-                        if cleaned_link.startswith(("mailto:", "javascript:", "data:")):
-                            continue
-                        nxt = urljoin(current, cleaned_link).split("#")[0]
-                        parsed = urlparse(nxt)
-                        if (
-                            parsed.scheme in {"http", "https"}
-                            and parsed.netloc.lower() == origin_netloc and is_safe_to_open(f"{parsed.path}?{parsed.query}")
-                            and not any(nxt.lower().endswith(ext) for ext in (".css", ".js", ".png", ".jpg", ".gif", ".ico", ".svg"))
-                        ):
-                            pat = _normalize_url_pattern(nxt)
-                            if pat not in seen_patterns:
-                                seen_patterns.add(pat)
-                                frontier.append(nxt)
-    finally:
-        if owns:
-            await client.aclose()
-    return pages
-
-
-async def discover_endpoints(
-    base_url: str,
-    *,
-    allow_private: bool = False,
-    headers: dict[str, str] | None = None,
-    http_client: httpx.AsyncClient | None = None,
-) -> dict[str, Any]:
-    """Probe common GraphQL/OpenAPI paths and fingerprint target tech stack."""
-    verified = validate_target_url(base_url, allow_private=allow_private)
-    graphql_urls: list[str] = []
-    openapi_urls: list[str] = []
-    tech_stack: set[str] = {"web", "api"}
-    root_headers: dict[str, str] = {}
-
-    owns = http_client is None
-    client = http_client or httpx.AsyncClient(timeout=10.0, follow_redirects=True)
-    try:
-        try:
-            root_resp = await client.get(verified, headers=headers)
-            root_headers = {k.lower(): v for k, v in root_resp.headers.items()}
-            tech_stack = detect_tech_stack(headers=root_headers, body=root_resp.text[:3000])
-        except Exception as exc:  # noqa: BLE001
-            logger.debug("Root probe failed for %s: %s", verified, exc)
-
-        for path in _GRAPHQL_CANDIDATES:
-            candidate = urljoin(verified.rstrip("/") + "/", path.lstrip("/"))
-            try:
-                r = await client.post(candidate, json={"query": "{ __typename }"}, headers=headers)
-                if r.status_code == 200 and _is_graphql_response(r):
-                    graphql_urls.append(candidate)
-            except Exception as exc:  # noqa: BLE001
-                logger.debug("GraphQL probe failed for %s: %s", candidate, exc)
-
-        for path in _OPENAPI_CANDIDATES:
-            candidate = urljoin(verified.rstrip("/") + "/", path.lstrip("/"))
-            try:
-                r = await client.get(candidate, headers=headers)
-                if r.status_code == 200 and is_openapi_document(r.text):
-                    openapi_urls.append(candidate)
-            except Exception as exc:  # noqa: BLE001
-                logger.debug("OpenAPI probe failed for %s: %s", candidate, exc)
-    finally:
-        if owns:
-            await client.aclose()
-
-    return {
-        "base_url": verified,
-        "graphql_urls": graphql_urls,
-        "openapi_urls": openapi_urls,
-        "tech_stack": sorted(tech_stack),
-        "root_headers": root_headers,
-    }
-
-
-def _is_graphql_response(resp: httpx.Response) -> bool:
-    """A GraphQL reply is a JSON object with ``data`` or ``errors``.
-
-    Substring checks matched SPA catch-all pages (any HTML mentioning
-    "data"), inventing GraphQL endpoints that then produced false IDORs.
-    """
-    try:
-        body = resp.json()
-    except ValueError:
-        return False
-    return isinstance(body, dict) and ("data" in body or "errors" in body)
-
-
-def _check_security_headers(url: str, headers: dict[str, str]) -> list[dict[str, Any]]:
-    findings: list[dict[str, Any]] = []
-    if not headers:
-        return findings
-    required = {
-        "content-security-policy": ("Missing Content-Security-Policy Header", "A05", "CWE-693"),
-        "strict-transport-security": ("Missing Strict-Transport-Security Header", "A02", "CWE-319"),
-        "x-frame-options": ("Missing X-Frame-Options Header", "A05", "CWE-1021"),
-    }
-    for hdr, (title, owasp, cwe) in required.items():
-        if hdr not in headers:
-            findings.append(
-                {
-                    "title": title,
-                    "severity": "low",
-                    "category": "security-headers",
-                    "owasp_category": owasp,
-                    "cwe": cwe,
-                    "description": f"{url} is missing the {hdr} response header.",
-                    "file_path": url,
-                    "line_start": 1,
-                    "line_end": 1,
-                    "detected_by": "HeaderProbe",
-                }
-            )
-    if headers.get("access-control-allow-origin") == "*" and headers.get("access-control-allow-credentials") == "true":
-        findings.append(
-            {
-                "title": "Overly Permissive CORS with Credentials",
-                "severity": "high",
-                "category": "cors-misconfiguration",
-                "owasp_category": "A01",
-                "cwe": "CWE-942",
-                "description": f"{url} returns Access-Control-Allow-Origin: * with Allow-Credentials: true.",
-                "file_path": url,
-                "line_start": 1,
-                "line_end": 1,
-                "detected_by": "HeaderProbe",
-            }
-        )
-    return findings
-
-
-def _build_auth_headers(auth_config: dict[str, Any] | None) -> dict[str, str]:
-    if not auth_config:
-        return {}
-    headers: dict[str, str] = {}
-    if auth_config.get("bearer_token"):
-        headers["Authorization"] = f"Bearer {auth_config['bearer_token']}"
-    if auth_config.get("cookie"):
-        headers["Cookie"] = str(auth_config["cookie"])
-    if isinstance(auth_config.get("headers"), dict):
-        headers.update({str(k): str(v) for k, v in auth_config["headers"].items()})
-    return headers
-
-
-async def _check_cors_reflection(
-    url: str,
-    *,
-    headers: dict[str, str] | None = None,
-    http_client: httpx.AsyncClient | None = None,
-) -> list[dict[str, Any]]:
-    """Probe for arbitrary Origin reflection with credentials + SameSite=None."""
-    evil_origin = "https://evil-cors-check.example"
-    req_headers = {**(headers or {}), "Origin": evil_origin}
-    owns = http_client is None
-    client = http_client or httpx.AsyncClient(timeout=10.0, follow_redirects=False)
-    try:
-        resp = await client.get(url, headers=req_headers)
-    except Exception as exc:  # noqa: BLE001
-        logger.debug("CORS reflection probe failed for %s: %s", url, exc)
-        return []
-    finally:
-        if owns:
-            await client.aclose()
-
-    rh = {k.lower(): v for k, v in resp.headers.items()}
-    acao = rh.get("access-control-allow-origin", "")
-    acac = rh.get("access-control-allow-credentials", "").lower()
-    if acao == evil_origin and acac == "true":
-        samesite_note = " with SameSite=None cookie" if "samesite=none" in rh.get("set-cookie", "").lower() else ""
-        return [
-            {
-                "title": f"Credentialed CORS Arbitrary Origin Reflection{samesite_note}",
-                "severity": "high",
-                "category": "cors-reflection",
-                "owasp_category": "A01",
-                "cwe": "CWE-942",
-                "description": f"{url} reflects arbitrary Origin {evil_origin} with Access-Control-Allow-Credentials: true.",
-                "file_path": url,
-                "line_start": 1,
-                "line_end": 1,
-                "detected_by": "HeaderProbe",
-            }
-        ]
-    return []
-
-
-async def _harvest_templates(
-    target_url: str, headers: dict[str, str], http_client: httpx.AsyncClient | None
-) -> list[str]:
-    from engines.specialized.endpoint_harvest import harvest_api_templates
-
-    owns = http_client is None
-    client = http_client or httpx.AsyncClient(timeout=15.0, follow_redirects=True)
-    try:
-        return await harvest_api_templates(target_url, client=client, headers=headers or None)
-    finally:
-        if owns:
-            await client.aclose()
-
-
-def _seed_urls(target_url: str, templates: list[str]) -> list[str]:
-    """Concrete URLs (``{id}`` -> 1) for ZAP to request and then attack."""
-    base = target_url.rstrip("/")
-    return [f"{base}{t.replace('{id}', '1')}" for t in templates]
-
-
+@production_read_only
 async def run_dast_scan(
     db: Any,
     *,
@@ -385,324 +85,234 @@ async def run_dast_scan(
     schemathesis_scanner: Any = None,
     allow_private: bool = False,
     http_client: httpx.AsyncClient | None = None,
+    control: ScanControl | None = None,
+    production_steps: Sequence[str] = (),  # both set by production_read_only
+    skipped_runs: Sequence[dict[str, Any]] = (),
 ) -> dict[str, Any]:
-    """Execute endpoint discovery + authenticated probes + optional ZAP/Schemathesis."""
-    await db.scans.update_one({"id": scan_id}, {"$set": {"status": "running"}})
-    scanner_runs: list[dict[str, Any]] = []
-    raw_findings: list[dict[str, Any]] = []
-    auth_headers = _build_auth_headers(auth_config)
+    """Execute endpoint discovery + authenticated probes + optional ZAP/Schemathesis.
+
+    The scan stops at its next stage boundary when an operator cancels it or it
+    runs out of wall-clock budget (``services.scan_control``); its own terminal
+    write never overwrites that verdict.
+    """
+    options = {k: v for k, v in locals().items() if k not in ("db", "control")}
+    return await _claim_and_scan(db, options, control)
+
+
+async def _claim_and_scan(db: Any, options: dict[str, Any], control: ScanControl | None) -> dict[str, Any]:
+    scan_id, repo_id, target_url = options["scan_id"], options["repo_id"], options["target_url"]
+    # A scan cancelled while it was still queued must not be flipped back to running.
+    started = await db.scans.update_one(
+        {"id": scan_id, "status": {"$nin": list(TERMINAL_STATES)}}, {"$set": {"status": "running"}}
+    )
+    control = control or register_control(scan_id)
+    if not getattr(started, "matched_count", 1):
+        release_control(scan_id)
+        ended = await recorded_status(db, scan_id, fallback="cancelled")
+        logger.info("DAST scan %s was already %s before it started", scan_id, ended)
+        return {"scan_id": scan_id, "status": ended, "reason": "the scan ended before it started"}
+    ctx = LiveContext(db=db, auth_headers=_build_auth_headers(options["auth_config"]), **options)
     # Task 2.6: every in-process probe request goes through one guarded client
     # (allowlist, DNS pinning, rate limit, X-FortKnoxx-Scan marker). External
     # tools (ZAP, Schemathesis, Nuclei) run as separate processes and are not covered.
-    owns_client = http_client is None
-    request_ledger = await new_request_ledger(db, repo_id)  # task 2.3
-    if owns_client:
-        http_client = scan_http_client(scan_id, target_url, allow_private=allow_private, ledger=request_ledger)
-
+    owns_client = ctx.http_client is None
     try:
-        nuclei_templates = (
-            validate_nuclei_templates(templates)
-            if scan_type == "recon_nuclei" or enable_nuclei
-            else None
-        )
-
-        discovery = await discover_endpoints(
-            target_url,
-            allow_private=allow_private,
-            headers=auth_headers or None,
-            http_client=http_client,
-        )
-        crawled_pages = await crawl_same_origin(
-            target_url,
-            max_pages=max_crawl_pages,
-            headers=auth_headers or None,
-            http_client=http_client,
-        )
-        scanner_runs.append(
-            {
-                "name": "EndpointDiscovery",
-                "status": "completed",
-                "duration_ms": 0,
-                "findings_count": 0,
-            }
-        )
-
-        hdr_findings = _check_security_headers(target_url, discovery["root_headers"])
-        for page in crawled_pages:
-            if page.get("missing_csrf_hint"):
-                hdr_findings.append(
-                    {
-                        "title": "HTML Form Missing Visible CSRF Token",
-                        "severity": "medium",
-                        "category": "csrf-missing-token",
-                        "owasp_category": "A01",
-                        "cwe": "CWE-352",
-                        "wstg_id": "WSTG-SESS-05",
-                        "description": f"Form on {page['url']} has no visible CSRF token field.",
-                        "file_path": page["url"],
-                        "line_start": 1,
-                        "line_end": 1,
-                        "detected_by": "PageCrawler",
-                    }
-                )
-            if page.get("has_password_input") and page["url"].startswith("http://"):
-                hdr_findings.append(
-                    {
-                        "title": "Password Form Served Over Cleartext HTTP",
-                        "severity": "high",
-                        "category": "insecure-transport",
-                        "owasp_category": "A02",
-                        "cwe": "CWE-319",
-                        "wstg_id": "WSTG-CRYP-01",
-                        "description": f"Login/password form on {page['url']} is served over HTTP.",
-                        "file_path": page["url"],
-                        "line_start": 1,
-                        "line_end": 1,
-                        "detected_by": "PageCrawler",
-                    }
-                )
-        cors_findings = await _check_cors_reflection(
-            target_url,
-            headers=auth_headers or None,
-            http_client=http_client,
-        )
-        hdr_findings.extend(cors_findings)
-        raw_findings.extend(hdr_findings)
-        scanner_runs.append(
-            {
-                "name": "HeaderProbe",
-                "status": "completed",
-                "duration_ms": 0,
-                "findings_count": len(hdr_findings),
-            }
-        )
-
-        all_probe_paths = list(probe_paths or [])
-        if discovery["graphql_urls"] and not all_probe_paths:
-            all_probe_paths.append("/graphql")
-        harvested = await _harvest_templates(target_url, auth_headers, http_client)
-        request_ledger.add_templates(harvested)
-        if (all_probe_paths or harvested) and (auth_config or secondary_auth_config):
-            prober = MultiRoleProber(allow_private=allow_private)
-            mr_findings = await tagged("authz_read", prober.probe(
-                target_url,
-                paths=all_probe_paths,
-                templates=harvested,
-                primary_auth=auth_config,
-                secondary_auth=secondary_auth_config,
-                http_client=http_client,
-            ))
-            # Task 2.2: candidates are re-decided by the proof protocol.
-            mr_findings = await tagged("authz_read", confirm_probe_findings(mr_findings, http_client, auth_config, secondary_auth_config))
-            raw_findings.extend(mr_findings)
-            scanner_runs.append(
-                {
-                    "name": "MultiRoleProber",
-                    "status": "completed",
-                    "duration_ms": 0,
-                    "findings_count": len(mr_findings),
-                }
-            )
-
-        # Concrete GET URLs (harvested {id} -> 1) for param-injection probes.
-        get_urls = [t.replace("{id}", "1") for t in harvested]
-        # Parameterised GET forms discovered during the crawl (search/filter sinks).
-        form_urls: list[str] = []
-        for page in crawled_pages:
-            form_urls.extend(page.get("get_form_urls") or [])
-        form_urls = list(dict.fromkeys(form_urls))
-
-        if enable_nosql:
-            from engines.specialized.nosql_probe import NoSqlProbe
-
-            login_paths = ["/rest/user/login", "/login", "/api/login"]
-            nosql_findings = await tagged("injection_nosql", NoSqlProbe(allow_private=allow_private).probe(
-                target_url,
-                get_endpoints=form_urls + get_urls + list(probe_paths or []),
-                login_paths=login_paths,
-                headers=auth_headers or None,
-                http_client=http_client,
-            ))
-            raw_findings.extend(nosql_findings)
-            scanner_runs.append({"name": "NoSqlProbe", "status": "completed",
-                                 "duration_ms": 0, "findings_count": len(nosql_findings)})
-
-        if enable_jwt_tampering and auth_config:
-            from engines.specialized.jwt_probe import JwtProbe
-
-            jwt_findings = await tagged("auth_bypass", JwtProbe(allow_private=allow_private).probe(
-                target_url,
-                protected_paths=await protected_candidates(db, repo_id, get_urls + list(probe_paths or [])),
-                primary_auth=auth_config,
-                http_client=http_client,
-            ))
-            from engines.api_testing.checks.auth_bypass import relabel_jwt_findings
-            relabel_jwt_findings(jwt_findings)  # task 3.5: stable FK-AB ids
-            raw_findings.extend(jwt_findings)
-            scanner_runs.append({"name": "JwtProbe", "status": "completed",
-                                 "duration_ms": 0, "findings_count": len(jwt_findings)})
-
-        if enable_write_access and auth_config and secondary_auth_config:
-            from engines.specialized.write_access_probe import WriteAccessProbe, collections_from_templates
-
-            collections = collections_from_templates(harvested)
-            wa_findings = await tagged("authz_write", WriteAccessProbe(allow_private=allow_private).probe(
-                target_url,
-                collections=collections,
-                primary_auth=auth_config,
-                secondary_auth=secondary_auth_config,
-                http_client=http_client,
-            ))
-            wa_findings = await tagged("authz_write", confirm_probe_findings(
-                wa_findings, http_client, auth_config, secondary_auth_config))
-            raw_findings.extend(wa_findings)
-            scanner_runs.append({"name": "WriteAccessProbe", "status": "completed",
-                                 "duration_ms": 0, "findings_count": len(wa_findings)})
-
-        if enable_access_suite and auth_config and secondary_auth_config:
-            from engines.api_testing.scan_access import run_access_suite
-
-            environment = str((await db.repositories.find_one({"id": repo_id}, {"_id": 0}) or {})
-                              .get("target_environment") or "").lower()
-            access = await run_access_suite(
-                db, repo_id=repo_id, repo_path=repo_path, scan_id=scan_id, base_url=target_url,
-                http_client=http_client, primary_auth=auth_config, secondary_auth=secondary_auth_config,
-                admin_auth=admin_auth_config, is_production=environment == "production")
-            raw_findings.extend(access["findings"])
-            scanner_runs.append({"name": "AccessSuite", "status": "completed", "duration_ms": 0,
-                                 "findings_count": len(access["findings"])})
-
-        if discovery["graphql_urls"]:
-            gql = GraphQLScanner(allow_private=allow_private)
-            gql_total: list[dict[str, Any]] = []
-            for gql_url in discovery["graphql_urls"]:
-                gql_total.extend(await tagged("graphql", gql.scan(gql_url, headers=auth_headers or None, http_client=http_client)))
-            if auth_config and experimental_enabled("graphql_checks"):  # ADR-014: opt-in
-                gql_total.extend(await run_graphql_suite(db, repo_id, discovery["graphql_urls"], http_client, auth_config, secondary_auth_config))
-            raw_findings.extend(gql_total)
-            scanner_runs.append(
-                {
-                    "name": "GraphQLScanner",
-                    "status": "completed",
-                    "duration_ms": 0,
-                    "findings_count": len(gql_total),
-                }
-            )
-
-        if enable_zap or zap_scanner is not None:
-            from scanners.zap_dast_scanner import ZAPDastScanner
-
-            zap = zap_scanner or ZAPDastScanner()
-            spec = openapi_url or (discovery["openapi_urls"][0] if discovery["openapi_urls"] else None)
-            zap_mode, is_prod = "baseline" if profile in {"passive", "safe"} else "full", await is_production(db, repo_id)
-            # The repository's own description when the application serves none: ZAP requests every operation in it.
-            spec = spec or (spec_file(repo_path) if zap_mode == "full" and not is_prod else None)
-            zap_findings = await zap.scan_target(
-                target_url,
-                scan_type=zap_mode,
-                api_spec_path=spec,
-                auth_config=auth_config,
-                seed_urls=_seed_urls(target_url, harvested),
-                seed_requests=request_seeds(target_url, repo_path, writes=zap_mode == "full" and not is_prod),
-                enable_dom_xss=enable_dom_xss,
-                enable_beta_rules=enable_dom_xss or enable_nosql,
-            )
-            raw_findings.extend(zap_findings)
-            scanner_runs.append({"name": "ZAP", **run_status(zap), "duration_ms": 0, "findings_count": len(zap_findings)})
-
-        spec_target = openapi_url or (discovery["openapi_urls"][0] if discovery["openapi_urls"] else None)
-        if (enable_schemathesis or schemathesis_scanner is not None) and spec_target:
-            from scanners.schemathesis_scanner import SchemathesisScanner
-
-            st = schemathesis_scanner or SchemathesisScanner()
-            st_run = await st.scan_identities(
-                repo_path=".",
-                identities=schemathesis_identities(auth_config, secondary_auth_config),
-                base_url=target_url,
-                spec_path=spec_target,
-            )
-            raw_findings.extend(st_run["findings"])
-            scanner_runs.append(
-                {
-                    "name": "Schemathesis",
-                    "status": "completed",
-                    "duration_ms": 0,
-                    "findings_count": len(st_run["findings"]),
-                    "executability": st_run["executability"],
-                }
-            )
-
-        if nuclei_templates is not None:
-            from scanners import nuclei_scanner
-
-            nuclei_findings = await nuclei_scanner.scan_url(target_url, nuclei_templates)
-            raw_findings.extend(nuclei_findings)
-            scanner_runs.append(
-                {"name": "Nuclei", "status": "completed", "duration_ms": 0, "findings_count": len(nuclei_findings)}
-            )
-
-        gated = apply_validation_gate(raw_findings)
-        if evidence_gate_enabled():
-            apply_evidence_gate(gated)  # tags info-only alerts as needs_review in place
-        stamped: list[dict[str, Any]] = [
-            {
-                **f,
-                "id": f.get("id") or str(uuid.uuid4()),
-                "repo_id": repo_id,
-                "scan_id": scan_id,
-                "created_at": datetime.now(UTC),
-            }
-            for f in gated
-        ]
-        if stamped:
-            await db.vulnerabilities.insert_many(stamped)
-
-        ledger = build_coverage_ledger(
-            scan_id=scan_id,
-            repo_id=repo_id,
-            tier=profile,
-            scanner_runs=scanner_runs,
-            findings=stamped,
-        )
-        ledger["route_coverage"] = await record_route_coverage(db, repo_id, scan_id, request_ledger, harvested, ledger)
-        attack_chains = correlate_attack_chains(stamped, discovered_endpoints=discovery)
-        final_status = "completed" if ledger["scan_completeness"] == "COMPLETE" else "partial"
-        await db.scans.update_one(
-            {"id": scan_id},
-            {
-                "$set": {
-                    "status": final_status,
-                    "vulnerabilities_count": sum(1 for f in stamped if f.get("triage_tier") != "needs_review"),
-                    "review_count": sum(1 for f in stamped if f.get("triage_tier") == "needs_review"),
-                    "coverage_ledger": ledger,
-                    "attack_chains": attack_chains,
-                    "discovered_endpoints": {
-                        "graphql_urls": discovery["graphql_urls"],
-                        "openapi_urls": discovery["openapi_urls"],
-                        "tech_stack": discovery["tech_stack"],
-                        "crawled_pages_count": len(crawled_pages),
-                        "crawled_urls": [p["url"] for p in crawled_pages],
-                    },
-                    "completed_at": datetime.now(UTC).isoformat(),
-                }
-            },
-        )
-        _ev = {"scan_id": scan_id, "repo_id": repo_id, "status": final_status, "findings": len(stamped)}
-        await dispatch_webhook_event(db, "scan.completed", _ev)
-        return {
-            "scan_id": scan_id,
-            "status": final_status,
-            "findings_count": len(stamped),
-            "coverage_ledger": ledger,
-            "attack_chains": attack_chains,
-        }
-    except Exception as exc:  # noqa: BLE001
-        logger.exception("DAST orchestrator failed for scan %s", scan_id)
-        await db.scans.update_one(
-            {"id": scan_id},
-            {"$set": {"status": "failed", "error": str(exc), "completed_at": datetime.now(UTC).isoformat()}},
-        )
-        return {"scan_id": scan_id, "status": "failed", "error": str(exc)}
-    finally:
+        ctx.request_ledger = await new_request_ledger(db, repo_id)  # task 2.3
         if owns_client:
-            await http_client.aclose()
+            ctx.http_client = scan_http_client(
+                scan_id, target_url, allow_private=ctx.allow_private, ledger=ctx.request_ledger)  # fmt: skip
+        # A cancel must stop traffic now, not at the next stage boundary.
+        control.bind_client(ctx.http_client)
+        return await _scan(ctx, control)
+    finally:
+        release_control(scan_id)
+        if owns_client and ctx.http_client is not None:
+            await ctx.http_client.aclose()
+
+
+async def _scan(ctx: LiveContext, control: ScanControl) -> dict[str, Any]:
+    run = LiveRun(ctx.db, ctx.scan_id, ctx.repo_id, control, ctx.request_ledger)
+    login = LoginCheck(ctx.http_client, ctx.target_url, ctx.auth_config, ctx.secondary_auth_config)
+    health = TargetHealth(ctx.http_client, ctx.target_url, login_headers=ctx.auth_headers,
+                          api_paths=ctx.probe_paths or (), login=login)  # fmt: skip
+    run.written = health.written
+    run.runs.extend(dict(r) for r in ctx.skipped_runs)  # steps withheld on production
+    error = ""
+    try:
+        await _stages(ctx, run, health)
+        stopped = None
+    except ScanAborted as stop:
+        logger.info("DAST scan %s stopped: %s", ctx.scan_id, stop)
+        stopped = (stop.state, str(stop))
+    except asyncio.CancelledError:
+        await _interrupted(ctx, run, health)
+        raise
+    except Exception as exc:  # noqa: BLE001
+        if aborted := control.stop_reason():  # what a stop made the running code raise, or a bug beside it
+            logger.warning("DAST scan %s raised while stopping", ctx.scan_id, exc_info=exc)
+            stopped = (aborted.state, str(aborted))
+        else:
+            logger.exception("DAST orchestrator failed for scan %s", ctx.scan_id)
+            stopped, error = ("failed", _INTERNAL_ERROR), str(exc)
+    try:
+        written = await _finish(ctx, run, health, stopped)
+    except Exception as exc:  # noqa: BLE001 - a scan must never be left "running"
+        logger.exception("Could not write the ending of live scan %s", ctx.scan_id)
+        written, stopped, error = await _fallback_ending(ctx, control, stopped, exc)
+    finally:
+        health.close()
+    if error:
+        # ``error_message`` is what the UI and the queue read; ``error`` is kept for older readers.
+        await ctx.db.scans.update_one({"id": ctx.scan_id}, {"$set": {"error": error}})
+    return await _announce(ctx, run, written, stopped, error)
+
+
+async def _fallback_ending(
+    ctx: LiveContext, control: ScanControl, stopped: tuple[str, str] | None, exc: Exception
+) -> tuple[dict[str, Any], tuple[str, str], str]:
+    """The ending could not be written in full. The findings are stored already; a stop keeps its verdict."""
+    stop = control.stop_reason()
+    ending = stopped or ((stop.state, str(stop)) if stop else ("failed", _INTERNAL_ERROR))
+    settled = await ctx.db.scans.update_one(
+        {"id": ctx.scan_id, "status": {"$nin": [s for s in TERMINAL_STATES if s != ending[0]]}},
+        {"$set": {"status": ending[0], "error_message": ending[1], "scan_completeness": "PARTIAL",
+                  "completed_at": datetime.now(UTC).isoformat()}},
+    )  # fmt: skip
+    status = ending[0]
+    if not getattr(settled, "matched_count", 1):
+        status = await recorded_status(ctx.db, ctx.scan_id, fallback=ending[0])
+    return {"status": status}, ending, "" if ending[0] in ("cancelled", "timed_out") else str(exc)
+
+
+async def _finish(
+    ctx: LiveContext, run: LiveRun, health: TargetHealth, stopped: tuple[str, str] | None
+) -> dict[str, Any]:
+    if ctx.logins is not None:
+        ctx.logins.mark(run.runs, jwt=ctx.enable_jwt_tampering and bool(ctx.auth_config),
+                        write=ctx.enable_write_access and bool(ctx.auth_config and ctx.secondary_auth_config))  # fmt: skip
+    return await finish(run, tier=ctx.profile, health=health, harvested=ctx.harvested,
+                        discovery=ctx.discovery, crawled=ctx.crawled, stopped=stopped)  # fmt: skip
+
+
+async def _interrupted(ctx: LiveContext, run: LiveRun, health: TargetHealth) -> None:
+    """The task was cancelled. A queued scan nobody cancelled stays open, for its worker to run again or give up."""
+    scan = await ctx.db.scans.find_one({"id": ctx.scan_id}, {"_id": 0}) or {}
+    if scan.get("status") == "cancelled":
+        await _finish(ctx, run, health, ("cancelled", "the scan was cancelled"))
+    elif not scan.get("job"):
+        await _finish(ctx, run, health, ("failed", _INTERRUPTED))
+    else:
+        await run.save_progress()  # what may be left on the target must not wait for the next attempt
+
+
+async def _announce(
+    ctx: LiveContext, run: LiveRun, written: dict[str, Any], stopped: tuple[str, str] | None, error: str
+) -> dict[str, Any]:
+    status = written["status"]
+    event = {"scan_id": ctx.scan_id, "repo_id": ctx.repo_id, "status": status}
+    if error:
+        return {"scan_id": ctx.scan_id, "status": status, "error": error}
+    if stopped:
+        await dispatch_webhook_event(ctx.db, "scan.completed", event)
+        return {"scan_id": ctx.scan_id, "status": status, "reason": stopped[1]}
+    await dispatch_webhook_event(ctx.db, "scan.completed", {**event, "findings": len(run.findings)})
+    return {
+        "scan_id": ctx.scan_id,
+        "status": status,
+        "findings_count": len(run.findings),
+        "coverage_ledger": written["coverage_ledger"],
+        "attack_chains": written["attack_chains"],
+        "reason": written.get("error_message", ""),
+        "warnings": written.get("warnings", []),
+    }
+
+
+async def _stages(ctx: LiveContext, run: LiveRun, health: TargetHealth) -> None:
+    if ctx.scan_type == "recon_nuclei" or ctx.enable_nuclei:
+        ctx.nuclei_templates = validate_nuclei_templates(ctx.templates)
+    await run.start()
+    await run.control.checkpoint(ctx.db, "endpoint discovery")
+    await health.check()
+    await _discover(ctx, run)
+    # Saved test users are verified once, here; every later stage acts with what this leaves.
+    ctx.logins = await check_logins(
+        ctx.db, ctx.repo_id, ctx.target_url, ctx.http_client, (ctx.auth_config, ctx.secondary_auth_config),
+        ctx.harvested, ctx.discovery["graphql_urls"])  # fmt: skip
+    health.login.settle(ctx.logins.verified, ctx.logins.problems)
+    await _check_login(ctx, run, health)
+    for name, label, plan in PROBES:
+        await _planned(ctx, run, name, label, plan(ctx, run))
+    if (ctx.discovery or {}).get("graphql_urls"):
+        await run.stage("GraphQLScanner", "the GraphQL scanner", lambda: _graphql(ctx))
+    for name, label, plan in EXTERNAL:
+        await _planned(ctx, run, name, label, plan(ctx, run))
+    await _check_login(ctx, run, health)
+    await health.check()
+    await _note_nothing_to_test(ctx, run)
+
+
+async def _check_login(ctx: LiveContext, run: LiveRun, health: TargetHealth) -> None:
+    await run.control.checkpoint(ctx.db, "the login check")
+    if not health.login.given or not health.answers_now:
+        return
+    found = ctx.get_urls + list(ctx.probe_paths or [])
+    await health.login.run(await protected_candidates(ctx.db, ctx.repo_id, found))
+
+
+async def _planned(ctx: LiveContext, run: LiveRun, name: str, label: str, plan: Any) -> None:
+    if isinstance(plan, str):
+        run.not_run(name, plan)
+    elif plan is not None:
+        await run.stage(name, label, plan)
+
+
+async def _discover(ctx: LiveContext, run: LiveRun) -> None:
+    """Without a discovered target nothing else can run, so a failure here fails the scan."""
+    headers = ctx.auth_headers or None
+    ctx.discovery = await discover_endpoints(
+        ctx.target_url, allow_private=ctx.allow_private, headers=headers, http_client=ctx.http_client
+    )
+    ctx.crawled = await crawl_same_origin(
+        ctx.target_url, max_pages=ctx.max_crawl_pages, headers=headers, http_client=ctx.http_client
+    )
+    run.record("EndpointDiscovery", StageOutcome())
+
+    async def header_checks() -> list[dict[str, Any]]:
+        found = _check_security_headers(ctx.target_url, ctx.discovery["root_headers"])
+        found += page_findings(ctx.crawled)
+        return found + await _check_cors_reflection(
+            ctx.target_url, headers=headers, http_client=ctx.http_client
+        )
+
+    await run.stage("HeaderProbe", "the header checks", header_checks)
+    ctx.harvested = await _harvest_templates(ctx.target_url, ctx.auth_headers, ctx.http_client)
+    ctx.request_ledger.add_templates(ctx.harvested)
+
+
+async def _graphql(ctx: LiveContext) -> StageOutcome:
+    urls, headers = ctx.discovery["graphql_urls"], ctx.fresh_headers
+    report: dict[str, Any] = {}
+    scanner = GraphQLScanner(allow_private=ctx.allow_private)
+    found: list[dict[str, Any]] = []
+    for url in urls:
+        found += await tagged("graphql", scanner.scan(url, headers=headers, http_client=ctx.http_client))
+    if ctx.auth_config and experimental_enabled("graphql_checks"):  # ADR-014: opt-in
+        found += await run_graphql_suite(
+            ctx.db, ctx.repo_id, urls, ctx.http_client, ctx.auth_config, ctx.secondary_auth_config,
+            report=report)  # fmt: skip
+    return read_engine_status(StageOutcome(found), graphql_run_fields(report))
+
+
+async def _note_nothing_to_test(ctx: LiveContext, run: LiveRun) -> None:
+    """A first scan of an application that shows no route has only looked at its front page."""
+    found = ctx.discovery or {}
+    if (ctx.harvested or found.get("graphql_urls") or found.get("openapi_urls") or ctx.probe_paths
+            or ctx.form_urls or len(ctx.crawled) > 1 or ctx.zap_enabled or ctx.nuclei_templates is not None):  # fmt: skip
+        return
+    try:
+        known = await known_routes(ctx.db, ctx.repo_id)
+    except Exception as exc:  # noqa: BLE001 - unknown is not the same as empty
+        logger.warning("route inventory unavailable for scan %s: %s", ctx.scan_id, exc)
+        return
+    if not known:
+        run.not_run("Routes", NOTHING_TESTED)

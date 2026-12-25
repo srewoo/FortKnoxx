@@ -7,7 +7,7 @@ served by replica B. The in-memory backend is single-process only.
 
 from __future__ import annotations
 
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Callable
 from typing import Protocol
 
@@ -26,6 +26,8 @@ class Storage(Protocol):
     async def session_id_for_cid(self, cid: str) -> str | None: ...
     async def add_interaction(self, interaction: Interaction) -> bool: ...
     async def list_interactions(self, session_id: str, cid: str | None = None) -> list[Interaction]: ...
+    async def count_dropped(self, cid: str) -> None: ...
+    async def dropped(self, session_id: str, cid: str | None = None) -> int: ...
     async def purge_expired(self) -> int: ...
 
 
@@ -46,10 +48,16 @@ class MemoryStorage:
         self._sessions: dict[str, Session] = {}
         self._cid_index: dict[str, str] = {}
         self._interactions: dict[str, deque[Interaction]] = {}
+        # Apart from HTTP: one lookup costs far less than one fetch, and lookups
+        # must never push out the stronger evidence.
+        self._lookups: dict[str, deque[Interaction]] = {}
+        self._dropped: dict[str, Counter[str]] = {}
 
     def _drop(self, session_id: str) -> bool:
         session = self._sessions.pop(session_id, None)
         self._interactions.pop(session_id, None)
+        self._lookups.pop(session_id, None)
+        self._dropped.pop(session_id, None)
         if session is None:
             return False
         for cid in session.cids:
@@ -70,6 +78,8 @@ class MemoryStorage:
             raise CapacityError("max sessions reached")
         self._sessions[session.id] = session
         self._interactions[session.id] = deque(maxlen=self._max_interactions)
+        self._lookups[session.id] = deque(maxlen=self._max_interactions)
+        self._dropped[session.id] = Counter()
 
     async def get_session(self, session_id: str) -> Session | None:
         return self._live(session_id)
@@ -96,17 +106,33 @@ class MemoryStorage:
         session_id = await self.session_id_for_cid(interaction.cid)
         if session_id is None:
             return False
-        self._interactions[session_id].append(interaction)  # deque maxlen drops the oldest
+        if interaction.via != "dns":
+            self._interactions[session_id].append(interaction)  # deque maxlen drops the oldest
+            return True
+        seen = (interaction.cid, interaction.method, interaction.path)
+        if any((i.cid, i.method, i.path) == seen for i in self._lookups[session_id]):
+            return False  # resolver retries say nothing new
+        self._lookups[session_id].append(interaction)
         return True
 
     async def list_interactions(self, session_id: str, cid: str | None = None) -> list[Interaction]:
         if self._live(session_id) is None:
             return []
         now = self._clock()
-        return [
-            i for i in self._interactions.get(session_id, ())
-            if i.expires_at > now and (cid is None or i.cid == cid)
-        ]
+        both = [*self._interactions.get(session_id, ()), *self._lookups.get(session_id, ())]
+        live = [i for i in both if i.expires_at > now and (cid is None or i.cid == cid)]
+        return sorted(live, key=lambda i: i.ts)
+
+    async def count_dropped(self, cid: str) -> None:
+        session_id = await self.session_id_for_cid(cid)
+        if session_id is not None:
+            self._dropped[session_id][cid] += 1
+
+    async def dropped(self, session_id: str, cid: str | None = None) -> int:
+        if self._live(session_id) is None:
+            return 0
+        counts = self._dropped.get(session_id, Counter())
+        return sum(counts.values()) if cid is None else counts[cid]
 
     async def purge_expired(self) -> int:
         now = self._clock()
@@ -114,7 +140,7 @@ class MemoryStorage:
         for session_id in [sid for sid, s in self._sessions.items() if s.expires_at <= now]:
             self._drop(session_id)
             removed += 1
-        for queue in self._interactions.values():
+        for queue in (*self._interactions.values(), *self._lookups.values()):
             stale = [i for i in queue if i.expires_at <= now]
             for item in stale:
                 queue.remove(item)

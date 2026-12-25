@@ -1,5 +1,6 @@
 """
-LLM-powered autofix.
+LLM-powered autofix. A diff that applies is only a proposal;
+``services.fix_verification`` decides whether it fixes anything.
 
 Produces a *unified diff* (not free-form advice) for a confirmed finding,
 caches it forever by ``(fingerprint, file_hash)`` so repeated requests on
@@ -15,9 +16,9 @@ Why git apply check, not "compile":
 
 Provider fallback:
   • Default: whatever orchestrator picks (`anthropic` etc.).
-  • If ``FORTKNOXX_AUTOFIX_LLM=ollama`` is set, route to a local model
-    via the existing orchestrator's openai-compatible path (Ollama
-    exposes one) — fully zero-cost mode.
+  • ``FORTKNOXX_AUTOFIX_LLM`` overrides it with a provider the orchestrator
+    knows (openai, anthropic, gemini, custom). A local model goes through
+    the custom endpoint; ``ollama`` is not an accepted provider name.
 """
 
 from __future__ import annotations
@@ -33,8 +34,10 @@ from pathlib import Path
 
 from auth.principal import tenant_key
 from engines.triage.llm_evidence import check_diff_scope
+from services.autofix_prompt import _build_prompt, _inside, _read_excerpt
+from services.fix_verification import NOT_CHECKED, unchecked, verify_fix
 from services.result_safety import lint_llm_code
-from utils.scanner_env import scanner_env
+from utils import scanner_proc
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +70,8 @@ class AutofixResult:
     error: str | None = None
     # PoC linter hits on the added lines (task 1.6). Non-empty → never auto-apply.
     safety_warnings: list = field(default_factory=list)
+    # Step by step; see services.fix_verification. Never cached: rules change.
+    verification: dict = field(default_factory=dict)
 
 
 # ----------------------------------------------------------------- internals
@@ -99,12 +104,14 @@ def _git_apply_check(repo_path: str, diff_text: str) -> tuple[bool, str]:
         fh.write(diff_text if diff_text.endswith("\n") else diff_text + "\n")
         patch_path = fh.name
     try:
-        proc = subprocess.run(
+        proc = scanner_proc.run(
             ["git", "-C", repo_path, "apply", "--check", "--whitespace=nowarn", patch_path],
             capture_output=True,
             text=True,
             timeout=15,
-            env=scanner_env(),
+            needs_network=False,
+            checkout=repo_path,
+            readable=[patch_path],
         )
         return proc.returncode == 0, proc.stderr.strip()
     except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
@@ -116,51 +123,19 @@ def _git_apply_check(repo_path: str, diff_text: str) -> tuple[bool, str]:
             pass
 
 
-def _build_prompt(finding: dict, file_excerpt: str) -> str:
-    return (
-        f"Vulnerability: {finding.get('title') or finding.get('rule_id') or 'unknown'}\n"
-        f"CWE: {finding.get('cwe') or finding.get('cwe_id') or 'unknown'}\n"
-        f"Severity: {finding.get('severity', 'medium')}\n"
-        f"File: {finding.get('file_path')}\n"
-        f"Line: {finding.get('line_start') or finding.get('line') or '?'}\n"
-        f"Description: {(finding.get('description') or '')[:600]}\n"
-        f"\n"
-        f"--- Current file content (excerpt) ---\n"
-        f"{file_excerpt}\n"
-        f"--- end ---\n"
-        f"\n"
-        f"Produce a minimal unified diff that fixes ONLY this vulnerability. "
-        f"The diff's `---`/`+++` paths must be `a/{finding.get('file_path')}` "
-        f"and `b/{finding.get('file_path')}` so it applies from the repo root."
-    )
-
-
-def _inside(repo_path: str, rel_path: str) -> Path | None:
-    """``rel_path`` in the checkout, or None if it leads elsewhere.
-
-    Findings can come from outside (runner uploads), so ``../../etc/passwd`` or
-    a symlink in the repository must not become a file read.
-    """
-    root = Path(repo_path).resolve()
-    full = (root / rel_path.lstrip("/")).resolve()
-    return full if full.is_relative_to(root) else None
-
-
-def _read_excerpt(repo_path: str, rel_path: str, line: int, *, window: int = 40) -> str:
-    full = _inside(repo_path, rel_path)
-    if full is None or not full.is_file() or full.stat().st_size > 500_000:
-        return ""
-    try:
-        lines = full.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return ""
-    lo = max(0, int(line) - window // 2)
-    hi = min(len(lines), int(line) + window // 2)
-    numbered = [f"{i + 1:5d} | {lines[i]}" for i in range(lo, hi)]
-    return "\n".join(numbered)
-
-
 # ----------------------------------------------------------------- public API
+
+
+async def _verification(result: AutofixResult, finding: dict, repo_path: str) -> dict:
+    scanner = str(finding.get("detected_by") or "an unknown scanner")
+    if not result.applies_cleanly:
+        status = "failed" if result.diff else NOT_CHECKED
+        return unchecked(scanner, result.error or "There is no patch to check", applies=status)
+    record = await verify_fix(finding, repo_path, result.diff)
+    if record["verified"] and result.safety_warnings:
+        reason = "The patch adds code that needs a person to read it first"
+        record.update(verified=False, status=NOT_CHECKED, reason=reason)
+    return record
 
 
 async def generate_autofix(
@@ -172,112 +147,134 @@ async def generate_autofix(
     provider: str | None = None,
     model: str | None = None,
 ) -> AutofixResult:
-    """Generate a unified diff that fixes ``finding``. Cached per-fingerprint."""
-    fingerprint = finding.get("fingerprint") or "no-fp"
-    rel_path = finding.get("file_path") or ""
-    file_hash = _file_hash(_inside(repo_path, rel_path)) if rel_path else "no-file"
-
-    # Provider selection (env override → arg → orchestrator default).
-    chosen_provider = (
-        os.environ.get("FORTKNOXX_AUTOFIX_LLM") or provider or "anthropic"
-    ).lower()
-
-    # 1. Cache hit: same fingerprint + same file hash → reuse.
-    if db is not None:
-        try:
-            doc = await db[_CACHE_COLLECTION].find_one({"_id": tenant_key(fingerprint)})
-        except Exception as exc:
-            logger.debug("autofix cache read failed: %s", exc)
-            doc = None
-        if doc and doc.get("file_hash") == file_hash and doc.get("diff"):
-            return AutofixResult(
-                fingerprint=fingerprint,
-                file_hash=file_hash,
-                diff=doc["diff"],
-                applies_cleanly=bool(doc.get("applies_cleanly")),
-                cached=True,
-                provider=doc.get("provider", chosen_provider),
-                model=doc.get("model"),
-                safety_warnings=lint_llm_code(doc["diff"], diff=True),
-            )
-
-    if orchestrator is None:
-        return AutofixResult(
-            fingerprint=fingerprint, file_hash=file_hash, diff="",
-            applies_cleanly=False, cached=False, provider=chosen_provider,
-            model=model, error="no LLM orchestrator available",
-        )
-
-    # 2. Generate.
-    excerpt = _read_excerpt(
-        repo_path,
-        rel_path,
-        int(finding.get("line_start") or finding.get("line") or 0),
+    """A unified diff that fixes ``finding``, with the record of what was checked."""
+    result = await _propose(
+        finding, repo_path=repo_path, db=db, orchestrator=orchestrator, provider=provider, model=model
     )
+    result.verification = await _verification(result, finding, repo_path)
+    if db is not None:
+        await _keep_or_forget(db, result)
+    return result
+
+
+async def _keep_or_forget(db, result: AutofixResult) -> None:
+    """A diff judged not to work is never served again, so the model is asked anew."""
+    failed = result.verification.get("status") == "failed"
+    if result.cached and failed:
+        await _forget(db, result.fingerprint)
+    elif not result.cached and result.applies_cleanly and not failed:
+        await _remember(db, result)
+
+
+async def _forget(db, fingerprint: str) -> None:
     try:
-        raw = await orchestrator.generate_completion(
-            provider=chosen_provider,
-            model=model,
-            messages=[{"role": "user", "content": _build_prompt(finding, excerpt)}],
-            system_message=_SYSTEM_PROMPT,
-            temperature=0.0,
-            max_tokens=1500,
-        )
+        await db[_CACHE_COLLECTION].delete_one({"_id": tenant_key(fingerprint)})
+    except Exception as exc:  # noqa: BLE001 - the cache is an optimisation
+        logger.warning("autofix cache delete failed: %s", exc)
+
+
+async def _cached(db, fingerprint: str, file_hash: str, provider: str) -> AutofixResult | None:
+    try:
+        doc = await db[_CACHE_COLLECTION].find_one({"_id": tenant_key(fingerprint)})
     except Exception as exc:
-        logger.warning("autofix LLM call failed: %s", exc)
-        return AutofixResult(
-            fingerprint=fingerprint, file_hash=file_hash, diff="",
-            applies_cleanly=False, cached=False, provider=chosen_provider,
-            model=model, error=f"llm error: {exc}",
-        )
-
-    diff = _strip_fences(raw)
-    if not _looks_like_unified_diff(diff):
-        return AutofixResult(
-            fingerprint=fingerprint, file_hash=file_hash, diff=diff,
-            applies_cleanly=False, cached=False, provider=chosen_provider,
-            model=model, error="LLM did not return a unified diff",
-        )
-
-    # 3a. Scope check: an LLM fix may only touch the finding's own file.
-    scope_error = check_diff_scope(diff, rel_path)
-    if scope_error:
-        logger.warning("Autofix diff rejected by scope check: %s", scope_error)
-        return AutofixResult(
-            fingerprint=fingerprint, file_hash=file_hash, diff=diff,
-            applies_cleanly=False, cached=False, provider=chosen_provider,
-            model=model, error=f"evidence check: {scope_error}",
-        )
-
-    # 3b. Validate with git apply --check.
-    applies_cleanly, apply_err = _git_apply_check(repo_path, diff)
-    if not applies_cleanly:
-        logger.info("Autofix diff failed git apply --check: %s", apply_err)
-
-    result = AutofixResult(
+        logger.debug("autofix cache read failed: %s", exc)
+        return None
+    if not (doc and doc.get("file_hash") == file_hash and doc.get("diff")):
+        return None
+    return AutofixResult(
         fingerprint=fingerprint,
         file_hash=file_hash,
-        diff=diff,
-        applies_cleanly=applies_cleanly,
-        cached=False,
-        provider=chosen_provider,
-        model=model,
-        error=None if applies_cleanly else f"git apply --check: {apply_err}",
-        safety_warnings=lint_llm_code(diff, diff=True),
+        diff=doc["diff"],
+        applies_cleanly=bool(doc.get("applies_cleanly")),
+        cached=True,
+        provider=doc.get("provider", provider),
+        model=doc.get("model"),
+        safety_warnings=lint_llm_code(doc["diff"], diff=True),
     )
+
+
+async def _remember(db, result: AutofixResult) -> None:
+    """The verification is left out: rules change, so it is made again each time."""
+    stored = {k: v for k, v in asdict(result).items() if k != "verification"}
+    try:
+        await db[_CACHE_COLLECTION].update_one(
+            {"_id": tenant_key(result.fingerprint)},
+            {"$set": stored},
+            upsert=True,
+        )
+    except Exception as exc:
+        logger.debug("autofix cache write failed: %s", exc)
+
+
+async def _ask_model(orchestrator, finding: dict, repo_path: str, provider: str, model: str | None) -> str:
+    excerpt = _read_excerpt(
+        repo_path,
+        finding.get("file_path") or "",
+        int(finding.get("line_start") or finding.get("line") or 0),
+    )
+    return await orchestrator.generate_completion(
+        provider=provider,
+        model=model,
+        messages=[{"role": "user", "content": _build_prompt(finding, excerpt)}],
+        system_message=_SYSTEM_PROMPT,
+        temperature=0.0,
+        max_tokens=1500,
+    )
+
+
+def _check_diff(result: AutofixResult, repo_path: str, rel_path: str) -> None:
+    """Fill in ``applies_cleanly``, or why the diff is not usable."""
+    if not _looks_like_unified_diff(result.diff):
+        result.error = "LLM did not return a unified diff"
+        return
+    # An LLM fix may only touch the finding's own file.
+    if scope_error := check_diff_scope(result.diff, rel_path):
+        logger.warning("Autofix diff rejected by scope check: %s", scope_error)
+        result.error = f"evidence check: {scope_error}"
+        return
+    result.applies_cleanly, apply_err = _git_apply_check(repo_path, result.diff)
+    if not result.applies_cleanly:
+        logger.info("Autofix diff failed git apply --check: %s", apply_err)
+        result.error = f"git apply --check: {apply_err}"
+    result.safety_warnings = lint_llm_code(result.diff, diff=True)
     if result.safety_warnings:
-        logger.warning("Autofix diff flagged by PoC linter: %s",
-                       sorted({w["rule"] for w in result.safety_warnings}))
+        rules = sorted({w["rule"] for w in result.safety_warnings})
+        logger.warning("Autofix diff flagged by PoC linter: %s", rules)
 
-    # 4. Persist (only when the diff applies — never poison the cache).
-    if db is not None and applies_cleanly:
-        try:
-            await db[_CACHE_COLLECTION].update_one(
-                {"_id": tenant_key(fingerprint)},
-                {"$set": {**asdict(result), "fingerprint": fingerprint}},
-                upsert=True,
-            )
-        except Exception as exc:
-            logger.debug("autofix cache write failed: %s", exc)
 
+async def _propose(
+    finding: dict,
+    *,
+    repo_path: str,
+    db=None,
+    orchestrator=None,
+    provider: str | None = None,
+    model: str | None = None,
+) -> AutofixResult:
+    """The diff alone. Cached per (fingerprint, file hash)."""
+    rel_path = finding.get("file_path") or ""
+    # Provider selection (env override → arg → orchestrator default).
+    chosen = (os.environ.get("FORTKNOXX_AUTOFIX_LLM") or provider or "anthropic").lower()
+    result = AutofixResult(
+        fingerprint=finding.get("fingerprint") or "no-fp",
+        file_hash=_file_hash(_inside(repo_path, rel_path)) if rel_path else "no-file",
+        diff="",
+        applies_cleanly=False,
+        cached=False,
+        provider=chosen,
+        model=model,
+    )
+    if db is not None and (hit := await _cached(db, result.fingerprint, result.file_hash, chosen)):
+        return hit
+    if orchestrator is None:
+        result.error = "no LLM orchestrator available"
+        return result
+    try:
+        raw = await _ask_model(orchestrator, finding, repo_path, chosen, model)
+    except Exception as exc:
+        logger.warning("autofix LLM call failed: %s", exc)
+        result.error = f"llm error: {exc}"
+        return result
+    result.diff = _strip_fences(raw)
+    _check_diff(result, repo_path, rel_path)
     return result

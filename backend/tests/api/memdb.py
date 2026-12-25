@@ -177,6 +177,9 @@ class MemCollection:
         self.docs = [d for d in self.docs if not matches(d, query)]
         return SimpleNamespace(deleted_count=before - len(self.docs))
 
+    async def create_index(self, keys, **kwargs) -> None:
+        """Indexes change speed, not results."""
+
     async def count_documents(self, query) -> int:
         return len(self._matched(query))
 

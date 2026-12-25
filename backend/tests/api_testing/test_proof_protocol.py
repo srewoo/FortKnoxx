@@ -19,11 +19,11 @@ from engines.api_testing.proof import (
     signature_oracle,
     timing_oracle,
 )
+from engines.api_testing.proofs_owner import forged_owner_proof
 from engines.api_testing.proofs_read import cross_user_read_proof, unauthenticated_read_proof
 from engines.api_testing.proofs_write import (
     cross_user_delete_proof,
     cross_user_update_proof,
-    forged_owner_proof,
 )
 from tests.api_testing.fake_app import FakeApp
 

@@ -14,6 +14,7 @@ from engines.api_testing.http import build_client
 from engines.api_testing.identities import Identity
 from engines.api_testing.identity_store import load_identities
 from engines.api_testing.recipes import AuthMaterial, LoginFailed, login
+from engines.api_testing.verify_login import failed_check
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +35,7 @@ def choose(identities: list[Identity]) -> dict[str, Identity]:
     return {**chosen, "admin": admins[0]} if admins else chosen
 
 
-def _auth_config(identity: Identity, material: AuthMaterial) -> dict[str, Any]:
+def auth_config(identity: Identity, material: AuthMaterial) -> dict[str, Any]:
     """The form the probes read. ``identity`` lets the access tests log in again when a session ends."""
     headers = dict(material.headers)
     token = headers.get("Authorization", "")
@@ -66,7 +67,11 @@ async def log_in(db: Any, repo: dict[str, Any], base_url: str) -> dict[str, dict
     async with build_client(policy) as client:
         for part, identity in chosen.items():
             try:
-                configs[part] = _auth_config(identity, await login(identity.recipe, client))
+                material = await login(identity.recipe, client)
+                reason = await failed_check(identity, material, client)
+                if reason:
+                    raise LoginFailed(reason)
+                configs[part] = auth_config(identity, material)
             except (LoginFailed, EgressBlocked) as exc:
                 raise LiveIdentityError(f"Test user {identity.name} could not log in: {exc}") from exc
             except httpx.HTTPError as exc:

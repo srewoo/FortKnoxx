@@ -15,7 +15,7 @@ from tests.api_testing.fake_app import FakeApp
 
 A = {"bearer_token": "tA", "user_id": "1"}
 B = {"bearer_token": "tB", "user_id": "2"}
-ROUTES = [("GET", "/api/Notes/{id}"), ("POST", "/api/Notes"), ("PUT", "/api/Notes/{id}"),
+ROUTES = [("GET", "/api/Notes"), ("GET", "/api/Notes/{id}"), ("POST", "/api/Notes"), ("PUT", "/api/Notes/{id}"),
           ("DELETE", "/api/Notes/{id}")]
 
 

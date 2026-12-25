@@ -18,7 +18,7 @@ import shutil
 from pathlib import Path
 
 from scanners.problems import scan_problem
-from utils.scanner_env import scanner_env
+from utils import scanner_proc
 
 logger = logging.getLogger(__name__)
 
@@ -60,11 +60,11 @@ class LicenseScanner:
     async def _scan_python(self) -> list[dict]:
         cmd = [self.pip_licenses, "--format=json", "--with-urls"]
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await scanner_proc.create_subprocess_exec(
                 *cmd,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
-                env=scanner_env(),
+                needs_network=False,
             )
             stdout, _ = await proc.communicate()
             packages = json.loads(stdout.decode() or "[]")
@@ -79,14 +79,13 @@ class LicenseScanner:
         ]
 
     async def _scan_npm(self, repo_path: str) -> list[dict]:
-        cmd = [self.license_checker, "--json", "--production"]
+        cmd = [self.license_checker, "--json", "--production", "--start", repo_path]
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await scanner_proc.create_subprocess_exec(
                 *cmd,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
-                cwd=repo_path,
-                env=scanner_env(),
+                needs_network=False, checkout=repo_path,
             )
             stdout, _ = await proc.communicate()
             packages = json.loads(stdout.decode() or "{}")

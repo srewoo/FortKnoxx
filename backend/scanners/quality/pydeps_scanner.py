@@ -10,7 +10,7 @@ import subprocess
 from typing import Dict, List
 
 from scanners.problems import output_of, scan_problem
-from utils.scanner_env import scanner_env
+from utils import python_guard, scanner_proc
 
 logger = logging.getLogger(__name__)
 
@@ -53,25 +53,31 @@ async def scan(repo_path: str) -> List[Dict]:
         issues = []
 
         for package_name, package_path in packages:
+            if not package_name.isidentifier():  # else a folder called "--display=x" is an option
+                continue
             try:
                 # Run pydeps to detect circular dependencies
-                cmd = [
-                    "pydeps",
+                options = [
                     package_name,
+                    # The repository's .pydeps, setup.cfg, pyproject.toml and tox.ini can
+                    # name a program to start (display) and where to write (output).
+                    "--no-config",
+                    "--noshow",
                     "--show-cycles",
                     "--max-bacon", "2",  # Limit depth for performance
                     "--no-output",  # Only the text: drawing needs Graphviz
                     "--cluster",  # Group by package
                 ]
+                cmd = python_guard.command(repo_path, "pydeps.pydeps:pydeps", options)
 
                 result = await asyncio.to_thread(
-                    subprocess.run,
+                    scanner_proc.run,
                     cmd,
                     cwd=os.path.dirname(package_path),
                     capture_output=True,
                     text=True,
                     timeout=120,
-                    env=scanner_env()
+                    needs_network=False, checkout=repo_path
                 )
 
                 output_of(result, f"pydeps ({package_name})")

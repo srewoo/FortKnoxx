@@ -40,7 +40,12 @@ export function Ai() {
           <strong>A second opinion.</strong> Up to {maxFindingsSentToLlm} code findings per scan are checked. The AI can move
           a finding to Needs review, but never delete it, and the release gate still counts it.
         </li>
-        <li><strong>Get AI Fix.</strong> Suggests a fix for the finding you opened. Review it before you use it.</li>
+        <li><strong>Get advice.</strong> Explains how to fix the finding you opened. Nothing checks this text.</li>
+        <li>
+          <strong>Propose a fix.</strong> Asks the model for a patch and checks it: does it apply, and does the scanner
+          that found the problem still report it. Tests are not run. Read the patch, then copy or download it;
+          FortKnoxx never changes your repository.
+        </li>
       </Bullets>
     </Section>
   );
@@ -88,9 +93,16 @@ export function Pipelines() {
         ]}
       />
       <p>
-        Every profile also fails on incomplete scans and on vulnerabilities known to be exploited. All endpoints are in the{" "}
-        <a href={`${API}/docs`} target="_blank" rel="noopener noreferrer" className={link}>API docs</a>.
+        Every profile also fails on incomplete scans and on vulnerabilities known to be exploited. To browse all endpoints, start a
+        development server with <Code>FORTKNOXX_API_DOCS=true</Code> and open <Code>{API}/docs</Code>.
       </p>
+      <Sub title="Send findings to DefectDojo">
+        <p>
+          Under Connections in <Link to="/settings/connections" className={link}>Settings</Link>, enter the address of
+          DefectDojo, an engagement number and a token. The token is needed on every save and is never shown again.
+          Nothing is sent on its own: someone chooses Send to DefectDojo in the Export menu of a scan.
+        </p>
+      </Sub>
     </Section>
   );
 }

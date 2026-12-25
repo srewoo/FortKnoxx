@@ -27,7 +27,9 @@ contract.
 
 ## Viewing
 
-- Local: `http://localhost:8000/docs` (Swagger UI) and `/redoc`.
+- Local: `http://localhost:8000/docs` (Swagger UI) and `/redoc`. Both, and
+  `/openapi.json`, are off by default: start the backend with
+  `FORTKNOXX_API_DOCS=true`, on a development machine only.
 - Static render of the committed file: open `openapi.yaml` in any
   Swagger/Redoc viewer, or paste into <https://editor.swagger.io>.
 

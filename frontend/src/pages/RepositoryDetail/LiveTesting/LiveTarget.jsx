@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
+import { Checkbox } from "@/components/ui/checkbox";
 
 const ENVIRONMENTS = [
   { id: "development", label: "Development" },
@@ -11,14 +11,31 @@ const ENVIRONMENTS = [
   { id: "production", label: "Production (needs an approval for every test)" },
 ];
 
+/**
+ * What the form sends. The environment and the private-address switch go only when the
+ * person changed them: the server keeps what is stored and treats a new, unlabelled
+ * target as production, so the browser never states a label nobody chose.
+ */
+export function targetRequest({ environment, isPrivate, target, touched, url }) {
+  return {
+    target_url: url.trim(),
+    openapi_url: target.openapi_url,
+    ...(touched.environment ? { environment } : {}),
+    ...(touched.isPrivate ? { allow_private: isPrivate } : {}),
+  };
+}
+
 export default function LiveTarget({ busy, onSave, target }) {
   const [url, setUrl] = useState(target.target_url ?? "");
-  const [environment, setEnvironment] = useState(target.target_environment ?? "staging");
-  const [isPrivate, setIsPrivate] = useState(target.allow_private_dast);
+  // Unlabelled reads as production, which is how the server treats it.
+  const [environment, setEnvironment] = useState(target.target_environment ?? "production");
+  const [isPrivate, setIsPrivate] = useState(Boolean(target.allow_private_dast));
+  const [touched, setTouched] = useState({ environment: false, isPrivate: false });
+  const isNew = !target.target_url;
 
   const submit = (event) => {
     event.preventDefault();
-    onSave({ target_url: url.trim(), environment, allow_private: isPrivate, openapi_url: target.openapi_url });
+    onSave(targetRequest({ environment, isPrivate, target, touched, url }));
   };
 
   return (
@@ -30,17 +47,39 @@ export default function LiveTarget({ busy, onSave, target }) {
         </div>
         <div className="space-y-2">
           <Label htmlFor="live-environment">Environment</Label>
-          <Select value={environment} onValueChange={setEnvironment}>
-            <SelectTrigger id="live-environment"><SelectValue /></SelectTrigger>
+          <Select
+            value={environment}
+            onValueChange={(value) => {
+              setEnvironment(value);
+              setTouched((old) => ({ ...old, environment: true }));
+            }}
+          >
+            <SelectTrigger id="live-environment" data-testid="live-environment" data-environment={environment}><SelectValue /></SelectTrigger>
             <SelectContent>
               {ENVIRONMENTS.map((e) => <SelectItem key={e.id} value={e.id}>{e.label}</SelectItem>)}
             </SelectContent>
           </Select>
+          {isNew && !touched.environment && (
+            <p className="text-xs text-muted-foreground" data-testid="live-environment-note">
+              A new application is treated as production until you say otherwise.
+            </p>
+          )}
         </div>
       </div>
-      <div className="flex items-center gap-3">
-        <Switch id="live-private" checked={isPrivate} onCheckedChange={setIsPrivate} />
-        <Label htmlFor="live-private">It runs on a private network address</Label>
+      <div className="space-y-1">
+        <div className="flex items-center gap-3">
+          <Checkbox
+            id="live-private"
+            checked={isPrivate}
+            onCheckedChange={(value) => {
+              setIsPrivate(value === true);
+              setTouched((old) => ({ ...old, isPrivate: true }));
+            }}
+            data-testid="live-private"
+          />
+          <Label htmlFor="live-private">It runs on a private network address</Label>
+        </div>
+        <p className="text-xs text-muted-foreground">Lets live tests reach addresses inside your network. Saved with the form; the server may refuse it for your role.</p>
       </div>
       <Button type="submit" variant="outline" disabled={busy}>Save</Button>
     </form>

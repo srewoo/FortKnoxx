@@ -1,17 +1,6 @@
-"""
-Business Logic Vulnerability Detection Engine
-Detects workflow bypasses, IDOR, race conditions, and logic flaws
-"""
+"""Business-logic checks on source code: request flows and rules over them (static analysis only)."""
 
-from .flow_analyzer import FlowAnalyzer, APIEndpoint, FlowGraph
+from .flow_analyzer import APIEndpoint, FlowAnalyzer, FlowGraph
 from .rule_engine import LogicRuleEngine, LogicViolation
-from .attack_simulator import LogicAttackSimulator
 
-__all__ = [
-    "FlowAnalyzer",
-    "APIEndpoint",
-    "FlowGraph",
-    "LogicRuleEngine",
-    "LogicViolation",
-    "LogicAttackSimulator"
-]
+__all__ = ["APIEndpoint", "FlowAnalyzer", "FlowGraph", "LogicRuleEngine", "LogicViolation"]

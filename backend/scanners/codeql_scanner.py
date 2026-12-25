@@ -13,7 +13,8 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from scanners.problems import scan_problem
-from utils.scanner_env import scanner_env
+from utils import scanner_proc
+from utils.checkout_view import private_dir
 
 logger = logging.getLogger(__name__)
 
@@ -59,22 +60,14 @@ class CodeQLScanner:
             if not languages:
                 languages = await self._detect_languages(repo_path)
 
-            # Create CodeQL database
-            db_path = await self._create_database(repo_path, languages)
-
-            if not db_path:
-                return []
-
-            # Run analysis
-            results = await self._run_queries(db_path, languages)
-
-            # Parse results
-            vulnerabilities = await self._parse_results(results, repo_path)
-
-            # Cleanup
-            await self._cleanup_database(db_path)
-
-            return vulnerabilities
+            # The database lives outside the checkout (a committed link there would
+            # redirect the writes) and is removed however the run ends.
+            with private_dir("codeql") as work:
+                db_path = await self._create_database(repo_path, languages, work)
+                if not db_path:
+                    return []
+                results = await self._run_queries(db_path, languages)
+                return await self._parse_results(results, repo_path)
 
         except Exception as e:
             scan_problem(f"CodeQL scan error: {str(e)}")
@@ -113,16 +106,14 @@ class CodeQLScanner:
         logger.info(f"Detected languages: {languages}")
         return languages
 
-    async def _create_database(self, repo_path: str, languages: List[str]) -> Optional[str]:
+    async def _create_database(self, repo_path: str, languages: List[str], work: str) -> Optional[str]:
         """Create CodeQL database"""
-        db_path = f"{repo_path}/.codeql-db"
-
-        # Remove existing database
-        if os.path.exists(db_path):
-            import shutil
-            shutil.rmtree(db_path)
-
-        language_str = ','.join(languages)
+        db_path = os.path.join(work, "db")
+        # Building Go or C/C++ runs the repository's own build scripts.
+        if skipped := [name for name in languages if name in ("go", "cpp")]:
+            scan_problem(f"CodeQL did not analyse {', '.join(skipped)}: that needs the project to be built")
+        if not (language_str := ','.join(name for name in languages if name not in skipped)):
+            return None
 
         cmd = [
             self.codeql_path,
@@ -130,14 +121,15 @@ class CodeQLScanner:
             db_path,
             f"--language={language_str}",
             f"--source-root={repo_path}",
-            "--overwrite"
+            "--overwrite",
+            "--build-mode=none",
         ]
 
         try:
-            result = await asyncio.to_thread(subprocess.run,
+            result = await asyncio.to_thread(scanner_proc.run,
                 cmd,
                 capture_output=True, text=True,
-                timeout=600, env=scanner_env()  # 10 minutes
+                timeout=600, needs_network=True, checkout=repo_path, repo_writable=True, writable=[work]
             )
 
             if result.returncode == 0:
@@ -172,10 +164,10 @@ class CodeQLScanner:
         ]
 
         try:
-            result = await asyncio.to_thread(subprocess.run,
+            result = await asyncio.to_thread(scanner_proc.run,
                 cmd,
                 capture_output=True, text=True,
-                timeout=600, env=scanner_env()
+                timeout=600, needs_network=False, writable=[os.path.dirname(db_path)]
             )
 
             if result.returncode == 0:
@@ -357,16 +349,6 @@ class CodeQLScanner:
                 flows.append(flow_steps)
 
         return flows if flows else None
-
-    async def _cleanup_database(self, db_path: str):
-        """Clean up CodeQL database"""
-        try:
-            if os.path.exists(db_path):
-                shutil.rmtree(db_path)
-                logger.info(f"Cleaned up CodeQL database: {db_path}")
-        except Exception as e:
-            logger.warning(f"Failed to cleanup CodeQL database: {str(e)}")
-
 
 # Installation instructions
 """

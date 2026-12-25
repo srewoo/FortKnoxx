@@ -14,6 +14,9 @@ const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 // in JS-readable storage.
 axios.defaults.withCredentials = true;
 
+// The server's message says how long to wait.
+const throttled = (err) => (err?.response?.status === 429 ? err.response.data?.detail : null);
+
 /**
  * Blocks the app until the backend confirms an authenticated session.
  * A 401 from any later request drops back to the sign-in form.
@@ -30,7 +33,10 @@ export default function AuthGate({ children }) {
       const { data } = await axios.get(`${API}/auth/me`);
       setMe(data);
       setState("signed-in");
-    } catch {
+    } catch (err) {
+      // No answer at all is not "signed out": say so, or the form reads as a rejected session.
+      const unreachable = err?.response ? "" : "Could not reach the FortKnoxx API. Check that the server is running, then sign in.";
+      setError(throttled(err) || unreachable);
       setState("signed-out");
     }
   }, []);
@@ -59,7 +65,8 @@ export default function AuthGate({ children }) {
       setToken("");
       await check(); // loads role and permissions
     } catch (err) {
-      setError(err?.response?.status === 401 ? "That token was not accepted." : "Could not reach the FortKnoxx API.");
+      const rejected = err?.response?.status === 401 ? "That token was not accepted." : null;
+      setError(throttled(err) || rejected || "Could not reach the FortKnoxx API.");
     } finally {
       setSubmitting(false);
     }

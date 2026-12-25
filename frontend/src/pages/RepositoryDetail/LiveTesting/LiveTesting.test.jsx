@@ -1,5 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import AccessMatrix, { openedSince } from "./AccessMatrix";
+import LiveTarget, { targetRequest } from "./LiveTarget";
+import { runSentence } from "./RunTab";
 import { EMPTY, toRequest } from "./recipe";
 import TestUsers from "./TestUsers";
 
@@ -48,4 +50,48 @@ it("should list test users without any secret", () => {
   expect(html).toContain("alice");
   expect(html).toContain("two-factor");
   expect(html).not.toContain("****");
+});
+
+describe("LiveTarget", () => {
+  const untouched = { environment: false, isPrivate: false };
+
+  it("should preselect Production for a new application and say so", () => {
+    const html = renderToStaticMarkup(<LiveTarget target={{ target_url: null, allow_private_dast: false }} onSave={() => {}} />);
+    expect(html).toContain("treated as production until you say otherwise");
+    expect(html).toContain('data-environment="production"');
+  });
+
+  it("should not send a label or the private switch that nobody changed", () => {
+    const target = { target_url: null, openapi_url: null };
+    expect(targetRequest({ environment: "production", isPrivate: false, target, touched: untouched, url: " https://a.io " })).toEqual({
+      target_url: "https://a.io", openapi_url: null,
+    });
+  });
+
+  it("should send only what the person changed", () => {
+    const target = { target_url: "https://a.io", openapi_url: "https://a.io/openapi.json" };
+    expect(targetRequest({ environment: "staging", isPrivate: true, target, touched: { environment: true, isPrivate: false }, url: "https://a.io" })).toEqual({
+      target_url: "https://a.io", openapi_url: "https://a.io/openapi.json", environment: "staging",
+    });
+    expect(targetRequest({ environment: "staging", isPrivate: true, target, touched: { environment: false, isPrivate: true }, url: "https://a.io" })).toEqual({
+      target_url: "https://a.io", openapi_url: "https://a.io/openapi.json", allow_private: true,
+    });
+  });
+
+  it("should not show the new-application note for a saved one", () => {
+    const html = renderToStaticMarkup(<LiveTarget target={{ target_url: "https://a.io", target_environment: "staging", allow_private_dast: false }} onSave={() => {}} />);
+    expect(html).not.toContain("treated as production");
+    expect(html).toContain('data-environment="staging"');
+  });
+});
+
+describe("runSentence", () => {
+  it("should never call a partial, cancelled or timed-out test finished", () => {
+    for (const status of ["partial", "cancelled", "timed_out", "failed"]) {
+      expect(runSentence({ isReady: true, isRunning: false, started: { status } })).not.toContain("has finished");
+    }
+    expect(runSentence({ isReady: true, isRunning: false, started: { status: "completed" } })).toBe("The test has finished.");
+    expect(runSentence({ isReady: true, isRunning: true, started: { status: "running" } })).toBe("The test is running.");
+    expect(runSentence({ isReady: false, isRunning: false, started: null })).toContain("Needs the address");
+  });
 });

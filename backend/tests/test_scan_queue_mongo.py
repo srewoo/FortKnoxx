@@ -8,11 +8,12 @@ from __future__ import annotations
 import asyncio
 import os
 import uuid
+from datetime import UTC, datetime
 
 import pytest
 from motor.motor_asyncio import AsyncIOMotorClient
 
-from services import scan_queue, scan_worker
+from services import scan_jobs, scan_queue, scan_worker
 from services.pull_requests.enqueue import enqueue_pull_request
 from services.pull_requests.scan import known_findings
 
@@ -110,3 +111,37 @@ async def test_the_baseline_is_found_whether_scan_type_is_null_or_missing(db):
     await db.scans.insert_one({**done, "id": "pr", "started_at": "3", "scan_type": "pull_request"})
     await db.vulnerabilities.insert_many([{"scan_id": s, "fingerprint": s} for s in ("old", "new", "pr")])
     assert (await known_findings(db, "r")).fingerprints == {"new"}
+
+
+@_with_db
+async def test_results_stored_per_scanner_survive_a_lost_worker(db):
+    """Checkpoints on real MongoDB: tenant stamping, the unscoped-array write and the ending."""
+    from db_client.tenant_scope import TenantDatabase
+    from services.scan_pipeline import checkpoints
+    from services.scan_pipeline.tracking import ScanContext
+    from utils.scanner_health import ScanExecutionReport
+
+    scoped = TenantDatabase(db, scan_jobs.system_principal("default"))
+    # A fresh cached catalogue: otherwise triage fetches the real one from the internet.
+    await db.kev_cache.insert_one({"id": "catalog", "cves": [], "fetched_at": datetime.now(UTC).isoformat()})
+    lease = {"worker": "gone:1", "until": 0}
+    await db.scans.insert_one(_scan("a", status="running", lease=lease))
+    await db.repositories.insert_one({"id": "r", "tenant_id": "default"})
+    report = ScanExecutionReport(scan_id="a")
+    ctx = ScanContext("r", "a", "/gone", None, None, None, report)
+    place = {"scan_id": "a", "repo_id": "r", "file_path": "a.py", "line_start": 3, "line_end": 3}
+    finding = {**place, "title": "kept", "severity": "high"}
+    stored = {"vulnerabilities": [finding], "quality_issues": [], "compliance_issues": []}
+    checkpoint = checkpoints.Checkpoint(scoped, ctx, "c" * 40, lambda name, results: stored)
+    await checkpoint.start(["semgrep", "gitleaks"])
+    report.record_scanner_result("semgrep", success=True, findings_count=1)
+    await checkpoint.save("semgrep", [])
+    await db.scans.update_one({"id": "a"}, {"$set": {"job.attempts": scan_queue.MAX_ATTEMPTS}})
+
+    for scan in await scan_queue.requeue_abandoned(db, "me:2"):
+        await scan_jobs.report_given_up(db, scan)
+
+    scan = await db.scans.find_one({"id": "a"})
+    assert scan["status"] == "failed" and "interrupted twice" in scan["error_message"]
+    assert [v["title"] for v in await db.vulnerabilities.find({"scan_id": "a"}).to_list(None)] == ["kept"]
+    assert await db.scan_checkpoints.count_documents({}) == 0

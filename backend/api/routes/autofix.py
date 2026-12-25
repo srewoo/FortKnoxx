@@ -3,9 +3,9 @@
 Why a separate route from the existing AI-fix recommendation endpoint:
   • The legacy endpoint returns markdown advice. UIs that already render
     markdown still work.
-  • This endpoint returns a structured ``AutofixResult`` with a verified
-    unified diff and a ``applies_cleanly`` flag — what the future
-    "Apply fix" button needs.
+  • This endpoint returns a structured ``AutofixResult``: the unified diff
+    and ``verification``, the record of what was checked about it — what the
+    future "Apply fix" button needs.
 
 Both endpoints can coexist; this one is additive.
 """
@@ -90,4 +90,7 @@ async def create_autofix(
         )
     finally:
         cleanup(checkout)
+    await db[located[0]].update_one(
+        {"id": finding["id"]}, {"$set": {"fix_verification": result.verification}}
+    )
     return asdict(result)

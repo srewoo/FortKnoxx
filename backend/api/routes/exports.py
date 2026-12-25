@@ -80,7 +80,7 @@ async def save_defectdojo(
 ) -> dict[str, Any]:
     try:
         # DefectDojo usually runs inside the company network.
-        url = validate_target_url(payload.base_url, allow_private=True)
+        url = validate_target_url(payload.base_url, allow_private=True, allow_userinfo=True)
     except TargetGuardError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
     await defectdojo.save(
@@ -106,7 +106,7 @@ async def send_to_defectdojo(
         raise HTTPException(status.HTTP_409_CONFLICT, "Set up DefectDojo in Settings first")
     findings = await findings_of(db, scan)
     try:  # the name may point elsewhere than when it was saved
-        await asyncio.to_thread(validate_target_url, saved.base_url, allow_private=True)
+        await asyncio.to_thread(validate_target_url, saved.base_url, allow_private=True, allow_userinfo=True)
     except TargetGuardError as exc:
         raise HTTPException(502, str(exc)) from exc
     client = DefectDojoClient(saved.base_url, saved.api_token)

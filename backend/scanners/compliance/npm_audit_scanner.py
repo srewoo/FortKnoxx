@@ -19,7 +19,8 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from scanners.problems import cap, json_of, output_of, scan_problem
-from utils.scanner_env import scanner_env
+from scanners.static_manifests import on_node_manifests
+from utils import scanner_proc
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +48,7 @@ class NpmAuditScanner:
         """Check if npm is installed"""
         return self.npm_path is not None
 
+    @on_node_manifests
     async def scan(self, repo_path: str) -> List[Dict]:
         """
         Run npm/yarn audit on Node.js projects in the repository.
@@ -62,7 +64,6 @@ class NpmAuditScanner:
             return []
 
         results = []
-
         try:
             repo = Path(repo_path)
 
@@ -92,13 +93,13 @@ class NpmAuditScanner:
             ]
 
             result = await asyncio.to_thread(
-                subprocess.run,
+                scanner_proc.run,
                 cmd,
                 capture_output=True,
                 text=True,
                 timeout=300,
                 cwd=str(project_dir),
-                env=scanner_env()
+                needs_network=True, checkout=repo_path
             )
 
             # Exit 1 means vulnerabilities were found; an "error" object that npm could not check.
@@ -123,16 +124,16 @@ class NpmAuditScanner:
                 "--json"
             ]
             # A repository may name its own Yarn program (yarnPath). Never run that.
-            env = {**scanner_env(), "YARN_IGNORE_PATH": "1"}
+            env = {"YARN_IGNORE_PATH": "1", "COREPACK_ENABLE_PROJECT_SPEC": "0"}
 
             result = await asyncio.to_thread(
-                subprocess.run,
+                scanner_proc.run,
                 cmd,
                 capture_output=True,
                 text=True,
                 timeout=300,
                 cwd=str(project_dir),
-                env=env,
+                extra_env=env, needs_network=True, checkout=repo_path,
             )
 
             # One JSON object per line; the exit code is a bit mask of severities (1-31).
@@ -168,7 +169,6 @@ class NpmAuditScanner:
             severity = vuln_info.get("severity", "moderate")
             via = vuln_info.get("via", [])
 
-            # Get advisory details
             advisory_details = []
             for v in via:
                 if isinstance(v, dict):

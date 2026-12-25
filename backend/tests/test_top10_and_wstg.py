@@ -1,4 +1,4 @@
-"""Tests for SkillSpector, YAML-DSL runner, Rich Web Fingerprinting, Sandboxed Verify, and WSTG."""
+"""Tests for SkillSpector, Rich Web Fingerprinting, Sandboxed Verify, and WSTG."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ import httpx
 import pytest
 
 from engines.payloads.contextual_selector import detect_tech_stack
-from engines.specialized.yaml_dsl_runner import load_yaml_templates, run_yaml_templates
 from exporters.html_report import render_html_report
 from scanners.skill_spector import scan_repo_skills
 from services.coverage_ledger import build_coverage_ledger
@@ -30,47 +29,6 @@ def test_skill_spector_detects_malicious_skill_and_mcp_config(tmp_path: Path):
     assert "ai-prompt-injection" in cats
     assert "mcp-hardcoded-secret" in cats
     assert "mcp-overprivileged" in cats
-
-
-@pytest.mark.asyncio
-async def test_yaml_dsl_runner_loads_and_matches(tmp_path: Path, monkeypatch):
-    def _public_dns(host, port, *args, **kwargs):
-        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
-
-    monkeypatch.setattr("services.target_guard.socket.getaddrinfo", _public_dns)
-
-    tpl_dir = tmp_path / ".fortknoxx" / "templates"
-    tpl_dir.mkdir(parents=True)
-    (tpl_dir / "exposed-git.yaml").write_text(
-        """
-id: exposed-git-head
-info:
-  name: Exposed .git/HEAD
-  severity: high
-  wstg_id: WSTG-CONF-05
-http:
-  - method: GET
-    path: ["/.git/HEAD"]
-    matchers-condition: and
-    matchers:
-      - type: status
-        status: [200]
-      - type: word
-        words: ["ref: refs/"]
-"""
-    )
-    templates = load_yaml_templates(tpl_dir)
-    assert len(templates) == 1
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/.git/HEAD":
-            return httpx.Response(200, text="ref: refs/heads/main\n")
-        return httpx.Response(404)
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        findings = await run_yaml_templates("https://staging.example.com", templates, http_client=client)
-    assert len(findings) == 1
-    assert findings[0]["wstg_id"] == "WSTG-CONF-05"
 
 
 def test_rich_web_fingerprinting():

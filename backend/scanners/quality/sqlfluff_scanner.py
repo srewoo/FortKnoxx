@@ -10,10 +10,21 @@ import os
 import subprocess
 from typing import Dict, List
 
+from scanners.inline_suppression import files_with, mark_hidden, nearest_above
 from scanners.problems import json_of, scan_problem
-from utils.scanner_env import scanner_env
+from utils import scanner_proc
 
 logger = logging.getLogger(__name__)
+
+# The repository's configuration can name Python to import, and in-file
+# directives still apply with it ignored: they can set library_path, which the
+# default jinja templater imports. The raw templater never renders anything.
+_UNTRUSTED_REPOSITORY = (
+    "--ignore-local-config",  # also: pyproject.toml, setup.cfg and friends could switch rules off
+    "--disregard-sqlfluffignores",
+    "--templater", "raw",
+    "--library-path", "none",
+)
 
 
 def find_sql_files(repo_path: str) -> List[str]:
@@ -48,44 +59,9 @@ async def scan(repo_path: str) -> List[Dict]:
 
         logger.info(f"Found {len(sql_files)} SQL files to scan")
 
-        # Run SQLFluff lint
-        cmd = [
-            "sqlfluff",
-            "lint",
-            "--format", "json",
-            "--dialect", "ansi",  # Use ANSI SQL as default, can be configured
-        ]
-        cmd.extend(sql_files)
-
-        result = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, text=True, timeout=300, env=scanner_env())
-
-        # Exit 1 means violations were found.
-        findings = json_of(result, "SQLFluff", ok=(0, 1)) or []
-        issues = []
-
-        for file_result in findings:
-            file_path = file_result.get("filepath", "")
-            violations = file_result.get("violations", [])
-
-            for violation in violations:
-                # Map to vulnerability format
-                severity = map_severity(violation.get("rule_code", ""))
-
-                issue = {
-                    "title": f"SQL Issue: {violation.get('description', 'SQL quality issue')}",
-                    "description": violation.get("description", ""),
-                    "severity": severity,
-                    "file_path": file_path,
-                    "line_start": violation.get("line_no", 0),
-                    "line_end": violation.get("line_no", 0),
-                    "code_snippet": violation.get("line_pos", ""),
-                    "rule_code": violation.get("rule_code", ""),
-                    "detected_by": "sqlfluff",
-                    "category": "SQL Security",
-                    "owasp_category": "A03",  # Injection
-                    "cwe": "CWE-89",  # SQL Injection
-                }
-                issues.append(issue)
+        issues = await _lint(sql_files, repo_path, "--disable-noqa")
+        if any(files_with(repo_path, "sqlfluff", lambda name: name.lower().endswith(".sql"))):
+            mark_hidden(issues, await _lint(sql_files, repo_path), _key, _directive)
 
         logger.info(f"SQLFluff found {len(issues)} SQL issues")
         return issues
@@ -99,6 +75,54 @@ async def scan(repo_path: str) -> List[Dict]:
     except Exception as e:
         scan_problem(f"SQLFluff scan failed: {str(e)}")
         return []
+
+
+async def _lint(sql_files: list[str], repo_path: str, *extra: str) -> list[dict]:
+    cmd = [
+        "sqlfluff",
+        "lint",
+        "--format", "json",
+        "--dialect", "ansi",  # Use ANSI SQL as default, can be configured
+        *_UNTRUSTED_REPOSITORY,
+        *extra,
+        *sql_files,
+    ]
+    result = await asyncio.to_thread(
+        scanner_proc.run, cmd, capture_output=True, text=True, timeout=300,
+        needs_network=False, checkout=repo_path,
+    )
+    # Exit 1 means violations were found.
+    findings = json_of(result, "SQLFluff", ok=(0, 1)) or []
+    return [
+        _to_issue(file_result.get("filepath", ""), violation)
+        for file_result in findings
+        for violation in file_result.get("violations", [])
+    ]
+
+
+def _to_issue(file_path: str, violation: dict) -> dict:
+    return {
+        "title": f"SQL Issue: {violation.get('description', 'SQL quality issue')}",
+        "description": violation.get("description", ""),
+        "severity": map_severity(violation.get("code", "")),
+        "file_path": file_path,
+        "line_start": violation.get("start_line_no", 0),
+        "line_end": violation.get("end_line_no", violation.get("start_line_no", 0)),
+        "code_snippet": str(violation.get("start_line_pos", "")),
+        "rule_code": violation.get("code", ""),
+        "detected_by": "sqlfluff",
+        "category": "SQL Security",
+        "owasp_category": "A03",  # Injection
+        "cwe": "CWE-89",  # SQL Injection
+    }
+
+
+def _key(finding: dict) -> tuple:
+    return finding["file_path"], finding["line_start"], finding["code_snippet"], finding["rule_code"]
+
+
+def _directive(finding: dict) -> str:
+    return nearest_above(finding["file_path"], finding["line_start"], "sqlfluff")
 
 
 def map_severity(rule_code: str) -> str:

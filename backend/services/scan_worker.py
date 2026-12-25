@@ -12,7 +12,8 @@ import os
 from typing import Any
 
 from services import scan_queue
-from services.scan_jobs import report_given_up, run_job
+from services.scan_jobs import finish_orphans, report_given_up, run_job
+from services.scan_pipeline.schedule import configured_concurrency
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +37,7 @@ class ScanWorker:
         self._tasks: list[asyncio.Task] = []
 
     async def start(self) -> None:
+        configured_concurrency()  # a bad setting stops the start, not every scan
         await scan_queue.ensure_indexes(self.db)
         await self._requeue(starting=True)
         loops = [self._forever(self._work, self.idle_s) for _ in range(self.slots)]
@@ -61,6 +63,7 @@ class ScanWorker:
 
     async def _clean(self) -> bool:
         await self._requeue()
+        await finish_orphans(self.db)
         return False
 
     async def _requeue(self, *, starting: bool = False) -> None:
@@ -76,11 +79,13 @@ class ScanWorker:
 
     async def _run(self, scan: dict[str, Any]) -> None:
         job = asyncio.create_task(run_job(self.db, scan))
+        stopped = False
         try:
             while not (await asyncio.wait({job}, timeout=self.renew_s))[0]:
-                if not await self._still_ours(scan):
+                # Cancelled once: a second cancel would interrupt storing what was found.
+                if not stopped and not await self._still_ours(scan):
                     logger.info("Scan %s was cancelled or taken over; stopping it", scan["id"])
-                    job.cancel()
+                    stopped = job.cancel()
             await asyncio.gather(job, return_exceptions=True)
         except asyncio.CancelledError:
             job.cancel()
@@ -101,9 +106,10 @@ class ScanWorker:
 async def _main() -> None:
     import signal
 
-    from api.lifespan import bind_services, create_mongo
+    from api.lifespan import bind_services, create_mongo, require_database
 
     client, db = create_mongo()
+    await require_database(db)
     await bind_services(client, db)
     worker = ScanWorker(db, slots=max(configured_workers(), 1))
     await worker.start()

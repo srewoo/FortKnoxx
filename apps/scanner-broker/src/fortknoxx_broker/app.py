@@ -1,4 +1,4 @@
-"""HTTP surface: run an allowlisted profile against a job directory, or inspect an image.
+"""HTTP surface: run or stop an allowlisted profile's job, or inspect an image.
 
 Every request is authenticated, every decision is audit-logged, and no
 request field reaches a Docker flag.
@@ -17,7 +17,8 @@ from pydantic import BaseModel, Field
 
 from .config import Settings
 from .policy import PolicyError, build_run_argv, container_name, job_mount, resolve_job_dir
-from .runner import DockerRunner
+from .runner import DockerRunner, RunResult
+from .stop import Jobs, add_stop_route
 
 audit = logging.getLogger("fortknoxx_broker.audit")
 
@@ -46,6 +47,7 @@ def _caller_id(token: str) -> str:
 def create_app(settings: Settings, runner: DockerRunner | None = None) -> FastAPI:
     runner = runner or DockerRunner(settings.docker_bin)
     slots = asyncio.Semaphore(settings.max_concurrent)
+    jobs = Jobs()
     app = FastAPI(title="FortKnoxx scanner broker", docs_url=None, redoc_url=None, openapi_url=None)
 
     def authenticate(request: Request) -> str:
@@ -70,6 +72,7 @@ def create_app(settings: Settings, runner: DockerRunner | None = None) -> FastAP
         return {
             "docker": await runner.available(),
             "require_digest": settings.require_digest,
+            "require_confined_network": settings.require_confined_network,
             "profiles": {n: {"image": p.image, "pinned": p.pinned} for n, p in settings.profiles.items()},
         }
 
@@ -89,6 +92,7 @@ def create_app(settings: Settings, runner: DockerRunner | None = None) -> FastAP
                 ),
                 args=body.args,
                 require_digest=settings.require_digest,
+                require_confined_network=settings.require_confined_network,
             )
         except PolicyError as exc:
             audit.warning("broker.run denied", extra={"audit": {**record, "decision": "deny", "reason": str(exc)}})
@@ -100,10 +104,16 @@ def create_app(settings: Settings, runner: DockerRunner | None = None) -> FastAP
         except TimeoutError as exc:
             audit.warning("broker.run busy", extra={"audit": {**record, "decision": "busy"}})
             raise HTTPException(503, "broker busy", headers={"Retry-After": "30"}) from exc
+        name = container_name(profile, body.job_id)
         try:
-            audit.info("broker.run allow", extra={"audit": {**record, "decision": "allow", "image": profile.image}})
-            result = await runner.run(argv, name=container_name(profile, body.job_id), timeout_s=timeout)
+            if jobs.is_stopped(name):  # stopped while it waited for a slot
+                result = RunResult(None, False, "", "", 0.0)
+            else:
+                audit.info("broker.run allow", extra={"audit": {**record, "decision": "allow", "image": profile.image}})
+                jobs.started(name)
+                result = await runner.run(argv, name=name, timeout_s=timeout)
         finally:
+            jobs.finished(name)
             slots.release()
         audit.info(
             "broker.run done",
@@ -115,6 +125,7 @@ def create_app(settings: Settings, runner: DockerRunner | None = None) -> FastAP
             "timed_out": result.timed_out,
             "stdout_tail": result.stdout_tail,
             "stderr_tail": result.stderr_tail,
+            "stopped": jobs.is_stopped(name),
         }
 
     @app.post("/v1/inspect-image")
@@ -127,4 +138,5 @@ def create_app(settings: Settings, runner: DockerRunner | None = None) -> FastAP
             raise HTTPException(404, "image not present on the scanner host")
         return data
 
+    add_stop_route(app, settings, runner, jobs, authenticate)
     return app

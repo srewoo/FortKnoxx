@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { API } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { getErrorMessage } from "@/lib/errors";
 import axios from "axios";
 import { toast } from "sonner";
+import FirstRunGuide from "./FirstRunGuide";
 import LiveTestingTab from "./LiveTesting";
 import PullRequestsTab from "./PullRequestsTab";
 import RepositoryHeader from "./RepositoryHeader";
@@ -17,9 +19,19 @@ const RepositoryDetail = () => {
   const { repoId } = useParams();
   const [repository, setRepository] = useState(null);
   const [scans, setScans] = useState([]);
+  const [scansLoaded, setScansLoaded] = useState(false);
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
+  const [tab, setTab] = useState("scans");
+  const [live, setLive] = useState(null);
+  const { can } = useAuth();
+  const onLiveLoaded = useCallback((loaded) => setLive(loaded), []);
+  const openLiveTesting = () => {
+    setTab("live-testing");
+    // The tabs are below the fold: bring what the button opened into view.
+    requestAnimationFrame(() => document.getElementById("repository-tabs")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  };
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -44,6 +56,7 @@ const RepositoryDetail = () => {
       ]);
       setRepository(repoRes.data);
       setScans(scansRes.data);
+      setScansLoaded(true);
       setStats(statsRes.data);
 
       // Reset scanning state when scan is no longer in progress
@@ -108,14 +121,26 @@ const RepositoryDetail = () => {
         navigate={navigate}
         repository={repository}
         scanning={scanning}
+        scans={scansLoaded ? scans : undefined}
         startScan={startScan}
       />
 
       <ScanProgressBanner repository={repository} />
 
+      <FirstRunGuide
+        canManage={can("identity:manage")}
+        live={live}
+        onNavigate={navigate}
+        onOpenLiveTesting={openLiveTesting}
+        onStartScan={startScan}
+        repoId={repoId}
+        scanning={scanning || repository.scan_status === "scanning"}
+        scans={scans}
+      />
+
       <RepositoryStats stats={stats} />
 
-      <Tabs defaultValue="scans" className="w-full">
+      <Tabs id="repository-tabs" value={tab} onValueChange={setTab} className="w-full scroll-mt-24">
         <TabsList className="grid w-full grid-cols-2 h-auto md:grid-cols-4">
           <TabsTrigger value="scans" data-testid="scans-tab">Scan History</TabsTrigger>
           <TabsTrigger value="pull-requests" data-testid="pull-requests-tab">
@@ -129,7 +154,7 @@ const RepositoryDetail = () => {
 
         <PullRequestsTab provider={repository.provider} repoId={repoId} />
 
-        <LiveTestingTab repoId={repoId} />
+        <LiveTestingTab onLoaded={onLiveLoaded} repoId={repoId} scans={scans} />
 
         <SecurityAnalysisTab stats={stats} />
       </Tabs>

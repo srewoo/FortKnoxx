@@ -18,13 +18,13 @@ import json
 import logging
 import os
 import shutil
-import subprocess
 from pathlib import Path
 from typing import Any
 
 from scanners.ci_rules_github import scan_github_workflow
 from scanners.ci_rules_gitlab_jenkins import scan_gitlab_ci, scan_jenkinsfile, scan_runner_tokens
-from utils.scanner_env import scanner_env
+from scanners.read_locations import GITHUB_WORKFLOWS, GITLAB_CI_NAMES, JENKINSFILE
+from utils import scanner_proc
 
 logger = logging.getLogger(__name__)
 
@@ -38,15 +38,15 @@ def discover_ci_files(repo_path: str) -> dict[str, list[Path]]:
     """Group CI definition files by system. Paths are absolute."""
     root = Path(repo_path)
     found: dict[str, list[Path]] = {"github": [], "gitlab": [], "jenkins": []}
-    workflows = root / ".github" / "workflows"
+    workflows = root / GITHUB_WORKFLOWS
     if workflows.is_dir():
         found["github"] = sorted(p for p in workflows.iterdir() if p.suffix in (".yml", ".yaml"))
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in _SKIP_DIRS]
         for name in filenames:
-            if name in (".gitlab-ci.yml", ".gitlab-ci.yaml"):
+            if name in GITLAB_CI_NAMES:
                 found["gitlab"].append(Path(dirpath) / name)
-            elif name == "Jenkinsfile" or name.endswith(".jenkinsfile"):
+            elif name == JENKINSFILE or name.endswith(".jenkinsfile"):
                 found["jenkins"].append(Path(dirpath) / name)
     return found
 
@@ -96,7 +96,7 @@ class CIWorkflowScanner:
 
     async def _run_zizmor(self, repo_path: str) -> list[dict[str, Any]]:
         cmd = [self.zizmor_path, "--offline", "--format=sarif", repo_path]
-        proc = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, text=True, timeout=_TIMEOUT_S, env=scanner_env())
+        proc = await asyncio.to_thread(scanner_proc.run, cmd, capture_output=True, text=True, timeout=_TIMEOUT_S, needs_network=False, checkout=repo_path)
         # With --format=sarif zizmor exits 0 on success, whatever it found.
         if proc.returncode != 0:
             raise RuntimeError(f"zizmor exited {proc.returncode}: {proc.stderr[-300:]}")

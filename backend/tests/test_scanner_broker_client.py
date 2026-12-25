@@ -124,7 +124,8 @@ def test_should_say_skipped_not_completed_when_zap_cannot_run(monkeypatch, tmp_p
     monkeypatch.setattr(zap_dast_scanner, "broker_from_env", lambda: DownBroker("http://b", "t", tmp_path))
     zap = zap_dast_scanner.ZAPDastScanner()
     assert asyncio.run(zap.scan_with_config(ZapScanConfig(target_url="http://app.test"))) == []
-    assert run_status(zap) == {"status": "skipped", "error": "the scanner broker is not reachable"}
+    why = "the scanner broker is not reachable"
+    assert run_status(zap) == {"status": "not_run", "error": why, "reason": why}
     assert run_status(object()) == {"status": "completed"}
 
 
@@ -153,4 +154,4 @@ def test_should_say_failed_when_zap_ran_but_produced_nothing(monkeypatch, tmp_pa
     monkeypatch.setattr(zap_dast_scanner, "_looks_like_spa", not_spa)
     zap = zap_dast_scanner.ZAPDastScanner()
     out = asyncio.run(zap.scan_with_config(ZapScanConfig(target_url="http://t", scan_type="baseline", timeout_seconds=5)))
-    assert out == [] and run_status(zap) == expected
+    assert out == [] and run_status(zap) == {**expected, "reason": expected["error"]}

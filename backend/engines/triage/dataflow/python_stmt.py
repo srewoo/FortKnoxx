@@ -5,10 +5,11 @@ from __future__ import annotations
 from typing import Any
 
 from .python_env import Env, assigned_names
+from .python_shared import SharedMixin
 from .values import CLEAN, NO_CONST, UNKNOWN, ListModel, MapModel, Taint, Val, combine, join
 
 
-class StmtMixin:
+class StmtMixin(SharedMixin):
     env: Env
     uncertain: bool
     dead_hit: bool
@@ -95,6 +96,7 @@ class StmtMixin:
 
     def _s_function_definition(self, node: Any) -> bool:
         self.env[self.text(node.child_by_field_name("name"))] = UNKNOWN
+        self._share_with_nested(node)
         return True
 
     _s_class_definition = _s_function_definition
@@ -115,7 +117,7 @@ class StmtMixin:
         kind = target.type
         if kind == "identifier":
             name = self.text(target)
-            self.env[name] = join(val, UNKNOWN) if name in self.pinned else val
+            self.env[name] = self._doubted(val) if name in self.pinned else val
         elif kind in {"pattern_list", "tuple_pattern", "list_pattern", "tuple", "list", "expression_list"}:
             self._unpack(target, val)
         elif kind in {"list_splat_pattern", "parenthesized_expression"}:
@@ -123,6 +125,7 @@ class StmtMixin:
         elif kind == "subscript":
             self._store_subscript(target, val)
         elif kind == "attribute":
+            self._escape([val])  # ``o.x = parts``: a second name we do not follow
             self._taint_name(target.child_by_field_name("object"), val)
 
     def _unpack(self, target: Any, val: Val) -> None:
@@ -133,6 +136,7 @@ class StmtMixin:
             for t, item in zip(targets, model.items, strict=True):
                 self.bind(t, item)
         else:
+            self._escape_inner([val])  # ``first, *rest = rows`` names the inner lists
             piece = val.flat() if model is not None else val.edited()
             for t in targets:
                 self.bind(t, piece)
@@ -159,7 +163,7 @@ class StmtMixin:
         if node is not None and node.type == "identifier":
             name = self.text(node)
             if name in self.env:
-                self.env[name] = join(self.env[name], val.flat())
+                self._replace(name, join(self.env[name], val.flat()))
 
     def _s_augmented_assignment(self, node: Any) -> bool:
         left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
@@ -181,12 +185,16 @@ class StmtMixin:
         ):
             const = old.const + val.const
         merged = combine([old, val])
-        self.env[name] = Val(
+        result = Val(
             taint=merged.taint,
             sanitized_for=merged.sanitized_for,
             const=const,
             has_unknown=merged.has_unknown,
         )
+        if old.container is not None:
+            self._replace(name, result)  # ``list +=`` changes the object itself
+        else:
+            self.env[name] = result
         if name in self.pinned:
             self.env[name] = join(self.env[name], UNKNOWN)
         return True

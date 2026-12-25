@@ -19,14 +19,13 @@ import asyncio
 import json
 import os
 import shutil
-import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any
 
 from scanners.mcp import scan_mcp
 from scanners.skill_spector import scan_repo_skills
-from utils.scanner_env import scanner_env
+from utils import scanner_proc
 
 _TIMEOUT_S = 600
 _SEVERITY = {"CRITICAL": "critical", "HIGH": "high", "MEDIUM": "medium", "LOW": "low", "INFO": "info"}
@@ -88,7 +87,7 @@ class AgentSkillScanner:
                 "--output",
                 str(out),
             ]
-            proc = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, text=True, timeout=_TIMEOUT_S, env=scanner_env())
+            proc = await asyncio.to_thread(scanner_proc.run, cmd, capture_output=True, text=True, timeout=_TIMEOUT_S, needs_network=False, checkout=repo_path, writable=[out_dir])
             if not out.is_file():
                 raise RuntimeError(f"skill-scanner exited {proc.returncode}: {proc.stderr[-300:]}")
             return parse_skill_scanner_results(json.loads(out.read_text()), repo_path)

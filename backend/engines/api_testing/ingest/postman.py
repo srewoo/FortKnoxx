@@ -7,7 +7,14 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from engines.api_testing.ingest.har import IngestFormatError
-from engines.api_testing.ingest.model import ImportedExchange, build_exchange
+from engines.api_testing.ingest.model import (
+    FILE,
+    MULTIPART,
+    URLENCODED,
+    FormFields,
+    ImportedExchange,
+    build_exchange,
+)
 from engines.api_testing.ledger import heuristic_template
 
 _VAR = re.compile(r"\{\{\s*([^{}\s]+)\s*\}\}")
@@ -67,15 +74,23 @@ def _auth_names(auth: Any) -> tuple[str, ...]:
     return ()
 
 
-def _body(body: Any) -> str | None:
+def _form(entries: Any, env: dict[str, str]) -> FormFields:
+    return [(str(i["key"]), FILE if i.get("type") == "file" else _subst(str(i.get("value", "")), env))
+            for i in entries or [] if isinstance(i, dict) and i.get("key") and not i.get("disabled")]
+
+
+def _body(body: Any, env: dict[str, str]) -> tuple[str | FormFields | None, str | None]:
+    """The body of a Postman request and, when its mode says so, its content type."""
     if not isinstance(body, dict):
-        return None
-    if body.get("mode") == "raw" and isinstance(body.get("raw"), str):
-        return body["raw"]
-    if body.get("mode") == "urlencoded":
-        return "&".join(f"{i['key']}={i.get('value', '')}" for i in body.get("urlencoded", [])
-                        if isinstance(i, dict) and i.get("key"))
-    return None
+        return None, None
+    mode = body.get("mode")
+    if mode == "raw" and isinstance(body.get("raw"), str):
+        return body["raw"], "application/json" if body["raw"].lstrip().startswith(("{", "[")) else None
+    if mode == "urlencoded":
+        return _form(body.get("urlencoded"), env), URLENCODED
+    if mode == "formdata":
+        return _form(body.get("formdata"), env), MULTIPART
+    return None, None
 
 
 def _exchange(request: Any, response: Any, env: dict[str, str], allowed: set[str],
@@ -91,10 +106,13 @@ def _exchange(request: Any, response: Any, env: dict[str, str], allowed: set[str
     ctype = next((str(h.get("value")) for h in response.get("header") or []
                   if isinstance(h, dict) and str(h.get("key", "")).lower() == "content-type"), None)
     code = response.get("code")
-    ex = build_exchange(str(request.get("method") or "GET"), url_text, headers, _body(request.get("body")),
+    body, mode_type = _body(request.get("body"), env)
+    declared = next((v for k, v in headers if k.lower() == "content-type"), None)
+    ex = build_exchange(str(request.get("method") or "GET"), url_text, headers, body,
                         code if isinstance(code, int) else None, ctype,
                         extra_auth=_auth_names(request.get("auth")) or inherited_auth,
-                        template=_templated_path(url_text))
+                        template=_templated_path(url_text),
+                        request_content_type=declared or mode_type)
     return ex if ex is not None and ex.host in allowed else None
 
 

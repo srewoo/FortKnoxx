@@ -14,9 +14,14 @@ on:
       - "backend/**"
       - "frontend/**"
       - "apps/scanner-broker/**"
+      - "apps/oob-server/**"
       - "apps/cli/**"
       - "apps/ci/**"
+      - "apps/mcp-server/**"
       - "scripts/**"
+      # tests/accuracy covers the benchmark harness and its floors.
+      - "benchmarks/**"
+      - "Makefile"
       - "docker-compose.yml"
       - "docs/api/**"
       - ".github/workflows/ci.yml"
@@ -88,6 +93,15 @@ jobs:
         run: |
           pytest -q -p no:cacheprovider --maxfail=5 --cov=. --cov-report=term --cov-fail-under=65
 
+      - name: MCP server tests (includes its contract with this API)
+        working-directory: apps/mcp-server
+        env:
+          MONGO_URL: mongodb://localhost:27017
+          DB_NAME: fortknoxx_ci
+        run: |
+          pip install -e .
+          pytest -q -p no:cacheprovider
+
       - name: OpenAPI contract is up to date
         # Fails the build if the generated schema drifts from the
         # checked-in `docs/api/openapi.yaml`. Run
@@ -123,6 +137,26 @@ jobs:
     defaults:
       run:
         working-directory: apps/scanner-broker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: pip install -e ".[dev]"
+      - name: Ruff
+        run: ruff check src tests
+      - name: Pytest
+        run: pytest -q
+
+  oob-server:
+    # Listens to scan targets, possibly the whole internet: its parser and limits are tested here.
+    name: oob-server tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps/oob-server
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

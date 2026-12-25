@@ -18,7 +18,7 @@ import subprocess
 from typing import Dict, List
 
 from scanners.problems import output_of, scan_problem
-from utils.scanner_env import scanner_env
+from utils import scanner_proc
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +47,7 @@ async def scan(repo_path: str) -> List[Dict]:
             "-silent",
         ]
 
-        result = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, text=True, timeout=300, env=scanner_env())
+        result = await asyncio.to_thread(scanner_proc.run, cmd, capture_output=True, text=True, timeout=300, needs_network=True, checkout=repo_path)
 
         if not output_of(result, "Nuclei"):
             logger.info("Nuclei scan completed with no findings")
@@ -155,9 +155,9 @@ async def scan_url(target_url: str, templates: List[str], *, timeout_s: int = 60
            "-rate-limit", "50", "-timeout", "5", "-severity", "info,low,medium,high,critical"]
     for tpl in templates:
         cmd += ["-t", os.path.join(root, tpl)]
-    proc = await asyncio.create_subprocess_exec(
+    proc = await scanner_proc.create_subprocess_exec(
         *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        env=scanner_env()
+        needs_network=True
     )
     try:
         out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout_s)

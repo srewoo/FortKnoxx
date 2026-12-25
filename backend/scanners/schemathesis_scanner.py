@@ -33,7 +33,7 @@ from urllib.parse import urljoin, urlparse
 import defusedxml.ElementTree as ET  # scanner output can carry hostile data
 
 from scanners.problems import scan_problem
-from utils.scanner_env import scanner_env
+from utils import scanner_proc
 
 logger = logging.getLogger(__name__)
 
@@ -99,9 +99,14 @@ class SchemathesisScanner:
         executability: dict[str, dict[str, Any]] = {}
         for identity in identities or [{"name": "anonymous", "headers": {}}]:
             name = str(identity.get("name") or "anonymous")
-            run = await self._run(
-                repo_path, base_url, spec_path, identity.get("headers") or None, max_examples, timeout_s
-            )
+            try:
+                run = await self._run(
+                    repo_path, base_url, spec_path, identity.get("headers") or None, max_examples, timeout_s
+                )
+            except scanner_proc.ScanProcessesStopped:  # the identities that finished keep their findings
+                executability[name] = {"status": "error", "operations": 0, "reached_2xx": 0, "ratio": None}
+                scan_problem("schemathesis was stopped before every identity had run")
+                break
             if run is None:
                 executability[name] = {"status": "error", "operations": 0, "reached_2xx": 0, "ratio": None}
                 continue
@@ -142,9 +147,9 @@ class SchemathesisScanner:
             ]
             for name, value in (headers or {}).items():
                 cmd += ["--header", f"{name}: {value}"]
-            proc = await asyncio.create_subprocess_exec(
+            proc = await scanner_proc.create_subprocess_exec(
                 *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-                env=scanner_env()
+                needs_network=True, writable=[tmp], readable=[spec] if os.path.isfile(spec) else []
             )
             try:
                 out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout_s)

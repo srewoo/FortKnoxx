@@ -13,7 +13,6 @@ Features:
 
 import asyncio
 import logging
-import os
 import shutil
 import subprocess
 import tempfile
@@ -22,7 +21,7 @@ from typing import Dict, List
 
 from scanners.compliance.license_findings import license_findings
 from scanners.problems import json_of, scan_problem
-from utils.scanner_env import scanner_env
+from utils import scanner_proc
 
 logger = logging.getLogger(__name__)
 
@@ -85,14 +84,15 @@ class SyftScanner:
             ]
 
             result = await asyncio.to_thread(
-                subprocess.run,
+                scanner_proc.run,
                 cmd,
                 capture_output=True,
                 text=True,
                 timeout=600,
                 # go.mod has no licenses. Gosec and govulncheck have already downloaded the
                 # modules, so look there; asking the registries takes many minutes.
-                env={**scanner_env(), "SYFT_GOLANG_SEARCH_LOCAL_MOD_CACHE_LICENSES": "true"},
+                extra_env={"SYFT_GOLANG_SEARCH_LOCAL_MOD_CACHE_LICENSES": "true"},
+                needs_network=False, checkout=repo_path, writable=[copy.name],
             )
 
             document = json_of(result, "Syft") or {}

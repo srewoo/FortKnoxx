@@ -13,13 +13,18 @@ def dev(db):
     return issue(db, "acme", UserRole.DEVELOPER, repos=["repo-1"])
 
 
+@pytest.fixture
+def lead(db):
+    return issue(db, "acme", UserRole.SECURITY_LEAD)
+
+
 def _scan(db):
     return next(d for d in db.scans.docs if d["id"] == "scan-1")
 
 
-def test_dismiss_and_undo_move_the_finding_and_recount(client, db, dev):
+def test_dismiss_and_undo_move_the_finding_and_recount(client, db, dev, lead):
     dismiss = {"status": "false_positive", "reason": "The input is a constant"}
-    assert client.patch("/api/findings/vuln-1", headers=dev, json=dismiss).status_code == 200
+    assert client.patch("/api/findings/vuln-1", headers=lead, json=dismiss).status_code == 200
     assert client.get("/api/vulnerabilities/scan-1", headers=dev).json() == []
     review = client.get("/api/vulnerabilities/scan-1/review", headers=dev).json()
     assert review[0]["review_reason"] == "not an issue: The input is a constant"
@@ -51,3 +56,10 @@ def test_scanner_accuracy_is_per_repository(client, db, dev):
     assert body["meta"] == {"decisions": 1}
     assert (body["data"][0]["scanner"], body["data"][0]["false_positive_rate"]) == ("x", 1.0)
     assert client.get("/api/repositories/repo-3/scanner-accuracy", headers=dev).status_code in (403, 404)
+
+
+def test_a_decision_on_a_live_scan_recounts_without_inventing_a_score(client, db, dev):
+    _scan(db).update(scan_type="dast")
+    assert client.patch("/api/findings/vuln-1", headers=dev, json={"status": "confirmed"}).status_code == 200
+    assert _scan(db)["high_count"] == 1
+    assert "security_score" not in _scan(db)

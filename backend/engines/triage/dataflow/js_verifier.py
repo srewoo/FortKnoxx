@@ -92,7 +92,7 @@ class _Scan:
         known = jm.COERCIONS | jm.PASSTHROUGH_CALLS | jm.PURE_CALLS
         if name in known or name.startswith((*jm.COERCION_PREFIXES, *jm.PURE_PREFIXES)):
             return True
-        if any(name in s for s in jm.SANITIZERS.values()):
+        if name in jm.PARTIAL_SANITIZERS or any(name in s for s in jm.SANITIZERS.values()):
             return True
         method = fn.child_by_field_name("property")
         if method is not None and self.flow.text(method) in jm.TRANSFORM_METHODS:

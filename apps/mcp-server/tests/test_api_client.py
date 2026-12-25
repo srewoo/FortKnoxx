@@ -87,3 +87,20 @@ async def test_missing_pat_on_get_also_raises():
     api = ApiClient(_settings(pat=""))
     with pytest.raises(RuntimeError, match="FORTKNOXX_PAT"):
         await api.list_findings("s-1")
+
+
+@pytest.mark.asyncio
+async def test_autofix_waits_for_the_re_scan() -> None:
+    """The server clones, asks a model and scans twice before answering."""
+    seen: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.extensions["timeout"]["read"])
+        return httpx.Response(200, json={})
+
+    client = ApiClient(_settings())
+    _patch_client(client, httpx.MockTransport(handler))
+    await client.request_autofix("v-1")
+    await client.get_repository_stats("repo-1")
+    assert seen[0] >= 600 and seen[1] == 5.0
+    await client.aclose()

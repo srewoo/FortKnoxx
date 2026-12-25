@@ -5,7 +5,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from api.routes import scans as scan_routes
+from api.routes import live_scans as scan_routes
 from auth.models import UserRole
 from engines.api_testing.credential_store import FernetCipher
 from engines.api_testing.http import build_client
@@ -71,25 +71,29 @@ async def test_what_is_wrong_is_named(cipher):
     assert "old-password" not in str(error.value)
 
 
-def test_the_scan_uses_them_and_stores_nothing_secret(client, db, monkeypatch):
-    seen = {}
+def test_the_scan_is_queued_and_stores_nothing_secret(client, db, monkeypatch):
+    """Saved test users: the route checks they can log in, then queues the scan without their tokens."""
+    ran = []
 
     async def run(_db, **kwargs):
-        seen.update(kwargs)
+        ran.append(kwargs)
 
     async def log_in(_db, repo, base):
         return {"primary": {"bearer_token": "t1"}, "secondary": {"bearer_token": "t2"}}
 
-    monkeypatch.setattr(scan_routes, "run_dast_scan", run)
+    monkeypatch.setattr("services.live_jobs.run_dast_scan", run)
     monkeypatch.setattr(scan_routes, "log_in", log_in)
     db.repositories.docs[0].update(target_url=BASE, allow_private_dast=True, target_environment="staging")
     lead = _issue(db, "acme", UserRole.SECURITY_LEAD)
     body = {"use_saved_identities": True, "allow_private": True, "enable_access_suite": True}
     assert client.post("/api/scans/repo-1/dast", headers=lead, json=body).status_code == 200
-    assert (
-        seen["auth_config"]["bearer_token"] == "t1" and seen["secondary_auth_config"]["bearer_token"] == "t2"
+    job = db.scans.docs[-1]["job"]
+    assert (job["kind"], job["saved_identities"], job["options"]["enable_access_suite"]) == (
+        "live",
+        True,
+        True,
     )
-    assert "t1" not in str(db.scans.docs)
+    assert ran == [] and "t1" not in str(db.scans.docs)  # a worker runs it; no token is stored
 
     async def refuse(*_):
         raise live_identities.LiveIdentityError("Test user bob could not log in: HTTP 401")

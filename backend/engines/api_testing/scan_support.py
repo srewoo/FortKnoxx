@@ -20,6 +20,7 @@ from engines.api_testing.ledger import ATTACK_CLASSES, RequestLedger
 from engines.api_testing.safe_get import is_safe_to_open
 from services.api_catalog import known_routes, record_harvested
 from services.coverage_ledger import persist_route_coverage, route_coverage_report
+from services.production_targets import targets_production
 
 logger = logging.getLogger(__name__)
 
@@ -112,14 +113,18 @@ async def protected_candidates(db: Any, repo_id: str, found: list[str], limit: i
 
 
 async def is_production(db: Any, repo_id: str) -> bool:
-    repo = await db.repositories.find_one({"id": repo_id}, {"_id": 0}) or {}
-    return str(repo.get("target_environment") or "").lower() == "production"
+    repo = await db.repositories.find_one({"id": repo_id}, {"_id": 0})
+    return bool(repo) and await targets_production(db, repo)
 
 
-def run_status(scanner: Any) -> dict[str, str]:
-    """Ledger fields for a scanner that records ``last_status`` ("completed", "skipped: why", "failed: why")."""
+def run_status(scanner: Any) -> dict[str, Any]:
+    """Ledger fields for a scanner that records ``last_status`` ("completed", "failed: why", …).
+
+    ``run_details`` adds what else it knows: reason, warnings, auth_state.
+    """
     status, _, reason = str(getattr(scanner, "last_status", "completed")).partition(": ")
-    return {"status": status, "error": reason} if reason else {"status": status}
+    fields = {"status": status, "error": reason} if reason else {"status": status}
+    return {**fields, **getattr(scanner, "run_details", {})}
 
 
 def schemathesis_identities(

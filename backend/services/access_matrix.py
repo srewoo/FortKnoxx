@@ -6,7 +6,9 @@ access suite's proofs, so each one is an observed fact, not a judgement:
 * ``allowed`` the request as that role returned the protected object;
 * ``denied``  the same request was refused.
 
-Tests that could not run leave no cell: "not tested" is never "denied".
+Tests that could not run leave no cell: "not tested" is never "denied". Nor is a
+test nothing could decide (``inconclusive``): it also removes a denial that other
+cases of the same cell would have drawn.
 
 A team approves one scan's matrix as the baseline. From then on, *widening*
 (denied -> allowed, or a new endpoint open to outsiders) fails the release
@@ -32,14 +34,20 @@ Cells = dict[str, dict[str, str]]
 def build_cells(observations: Iterable[Mapping[str, str]]) -> Cells:
     """Fold ``{endpoint, role, outcome}`` observations; any observed access wins."""
     cells: Cells = {}
+    undecided: set[tuple[str, str]] = set()
     for obs in observations:
+        if obs["outcome"] == "inconclusive":
+            undecided.add((obs["endpoint"], obs["role"]))
         value = _OUTCOME.get(obs["outcome"])
         if value is None:
             continue
         row = cells.setdefault(obs["endpoint"], {})
         if row.get(obs["role"]) != ALLOWED:
             row[obs["role"]] = value
-    return cells
+    for endpoint, role in undecided:
+        if cells.get(endpoint, {}).get(role) == DENIED:
+            del cells[endpoint][role]
+    return {endpoint: row for endpoint, row in cells.items() if row}
 
 
 def diff_cells(baseline: Cells, current: Cells) -> dict[str, list[dict[str, str]]]:

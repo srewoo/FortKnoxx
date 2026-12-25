@@ -1,5 +1,16 @@
 import { toast } from "sonner";
 
+// A spreadsheet runs a cell that starts with one of these as a formula. Scanned code
+// chooses titles, paths and descriptions, so such a cell is made plain text.
+const FORMULA_START = /^[=+\-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20]/;
+
+/** One CSV cell: quoted, quotes doubled, and never a formula. */
+export const csvCell = (value) => {
+  const text = String(value ?? "");
+  const safe = FORMULA_START.test(text) ? `'${text}` : text;
+  return `"${safe.replace(/"/g, '""')}"`;
+};
+
 export const exportToCSV = ({ filteredVulns, scanId }) => {
   const headers = ["Title", "Severity", "OWASP Category", "File Path", "Line", "Detected By", "Description", "CWE", "Issue Type"];
   const rows = filteredVulns.map(vuln => [
@@ -16,7 +27,7 @@ export const exportToCSV = ({ filteredVulns, scanId }) => {
 
   const csvContent = [
     headers.join(","),
-    ...rows.map(row => row.map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(","))
+    ...rows.map(row => row.map(csvCell).join(","))
   ].join("\n");
 
   const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });

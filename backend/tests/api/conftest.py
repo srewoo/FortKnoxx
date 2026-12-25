@@ -20,6 +20,7 @@ from api.routes import custom_llm as custom_llm_routes
 from api.routes import findings as findings_routes
 from api.routes import health as health_routes
 from api.routes import integrations as integration_routes
+from api.routes import live_scans as live_scan_routes
 from api.routes import reports as report_routes
 from api.routes import repositories as repository_routes
 from api.routes import scans as scan_routes
@@ -128,12 +129,14 @@ class FakeCollection:
 
 class FakeDB:
     def __init__(self) -> None:
-        self.repositories = FakeCollection("repositories")
-        self.scans = FakeCollection("scans")
-        self.vulnerabilities = FakeCollection("vulnerabilities")
-        self.quality_issues = FakeCollection("quality_issues")
-        self.compliance_issues = FakeCollection("compliance_issues")
-        self.pull_request_findings = FakeCollection("pull_request_findings")
+        # The notify_* and ticket_links rows go when their repository is deleted.
+        for name in ("repositories", "scans", "vulnerabilities", "quality_issues", "compliance_issues",
+                     "pull_request_findings", "notify_deliveries", "notify_seen", "ticket_links",
+                     "notify_destinations", "hidden_findings"):  # fmt: skip
+            setattr(self, name, FakeCollection(name))
+
+    def __getitem__(self, name: str) -> FakeCollection:
+        return self.__dict__.setdefault(name, FakeCollection(name))
 
 
 class FakeMongoClient:
@@ -261,6 +264,7 @@ def fake_client_factory():
         api_router.include_router(repository_routes.router)
         api_router.include_router(stats_routes.router)
         api_router.include_router(scan_routes.router)
+        api_router.include_router(live_scan_routes.router)
         api_router.include_router(findings_routes.router)
         api_router.include_router(settings_routes.router)
         api_router.include_router(api_key_routes.router)

@@ -1,0 +1,183 @@
+{
+  "date": "2026-12-25",
+  "dataset": "owasp_benchmark",
+  "timestamp": "20261225T132244720721Z",
+  "cases": 2740,
+  "engines": [
+    {
+      "name": "fortknoxx",
+      "status": "completed",
+      "reason": "",
+      "warnings": []
+    },
+    {
+      "name": "semgrep",
+      "status": "completed",
+      "reason": "",
+      "warnings": []
+    },
+    {
+      "name": "bandit",
+      "status": "not_run",
+      "reason": "no Python files to check",
+      "warnings": []
+    },
+    {
+      "name": "gosec",
+      "status": "not_run",
+      "reason": "no Go files to check",
+      "warnings": []
+    }
+  ],
+  "overall": [
+    {
+      "scanner": "fortknoxx",
+      "cwe_family": "ALL",
+      "tp": 1323,
+      "fp": 155,
+      "fn": 92,
+      "tn": 1170,
+      "precision": 0.8951,
+      "recall": 0.935,
+      "f1": 0.9146,
+      "fp_rate": 0.117,
+      "youden": 0.818,
+      "off_target": 306,
+      "unclassified": 0,
+      "needs_review": 0,
+      "precision_strict": 0.7395,
+      "unlabelled": 5
+    },
+    {
+      "scanner": "semgrep",
+      "cwe_family": "ALL",
+      "tp": 1229,
+      "fp": 531,
+      "fn": 186,
+      "tn": 794,
+      "precision": 0.6983,
+      "recall": 0.8686,
+      "f1": 0.7742,
+      "fp_rate": 0.4008,
+      "youden": 0.4678,
+      "off_target": 310,
+      "unclassified": 0,
+      "needs_review": 0,
+      "precision_strict": 0.5929,
+      "unlabelled": 3
+    }
+  ],
+  "soundness": {
+    "checked": true,
+    "violations": 0,
+    "case_ids": []
+  },
+  "provenance": {
+    "tools": {
+      "python": "3.11.14",
+      "semgrep": "1.160.0",
+      "bandit": "bandit 1.9.4 python version = 3.11.14 (main, Oct  9 2025, 16:16:55) [Clang 16.0.0 (clang-1600.0.26.6)]",
+      "gosec": "Version: dev Git tag: Build date: sha256:1f002b333266e1b024a640d7ffe8741793a6d13e3b63289d57019fc0d15fbe1a",
+      "go": "go version go1.27.3 darwin/arm64"
+    },
+    "rules": {
+      "registry": {
+        "p/security-audit": "ad8026f1e25f3150466cd2c1c0097dac8e0c099c5118d7dcd0eed28cbc0e4bcf",
+        "p/owasp-top-ten": "db84daca6b4e14aac73db192bed82a093026feafb7f7c8b25c92c1354aeb072a",
+        "p/sql-injection": "4920096af6872d4c11a95b200871ac9ef9cfd4c0a58abeb782f3faf77c1ded43",
+        "p/command-injection": "ed9a6aa033d39228729c3a48ffff25857b15704a937b61461cb2b2bbe53d2d02",
+        "p/xss": "38ef42b59fdc6c9a323f008ea796aa6631218a8df77bf99b6599ac32e1bf34ac",
+        "p/jwt": "be6498787574c75572c7e472f8c84ff20c59c65fe6482d7b3439950b914f7f39",
+        "p/insecure-transport": "b25f71745c62457b70114044396564c728ca643601e0022c3f94e2e7a7247df2",
+        "p/secrets": "64bc763d47a751a9950705cad60c4d840e598409700b2f01ab0fb249f51a880c",
+        "p/java": "e187e2fcec0a22eeb5cebe112ad24e824b65fc12307375cf913be58286a1ba06",
+        "p/javascript": "745b13761f38588a36695be1da76b251369d4f6f61c22122a21e4386eae46b90",
+        "p/typescript": "745b13761f38588a36695be1da76b251369d4f6f61c22122a21e4386eae46b90",
+        "p/nodejs": "2398ffdc5e63b6497ba262ac937cda7a49df930574ae35e3c8281ef540936c38",
+        "p/python": "fe02c5825aed72db1cfd630f1c58c58e11ce12ab95fcaf92c98c90c81d908b76",
+        "p/golang": "181302ce8fce7b01167e14183b326ef843a3e1edf6ca53a55c267fe19a79128d",
+        "p/php": "cefc4af5fccc5406f018fce559c6056f810aea8a7f1ff4b541210839873b3c77",
+        "p/ruby": "51ab0381bcb83f7adac3ceb62a75505df328066d3f0470249a37bc2acc4c0b75",
+        "p/csharp": "112d3c3fd64f58b3cff14e4863e900dca6cfa43784f92411d1c93a25f7b62c93",
+        "p/django": "22ec0485de4a57d37c38201ed20260b8b46ad46c04330811d612d2927618f56e",
+        "p/flask": "966ca08f813a3dcbcc576a49ee8b7e35186414d96f424a5ad2a692ba2a908c21",
+        "p/expressjs": "2ccd5f58d27f06db6608e897762e50a1cb515f629dc10cf0e4c19d3e9fc0f656",
+        "p/react": "ebc16f6f53cd125bda719a03375f713fe7b310e52b9a1c4ac0086c29b5104621",
+        "p/kubernetes": "df2a9fd500c78a73d1ebd4e7744852b805459cd6fc6decc2adc4b4ebd31e935e",
+        "p/docker": "e0a371f2d78121435704b63abb59609621ed77ea796f6747c82549e642dc85ae",
+        "p/ci": "da4372c8c60bc5269743ce71295895b4a28ec61849b2a4b45d94bb4389b86c29"
+      },
+      "local": {
+        "fortknoxx/go-web-taint.yaml": "926e14ef2db8a14bb6ed02226055e4ec3a54b265175a780689a0a81bf1909d67",
+        "fortknoxx/java-taint.yaml": "6c22b4abd47dc1bc07ee5d96f9ebb9cc82dd45b5c1c6295ac7e84812cafd609e",
+        "fortknoxx/js-web.yaml": "43e61ee1dbb803232022d8c84c18549d4dff22305527afe369e88a51d2d33c43",
+        "fortknoxx/jwt-unpinned-alg.yaml": "f03f1148d3618be7503adcfb957a77081af6790d8b32814aa1b86f1c8c576d9e",
+        "fortknoxx/llm-injection.yaml": "fa1538e3a9913e38b0f0b6db57be8965d6efe1f3c19441d9821e21ce5d96b897",
+        "fortknoxx/mass-assignment.yaml": "190fea55215b73aa2ee9223af86133c3e6f3df421a9b726cf32bc7fcb2b77f6d",
+        "fortknoxx/prototype-pollution.yaml": "421c1011600286d6efe303cfacb2cb12f49dab343053b48f567535dbd0c71984",
+        "fortknoxx/python-web-taint.yaml": "f68c50f71f26d904e5986f982ad7a2078084ad42478878f5edf2b42824c432ab"
+      }
+    },
+    "dataset": {
+      "files": 2767,
+      "content_sha256": "9f5b4f76d494d2d4428d27622d07cc85f185a848394562f5bfa94bcb2e403155",
+      "git_commit": "10dfcc54ad02dcfcb358b0ba4a0fef8c919a6d17"
+    },
+    "source": {
+      "commit": "7fd66dd318b3758267be5da387726ff8f7669ab2",
+      "dirty": true,
+      "changed_files": [
+        ".github/workflows/ci.yml",
+        "Makefile",
+        "README.md",
+        "apps/mcp-server/README.md",
+        "apps/mcp-server/src/fortknoxx_mcp/api_client.py",
+        "apps/mcp-server/src/fortknoxx_mcp/server.py",
+        "apps/mcp-server/src/fortknoxx_mcp/sie_tools.py",
+        "apps/mcp-server/tests/test_api_client.py",
+        "apps/oob-server/Dockerfile",
+        "apps/oob-server/README.md",
+        "apps/oob-server/pyproject.toml",
+        "apps/oob-server/src/fortknoxx_oob/app.py",
+        "apps/oob-server/src/fortknoxx_oob/capture.py",
+        "apps/oob-server/src/fortknoxx_oob/config.py",
+        "apps/oob-server/src/fortknoxx_oob/models.py",
+        "apps/oob-server/src/fortknoxx_oob/storage.py",
+        "apps/oob-server/tests/conftest.py",
+        "apps/scanner-broker/README.md",
+        "apps/scanner-broker/src/fortknoxx_broker/app.py",
+        "apps/scanner-broker/src/fortknoxx_broker/config.py",
+        "apps/scanner-broker/src/fortknoxx_broker/policy.py",
+        "apps/scanner-broker/tests/test_broker.py",
+        "backend/.env.sample",
+        "backend/Dockerfile",
+        "backend/api/lifespan.py",
+        "backend/api/router_registry.py",
+        "backend/api/routes/ai_fix.py",
+        "backend/api/routes/approvals.py",
+        "backend/api/routes/auth_session.py",
+        "backend/api/routes/autofix.py",
+        "backend/api/routes/exports.py",
+        "backend/api/routes/findings.py",
+        "backend/api/routes/git_hooks.py",
+        "backend/api/routes/identities.py",
+        "backend/api/routes/ingest.py",
+        "backend/api/routes/reports.py",
+        "backend/api/routes/repositories.py",
+        "backend/api/routes/retest.py",
+        "backend/api/routes/runners.py",
+        "backend/api/routes/scan_start.py",
+        "backend/api/routes/scans.py",
+        "backend/api/routes/trends.py",
+        "backend/api/routes/triage.py",
+        "backend/api/routes/unified_scan.py",
+        "backend/api/routes/webhooks.py",
+        "backend/api/schemas/live_scans.py",
+        "backend/api/schemas/scans.py",
+        "backend/auth/api_auth.py",
+        "backend/auth/permissions.py",
+        "backend/auth/route_policy.py"
+      ]
+    }
+  }
+}

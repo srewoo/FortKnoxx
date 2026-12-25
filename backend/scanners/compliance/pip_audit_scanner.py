@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Dict, List
 
 from scanners.problems import cap, json_of, scan_problem
-from utils.scanner_env import scanner_env
+from utils import scanner_proc
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +43,7 @@ def split_pinned(lines: List[str]) -> tuple[List[str], int]:
 
 
 def _requirements_of(path: Path) -> List[str]:
-    text = path.read_text(encoding="utf-8", errors="replace")
+    text = path.read_text(encoding="utf-8-sig", errors="replace")
     if path.name != "pyproject.toml":
         return text.splitlines()
     return list((tomllib.loads(text).get("project") or {}).get("dependencies") or [])
@@ -101,7 +101,9 @@ class PipAuditScanner:
                 "--format", "json",
                 "--progress-spinner", "off",
             ]  # fmt: skip
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=300, cwd=work, env=scanner_env())
+            result = scanner_proc.run(
+                cmd, capture_output=True, text=True, timeout=300, cwd=work, needs_network=True, writable=[work]
+            )
         # Exit 1 means vulnerabilities were found.
         return json_of(result, "pip-audit", ok=(0, 1)) or {}
 

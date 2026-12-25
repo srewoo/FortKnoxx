@@ -146,17 +146,16 @@ def test_coerce_auth_maps_orchestrator_bearer_token_to_header_auth():
     assert auth is not None and auth.jwt.token == "tok"
 
 
-def test_oauth_cc_emits_script_with_token_endpoint():
+def test_oauth_cc_is_not_turned_into_a_script_zap_cannot_run():
+    """The old block named a Nashorn script the image has no engine for; the run is reported instead."""
     auth = AuthConfig(oauth_client_credentials=OAuthClientCredentialsConfig(
         token_endpoint="http://idp/oauth/token",
         client_id="cid", client_secret="cs", scope="api:read",
     ))
     plan = build_automation_plan(_baseline_config(auth=auth))
     ctx = plan["env"]["contexts"][0]
-    assert ctx["authentication"]["method"] == "script"
-    creds = ctx["users"][0]["credentials"]
-    assert creds["tokenEndpoint"] == "http://idp/oauth/token"
-    assert creds["clientId"] == "cid"
+    assert "authentication" not in ctx and "users" not in ctx
+    assert "cs" not in render_yaml(plan).split()
 
 
 # --------------------------------------------------------------------------- yaml emitter

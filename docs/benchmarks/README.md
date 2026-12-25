@@ -1,22 +1,20 @@
 # FortKnoxx Benchmark Results
 
-These pages turn FortKnoxx's AI scanner claims into measurable evidence.
+* `latest.md`: the published SAST figures. A successful `make benchmark`
+  replaces the sections of the datasets it ran and keeps the others; a failed run
+  changes nothing. A section is also kept when the new run did not measure a
+  scanner it already lists.
+* `history/`: one small summary per published run and dataset (metrics, tool and
+  rule versions, dataset digest, source commit, date). Commit these so a figure
+  quoted in a document can be traced to its run.
+* `go-suite.md`, `unique-true-positives.md`: written by hand.
 
-* `latest.md` — symlink-style live document overwritten on every
-  `make benchmark` run. Always reflects the current scanner stack.
-* `<dataset>.md` — per-dataset breakdown, copied from the most recent
-  `benchmarks/results/<timestamp>/<dataset>.md`.
-
-How to regenerate locally:
+To publish a run:
 
 ```bash
-make benchmark                                    # all datasets, default scanners
-make benchmark DATASETS=owasp_benchmark           # one dataset
-make benchmark SCANNERS=semgrep,bandit,gosec      # scanner subset
+make benchmark BENCH_ARGS="--publish-date $(date +%F)"
 ```
 
-Reproducibility:
-
-* Datasets pinned by SHA in `benchmarks/datasets/.shas`.
-* Scanner versions captured in the run output.
-* Pure-Python harness — no MongoDB, Redis, or LLM keys required.
+How the harness works, what makes a run fail and the floors it is held to are in
+[`benchmarks/README.md`](../../benchmarks/README.md). The harness needs no
+MongoDB or LLM keys.

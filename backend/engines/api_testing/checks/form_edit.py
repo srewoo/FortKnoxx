@@ -161,4 +161,4 @@ def edit_tests(
                 form.effective_method,
             )
             case.test = tests[target]
-    return list(tests.values())[:MAX_EDITS]
+    return list(tests.values())

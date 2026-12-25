@@ -57,6 +57,9 @@ async def encrypt_plaintext_secrets(db: Any, service: Any = encryption_service) 
         if _is_plain(doc["access_token"]):
             old = {"access_token": doc["access_token"]}
             pending.append((db.repositories, doc, old, {}))
+    for doc in await db.webhooks.find({"secret": {"$nin": [None, ""]}}).to_list(None):
+        if _is_plain(doc["secret"]):
+            pending.append((db.webhooks, doc, {"secret": doc["secret"]}, {}))
     for doc in await db.settings.find({"type": "api_keys"}).to_list(None):
         old = {name: doc[name] for name in _LEGACY_KEY_FIELDS if _is_plain(doc.get(name))}
         if old:

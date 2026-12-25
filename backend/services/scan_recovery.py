@@ -88,6 +88,22 @@ async def end_interrupted_scans(db: Any, before: datetime) -> int:
     return ended.modified_count
 
 
+async def end_interrupted_verifications(db: Any, before: datetime) -> None:
+    """Re-checks of findings run inside the server, so none survives it."""
+    result = await db.vulnerabilities.update_many(
+        {
+            "validation_status": "pending_validation",
+            "$or": [
+                {"verification_requested_at": {"$exists": False}},
+                {"verification_requested_at": {"$lt": before.isoformat()}},
+            ],
+        },
+        {"$set": {"validation_status": "validation_interrupted", "verification_evidence": MESSAGE}},
+    )
+    if result.modified_count:
+        logger.warning("%d re-checks of findings were cut off by a restart", result.modified_count)
+
+
 async def recover(db: Any, started: datetime, *, retry_seconds: float = _RETRY_SECONDS) -> IO[str]:
     """Clean up after the previous server once it has gone. Returns the lock; keep it referenced."""
     base = Path(clone_base_dir())
@@ -95,6 +111,7 @@ async def recover(db: Any, started: datetime, *, retry_seconds: float = _RETRY_S
         logger.info("Another FortKnoxx server is still finishing its scans; checking again shortly")
         await asyncio.sleep(retry_seconds)
     ended = await end_interrupted_scans(db, started)
+    await end_interrupted_verifications(db, started)
     leased = {"status": {"$in": list(ACTIVE_STATUSES)}, "lease.until": {"$gt": time.time()}}
     in_use = frozenset(checkout_name(scan) for scan in await db.scans.find(leased).to_list(None))
     removed = await asyncio.to_thread(remove_checkouts, base, started, in_use)

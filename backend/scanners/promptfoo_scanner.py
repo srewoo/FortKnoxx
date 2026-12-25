@@ -11,15 +11,18 @@ Install:
 
 import asyncio
 import logging
+import os
 import shutil
 import subprocess
 from pathlib import Path
 from typing import Dict, List
 
 from scanners.problems import json_of, scan_problem
-from utils.scanner_env import scanner_env
+from utils import scanner_proc
 
 logger = logging.getLogger(__name__)
+
+_OPT_IN = "FORTKNOXX_PROMPTFOO_TRUST_REPOSITORY"
 
 
 class PromptfooScanner:
@@ -41,14 +44,21 @@ class PromptfooScanner:
             logger.info("promptfoo: no promptfooconfig.{yaml,yml,json} in %s", repo_path)
             return []
 
+        if os.environ.get(_OPT_IN) != "1":
+            scan_problem(
+                "promptfoo was not run: the repository's promptfooconfig can name code to execute. "
+                f"Set {_OPT_IN}=1 only if you trust every scanned repository"
+            )
+            return []
+
         cmd = [self.binary, "eval", "-c", str(config), "--output", "-", "--no-progress-bar"]
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await scanner_proc.create_subprocess_exec(
                 *cmd,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=repo_path,
-                env=scanner_env(),
+                needs_network=True, checkout=repo_path,
             )
             stdout, stderr = await proc.communicate()
             # Exit 100 means that some prompt tests failed.

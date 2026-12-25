@@ -36,8 +36,14 @@ can't disagree.
   A newer commit cancels the scan of the older one.
 - Scanners read unreviewed code, so they start with a short list of environment
   variables and never with the server's secrets (`utils/scanner_env.py`).
-- Live scans stay in the API process: their requests carry login details of
-  the target, which must not be stored.
+- Live scans whose request carries login details of the target stay in the API
+  process: those details must not be stored.
+- Amended 2026-12-23: a live scan that logs in the repository's saved test
+  users, or needs no login, is queued as kind `live` (`services/live_jobs.py`).
+  Its stored options hold nothing secret; the worker logs the saved users in
+  again. Like other jobs it is started once more if its worker is lost, so a
+  check that changes data may run twice. Agent-driven runs (ADR-018) are not
+  queued yet.
 
 ## Consequences
 

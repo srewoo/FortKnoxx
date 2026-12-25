@@ -34,6 +34,7 @@ class BrokerRunResult:
     timed_out: bool
     stdout_tail: str
     stderr_tail: str
+    stopped: bool = False
 
 
 class ScannerBrokerClient:
@@ -94,7 +95,21 @@ class ScannerBrokerClient:
             timed_out=bool(data.get("timed_out")),
             stdout_tail=data.get("stdout_tail", ""),
             stderr_tail=data.get("stderr_tail", ""),
+            stopped=bool(data.get("stopped")),
         )
+
+    async def stop(self, profile: str, job_dir: Path) -> None:
+        """Kill the job's container. Raises unless the broker says nothing is left running."""
+        body = {"profile": profile, "job_id": self.job_id_for(job_dir)}
+        try:
+            async with self._client(60) as c:
+                r = await c.post("/v1/stop", json=body)
+        except httpx.HTTPError as exc:
+            raise BrokerError(f"broker unreachable: {exc.__class__.__name__}") from exc
+        if r.status_code != 200:
+            raise BrokerError(f"broker refused to stop {profile!r}: HTTP {r.status_code} {r.text[:200]}")
+        if not r.json().get("stopped"):
+            raise BrokerError(f"the {profile!r} container is still running")
 
     async def inspect_image(self, image: str) -> dict | None:
         try:

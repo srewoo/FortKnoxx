@@ -7,8 +7,9 @@ import subprocess
 import pytest
 
 from engines.triage.secret_tier import grade_secrets
-from scanners import git_history, problems
+from scanners import problems
 from scanners.git_history import fetch_history, merge_copies, place
+from utils import scanner_proc
 
 SECRET = "q7Zp9Lk2" + "Vx4Rt8Wm1Nc6"
 
@@ -67,7 +68,7 @@ def test_a_failed_download_is_reported_without_the_token(clone, monkeypatch):
             cmd, 128, "", f"fatal: https://user:{SECRET}@git.corp/a.git not found"
         )
 
-    monkeypatch.setattr(git_history.subprocess, "run", run)
+    monkeypatch.setattr(scanner_proc, "run", run)
     found = problems.start_collecting()
     fetch_history(str(clone))
     assert len(found) == 1 and "history was not checked" in found[0] and SECRET not in found[0]

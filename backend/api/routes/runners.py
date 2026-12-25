@@ -27,6 +27,7 @@ from pymongo import ReturnDocument
 from api import deps
 from auth.api_auth import hash_token, stored_token_doc
 from auth.principal import DEFAULT_TENANT
+from auth.throttle import throttled
 from services.job_signing import build_signed_envelope, public_key_b64, runner_can_run
 
 router = APIRouter(tags=["runners"])
@@ -100,15 +101,23 @@ async def current_runner(request: Request, db=Depends(deps.get_system_db)) -> di
     scheme, _, token = request.headers.get("authorization", "").partition(" ")
     if scheme.lower() != "bearer" or not token:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Runner token required", headers={"WWW-Authenticate": "Bearer"})
-    runner = await db.runners.find_one({"token_hash": hash_token(token.strip())}, {"_id": 0})
+    async with throttled(request, token.strip()) as attempt:
+        runner = await db.runners.find_one({"token_hash": hash_token(token.strip())}, {"_id": 0})
+        if not runner or runner.get("status") == "revoked":
+            attempt.reject()
     if not runner or runner.get("status") == "revoked":
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid runner token", headers={"WWW-Authenticate": "Bearer"})
     return runner
 
 
 @router.post("/runners/enroll")
-async def enroll_runner(payload: RunnerEnrollRequest, db=Depends(deps.get_system_db)) -> dict[str, Any]:
-    tenant_id = await _enrollment_tenant(payload.enrollment_token)
+async def enroll_runner(
+    payload: RunnerEnrollRequest, request: Request, db=Depends(deps.get_system_db)
+) -> dict[str, Any]:
+    async with throttled(request, payload.enrollment_token) as attempt:
+        tenant_id = await _enrollment_tenant(payload.enrollment_token)
+        if tenant_id is None:
+            attempt.reject()
     if tenant_id is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid enrollment token")
     runner_id = f"runner_{uuid.uuid4().hex[:12]}"

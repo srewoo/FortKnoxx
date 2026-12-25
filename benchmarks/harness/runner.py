@@ -4,13 +4,18 @@ Workflow:
   1. Load ground truth for each requested dataset.
   2. Scan the dataset's *test-code* subtree (see ``DATASET_SPECS``) with each
      requested scanner. Base engines run once; ``fortknoxx`` is their union.
-  3. Map scanner paths -> case ids, keep only predictions on labelled cases.
-  4. Compute the OWASP-style scorecard per scanner / CWE family.
+  3. Map scanner paths -> case ids.
+  4. Compute the OWASP-style scorecard per scanner / CWE family, and check that
+     no real vulnerability a raw scanner reported was removed.
   5. Write JSON + Markdown under ``benchmarks/results/<timestamp>/`` and
-     refresh ``docs/benchmarks/latest.md``.
+     replace the measured datasets' sections in ``docs/benchmarks/latest.md``.
+
+The harness fails closed: if any requested engine or dataset could not be
+measured, that dataset's files say FAILED and carry no table, ``latest.md`` is
+left alone and the exit code is 1.
 
 Shells out to scanner CLIs; never imports the FastAPI app, so CI needs no
-MongoDB/Redis to produce numbers.
+MongoDB to produce numbers.
 """
 
 from __future__ import annotations
@@ -20,66 +25,34 @@ import datetime as dt
 import json
 import logging
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from .ground_truth import DATASET_SPECS, GroundTruthCase, load_ground_truth
-from .uniqueness import render_unique, unique_true_positives
-from .metrics import compute_metrics, render_summary
-from .scanners import SCANNERS, product_triage
+from .measure import Dataset, Measurement, RunFailed, load_dataset, measure
+from .provenance import dataset_revision, rule_versions, source_state, tool_versions
+from .repeat import combined_soundness, summarise
+from .report import failed_report, published, success_report
 
 logger = logging.getLogger("benchmark")
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DATASETS_ROOT = REPO_ROOT / "benchmarks" / "datasets"
 RESULTS_ROOT = REPO_ROOT / "benchmarks" / "results"
-BASE_ENGINES = ("semgrep", "bandit", "gosec")
 
 
 @dataclass
 class BenchmarkRun:
     dataset: str
     timestamp: str
-    cases: int
+    status: str = "completed"
+    reason: str = ""
+    cases: int = 0
+    engines: list[dict] = field(default_factory=list)
     predictions: list[dict] = field(default_factory=list)
     metrics: list[dict] = field(default_factory=list)
-
-
-def attach_case_ids(preds: list[dict], scan_root: Path, dataset: str, known: set[str]) -> list[dict]:
-    """Resolve each prediction's file to a case id; drop unlabelled files."""
-    spec = DATASET_SPECS[dataset]
-    out = []
-    for p in preds:
-        if not p.get("file"):
-            continue
-        path = Path(p["file"])
-        if not path.is_absolute():
-            path = (scan_root / path) if not path.exists() else path.resolve()
-        if spec.case_id_for_line is not None:
-            case_id = spec.case_id_for_line(path, p.get("line"))
-        else:
-            case_id = spec.case_id_for(path)
-        if case_id in known:
-            out.append({**p, "case_id": case_id})
-    return out
-
-
-def scan(target: Path, scanners: list[str]) -> list[dict]:
-    """Run each base engine at most once; derive ``fortknoxx`` from them."""
-    needed = {s for s in scanners if s in BASE_ENGINES}
-    if "fortknoxx" in scanners:
-        needed |= set(BASE_ENGINES)
-    base = {name: SCANNERS[name](target) for name in sorted(needed)}
-    preds: list[dict] = []
-    for name in scanners:
-        if name == "fortknoxx":
-            union = [{**r, "engine": engine, "scanner": "fortknoxx"} for engine, rows in base.items() for r in rows]
-            preds += product_triage(union, target)
-        elif name in base:
-            preds += base[name]
-        else:
-            logger.warning("scanner %s not registered in harness — skipped", name)
-    return preds
+    overall: list[dict] = field(default_factory=list)
+    soundness: dict = field(default_factory=dict)
+    provenance: dict = field(default_factory=dict)
+    repeat: dict | None = None
 
 
 @dataclass
@@ -88,85 +61,135 @@ class BenchmarkRunner:
     scanners: list[str]
     output_dir: Path = RESULTS_ROOT
     write_latest: bool = True
+    repeat: int = 1
+    publish_date: str | None = None
 
     def run(self) -> list[BenchmarkRun]:
-        timestamp = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ")
+        timestamp = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%S%fZ")
         run_dir = self.output_dir / timestamp
         run_dir.mkdir(parents=True, exist_ok=True)
-        runs = [r for d in self.datasets if (r := self._run_one(d, timestamp, run_dir))]
-        if runs and self.write_latest:
+        # Read once: history files written for one dataset must not make the next look modified.
+        source = source_state(REPO_ROOT)
+        runs = [self._run_one(d, timestamp, run_dir, source) for d in self.datasets]
+        if runs and self.write_latest and all(r.status == "completed" for r in runs):
             latest = REPO_ROOT / "docs" / "benchmarks" / "latest.md"
             latest.parent.mkdir(parents=True, exist_ok=True)
-            latest.write_text(_combine_summaries(runs, run_dir))
+            sections = [(run_dir / f"{r.dataset}.md").read_text() for r in runs]
+            existing = latest.read_text() if latest.is_file() else ""
+            latest.write_text(published(existing, sections, timestamp))
         return runs
 
-    def _run_one(self, dataset: str, timestamp: str, run_dir: Path) -> BenchmarkRun | None:
-        if dataset not in DATASET_SPECS:
-            logger.warning("dataset %s has no scannable sources — skipped", dataset)
-            return None
-        ds_root = DATASET_SPECS[dataset].root or DATASETS_ROOT / dataset
-        cases = load_ground_truth(dataset, ds_root)
-        if not cases:
-            logger.warning("dataset %s has no cases — skipped", dataset)
-            return None
-        spec = DATASET_SPECS[dataset]
-        scan_root = ds_root / spec.scan_subdir
-        known = {c.case_id for c in cases}
-        targets = [scan_root / sub for sub in spec.scan_only] or [scan_root]
-        raw = [p for t in targets for p in scan(t, self.scanners)]
-        preds = attach_case_ids(raw, scan_root, dataset, known)
-        metrics = compute_metrics(preds, [_gt_to_dict(c) for c in cases])
-        run = BenchmarkRun(dataset, timestamp, len(cases), preds, [m.to_dict() for m in metrics])
-        (run_dir / f"{dataset}.json").write_text(json.dumps(vars(run), indent=2))
-        truth = [_gt_to_dict(c) for c in cases]
-        unique = render_unique(unique_true_positives(preds, truth), dataset=dataset)
-        (run_dir / f"{dataset}.md").write_text(render_summary(metrics, dataset=dataset) + "\n" + unique)
-        logger.info("wrote results for %s → %s", dataset, run_dir)
+    def _run_one(self, name: str, timestamp: str, run_dir: Path, source: dict) -> BenchmarkRun:
+        try:
+            dataset = load_dataset(name)
+            measurements = [measure(dataset, self.scanners) for _ in range(self.repeat)]
+            run, markdown = self._completed(dataset, measurements, timestamp, source)
+        except RunFailed as exc:
+            run = BenchmarkRun(name, timestamp, "failed", str(exc), engines=[e.record() for e in exc.engines])
+            markdown = failed_report(name, str(exc), exc.engines)
+        except Exception as exc:  # any crash is a failed run that must be on record
+            logger.exception("benchmark of %s crashed", name)
+            run = BenchmarkRun(name, timestamp, "failed", f"the harness crashed: {exc!r}")
+            markdown = failed_report(name, run.reason, [])
+        (run_dir / f"{name}.json").write_text(json.dumps(vars(run), indent=2))
+        (run_dir / f"{name}.md").write_text(markdown)
+        if run.status == "completed" and self.publish_date:
+            _write_history(run, self.publish_date)
+        logger.info("wrote results for %s → %s", name, run_dir)
         return run
 
+    def _completed(
+        self, dataset: Dataset, measurements: list[Measurement], timestamp: str, source: dict
+    ) -> tuple[BenchmarkRun, str]:
+        last = replace(measurements[-1], soundness=combined_soundness(measurements))
+        repeat = summarise(measurements) if len(measurements) > 1 else None
+        engines = {e.name for e in last.engines if e.status != "not_run"}
+        if "fortknoxx" in engines:
+            engines |= {"semgrep", "bandit", "gosec"}
+        provenance = {
+            "tools": tool_versions(engines),
+            "rules": rule_versions() if "semgrep" in engines else {},
+            "dataset": dataset_revision(dataset.root, dataset.targets),
+            "source": source,
+        }
+        run = BenchmarkRun(
+            dataset.name, timestamp, cases=len(dataset.truth),
+            engines=[e.record() for e in last.engines], predictions=last.predictions,
+            metrics=[m.to_dict() for m in last.metrics], overall=[m.to_dict() for m in last.overall],
+            soundness=last.soundness, provenance=provenance, repeat=repeat,
+        )  # fmt: skip
+        return run, success_report(dataset.name, last, dataset.truth, repeat)
 
-def _gt_to_dict(c: GroundTruthCase) -> dict:
-    return {"case_id": c.case_id, "cwe": c.cwe, "is_vulnerable": c.is_vulnerable, "dataset": c.dataset}
+
+def _write_history(run: BenchmarkRun, date: str) -> None:
+    """The small, committable record a published number can be traced to."""
+    keep = ("dataset", "timestamp", "cases", "engines", "overall", "soundness", "provenance")
+    summary = {"date": date, **{key: getattr(run, key) for key in keep}}
+    if run.repeat:
+        summary["spread"] = {"runs": run.repeat["runs"], **run.repeat["spread"]}
+    history = REPO_ROOT / "docs" / "benchmarks" / "history"
+    history.mkdir(parents=True, exist_ok=True)
+    (history / f"{date}-{run.dataset}.json").write_text(json.dumps(summary, indent=2) + "\n")
 
 
-def _combine_summaries(runs: list[BenchmarkRun], run_dir: Path) -> str:
-    parts = [
-        "# FortKnoxx Benchmark Results",
-        "",
-        f"Run: `{runs[0].timestamp}` — generated by `make benchmark`; do not edit by hand.",
-        "",
-        "Scoring follows the OWASP Benchmark scorecard: a case counts only if the",
-        "scanner reports *that case's* weakness (CWE family). Youden = TPR − FPR.",
-        "`fortknoxx` = the production SAST stack: Semgrep (rule set from",
-        "`backend/engines/sast_config.py`) + Bandit + Gosec + the Java dataflow",
-        "detector, then the dataflow verifier (refuted findings suppressed).",
-        "Juliet is scored per testcase; see benchmarks/harness/juliet.py.",
-        "",
-    ]
-    for r in runs:
-        parts += [(run_dir / f"{r.dataset}.md").read_text(), ""]
-    return "\n".join(parts)
+def _count(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return number
+
+
+def _date(value: str) -> str:
+    return dt.date.fromisoformat(value).isoformat()
+
+
+def _names(value: str) -> list[str]:
+    return list(dict.fromkeys(name.strip() for name in value.split(",") if name.strip()))
 
 
 def _parse_args(argv: list[str]) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="benchmark", description=__doc__)
-    p.add_argument("--datasets", default="owasp_benchmark,security_eval")
-    p.add_argument("--scanners", default="fortknoxx,semgrep,bandit")
+    p.add_argument("--datasets", type=_names, default="owasp_benchmark,security_eval")
+    p.add_argument("--scanners", type=_names, default="fortknoxx,semgrep,bandit")
     p.add_argument("--no-latest", action="store_true", help="don't overwrite docs/benchmarks/latest.md")
-    return p.parse_args(argv)
+    p.add_argument("--output-dir", type=Path, help="where result files go (default: benchmarks/results)")
+    p.add_argument("--repeat", type=_count, default=1, help="run each dataset N times and report the spread")
+    p.add_argument("--publish-date", type=_date, help="YYYY-MM-DD: also leave a summary in docs/benchmarks/history")
+    args = p.parse_args(argv)
+    if not args.datasets or not args.scanners:
+        p.error("name at least one dataset and one scanner")
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     args = _parse_args(sys.argv[1:] if argv is None else argv)
+    options = {"output_dir": args.output_dir} if args.output_dir else {}
     runner = BenchmarkRunner(
-        datasets=[d.strip() for d in args.datasets.split(",") if d.strip()],
-        scanners=[s.strip() for s in args.scanners.split(",") if s.strip()],
+        datasets=args.datasets,
+        scanners=args.scanners,
         write_latest=not args.no_latest,
+        repeat=args.repeat,
+        publish_date=args.publish_date,
+        **options,
     )
     runs = runner.run()
-    print(f"\nCompleted {len(runs)} benchmark run(s).")
-    return 0 if runs else 1
+    for run in runs:
+        _announce(run)
+    failures = sum(run.status != "completed" for run in runs)
+    print(f"\nCompleted {len(runs) - failures} benchmark run(s), {failures} failed.")
+    return 1 if failures or not runs else 0
+
+
+def _announce(run: BenchmarkRun) -> None:
+    if run.status != "completed":
+        print(f"FAILED {run.dataset}: {run.reason}", file=sys.stderr)
+    elif run.soundness.get("checked"):
+        found = run.soundness
+        cases = f": {', '.join(found['case_ids'])}" if found["case_ids"] else ""
+        print(f"{run.dataset}: {found['violations']} soundness violation(s){cases}")
+    else:
+        print(f"{run.dataset}: soundness not checked, {run.soundness.get('reason')}")
 
 
 if __name__ == "__main__":

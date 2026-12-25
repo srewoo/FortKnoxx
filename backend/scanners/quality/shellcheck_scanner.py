@@ -13,14 +13,24 @@ Features:
 
 import asyncio
 import logging
+import os
 import shutil
 import subprocess
+import sys
+import tempfile
 from pathlib import Path
 
-from scanners.problems import cap, json_of, scan_problem
-from utils.scanner_env import scanner_env
+from scanners.inline_suppression import (
+    copy_without_directives,
+    mark_hidden,
+    nearest_above,
+    on_lines,
+)
+from scanners.problems import json_of, scan_note, scan_problem
+from utils import scanner_proc
 
 logger = logging.getLogger(__name__)
+MAX_FILES = 500
 
 
 class ShellCheckScanner:
@@ -116,16 +126,34 @@ class ShellCheckScanner:
                 )
             ]
 
+            found = sorted(set(shell_files))
+            if len(found) > MAX_FILES:  # a style tool: say so, without failing the scan
+                scan_note(f"ShellCheck checked {MAX_FILES} of {len(found)} files")
             results = []
-            for shell_file in cap(sorted(set(shell_files)), 500, "ShellCheck"):
-                file_results = await self._scan_file(shell_file, repo_path)
-                results.extend(file_results)
+            for shell_file in found[:MAX_FILES]:
+                results.extend(await self._scan_marked(shell_file, repo_path))
 
             return results
 
         except Exception as e:
             scan_problem(f"ShellCheck scan error: {str(e)}")
             return []
+
+    async def _scan_marked(self, file_path: Path, repo_path: str) -> list[dict]:
+        """No switch turns ``disable`` off, so a copy without it shows what it hides."""
+        visible = await self._scan_file(file_path, repo_path)
+        if not on_lines(file_path, 1, sys.maxsize, "shellcheck"):
+            return visible
+        with tempfile.TemporaryDirectory(prefix="fkx-shellcheck-") as work:
+            work = os.path.realpath(work)
+            copy_without_directives(repo_path, [file_path], "shellcheck", work)
+            every = await self._scan_file(Path(work, file_path.relative_to(repo_path)), work)
+        return mark_hidden(
+            every,
+            visible,
+            lambda f: (f["line_start"], f["column"], f["rule_id"]),
+            lambda f: nearest_above(file_path, f["line_start"], "shellcheck"),
+        )
 
     async def _scan_file(self, file_path: Path, repo_path: str) -> list[dict]:
         """Scan a single shell script file"""
@@ -135,16 +163,17 @@ class ShellCheckScanner:
                 "--format=json1",
                 "--severity=warning",  # Include warning and above
                 "--external-sources",  # Allow sourcing external files
+                "--norc",  # a repository's .shellcheckrc must not steer the run
                 str(file_path)
             ]
 
             result = await asyncio.to_thread(
-                subprocess.run,
+                scanner_proc.run,
                 cmd,
                 capture_output=True,
                 text=True,
                 timeout=60,
-                env=scanner_env()
+                needs_network=False, checkout=repo_path
             )
 
             return self._parse_results(json_of(result, "ShellCheck", ok=(0, 1)) or {}, repo_path)

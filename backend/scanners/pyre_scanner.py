@@ -11,7 +11,8 @@ import subprocess
 from typing import Dict, List
 
 from scanners.problems import json_of, scan_problem
-from utils.scanner_env import scanner_env
+from utils import scanner_proc
+from utils.checkout_view import checkout_view, write_new
 
 logger = logging.getLogger(__name__)
 
@@ -40,9 +41,12 @@ async def scan(repo_path: str) -> List[Dict]:
 
         issues = []
 
-        # Run Pyre check
-        check_issues = await _run_pyre_check(repo_path)
-        issues.extend(check_issues)
+        # Run Pyre check. The repository's .pyre_configuration can name the program
+        # Pyre starts, so Pyre sees a copy that holds only Python files.
+        with checkout_view(repo_path, lambda name: name.endswith((".py", ".pyi"))) as view:
+            for issue in await _run_pyre_check(view):
+                issue["file_path"] = issue["file_path"].replace(view, repo_path, 1)
+                issues.append(issue)
 
         logger.info(f"Pyre found {len(issues)} Python type issues")
         return issues
@@ -57,11 +61,7 @@ async def _run_pyre_check(repo_path: str) -> List[Dict]:
     issues = []
 
     try:
-        # Initialize Pyre if needed (creates .pyre_configuration)
-        pyre_config = os.path.join(repo_path, ".pyre_configuration")
-        if not os.path.exists(pyre_config):
-            # Create minimal config
-            _create_pyre_config(repo_path)
+        _create_pyre_config(repo_path)
 
         cmd = [
             "pyre",
@@ -71,13 +71,13 @@ async def _run_pyre_check(repo_path: str) -> List[Dict]:
         ]
 
         result = await asyncio.to_thread(
-            subprocess.run,
+            scanner_proc.run,
             cmd,
             cwd=repo_path,
             capture_output=True,
             text=True,
             timeout=300,
-            env=scanner_env()
+            needs_network=False, checkout=repo_path, repo_writable=True
         )
 
         # Exit 1 means type errors were found.
@@ -135,12 +135,12 @@ def _parse_pyre_error(error: Dict, repo_path: str) -> Dict:
 def _is_pyre_installed() -> bool:
     """Check if Pyre is installed"""
     try:
-        result = subprocess.run(
+        result = scanner_proc.run(
             ["pyre", "--version"],
             capture_output=True,
             text=True,
             timeout=10,
-            env=scanner_env()
+            needs_network=False
         )
         return result.returncode == 0
     except Exception:
@@ -159,19 +159,13 @@ def _has_python_files(repo_path: str) -> bool:
     return False
 
 
-def _create_pyre_config(repo_path: str):
-    """Create minimal Pyre configuration"""
+def _create_pyre_config(view: str):
+    """Create minimal Pyre configuration in the private copy"""
     config = {
         "source_directories": ["."],
         "search_path": []
     }
-
-    config_path = os.path.join(repo_path, ".pyre_configuration")
-    try:
-        with open(config_path, 'w') as f:
-            json.dump(config, f, indent=2)
-    except Exception as e:
-        logger.debug(f"Could not create Pyre config: {str(e)}")
+    write_new(os.path.join(view, ".pyre_configuration"), json.dumps(config, indent=2))
 
 
 def _get_severity_from_error(code: int, name: str, description: str) -> str:

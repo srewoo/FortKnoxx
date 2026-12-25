@@ -25,17 +25,14 @@ import shutil
 import tempfile
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
-import httpx
-
 from engines.api_testing.safe_get import WIPES_STATE_URL
-from scanners.zap.auth_scripts import OAUTH_CC_SCRIPT
 from scanners.zap.config import SpiderConfig
 from scanners.zap.openapi_discovery import fetch_retargeted
 from services.api_specs import retargeted
 from services.scanner_broker import BrokerError, ScannerBrokerClient, broker_from_env
-from utils.scanner_env import scanner_env
 
 from .zap import (
     AuthConfig,
@@ -43,8 +40,20 @@ from .zap import (
     ZapScanConfig,
     discover_openapi_spec_url,
 )
+from .zap.auth import coerce_auth as _coerce_auth
 from .zap.automation import build_automation_plan, render_yaml
-from .zap.report import parse_report as _parse_report
+from .zap.config import scan_type_for_profile
+from .zap.outcome import conclude
+from .zap.runtime import ZapExit, local_sandbox_argv, run_in_broker, run_locally
+from .zap.runtime import docker_available as _docker_available
+from .zap.runtime import ensure_image as _ensure_image
+from .zap.runtime import looks_like_spa as _looks_like_spa
+from .zap.runtime import work_root as _work_root
+
+__all__ = [
+    "ZAP_ARGS", "ZAP_IMAGE", "ZAPDastScanner", "for_profile", "local_sandbox_argv", "scan",
+    "scan_type_for_profile", "stoppable",
+]  # fmt: skip
 
 logger = logging.getLogger(__name__)
 
@@ -56,16 +65,23 @@ ZAP_ARGS = ("zap.sh", "-cmd", "-autorun", "/zap/wrk/plan.yaml")
 
 
 class ZAPDastScanner:
-    """Orchestrates a ZAP DAST scan."""
+    """Orchestrates a ZAP DAST scan. One instance per scan."""
 
     def __init__(self, *, image: str = ZAP_IMAGE):
         self.docker_image = image
-        # "completed", or why the last scan produced nothing: "skipped: ..." / "failed: ...".
+        self._stop = asyncio.Event()
+        # "completed", or "<partial|failed|not_run>: why" for the last scan.
         self.last_status = "completed"
+        # reason, warnings and auth_state of the last scan, for its result.
+        self.run_details: dict[str, Any] = {}
 
-    def _not_run(self, status: str, log=logger.warning) -> list[dict]:
-        self.last_status = status
-        log("ZAP DAST %s", status)
+    def request_stop(self) -> None:
+        """Stop the running ZAP container, or keep one from starting. Call this when the scan is cancelled."""
+        self._stop.set()
+
+    def _not_run(self, reason: str, status: str = "not_run") -> list[dict]:
+        self.last_status, self.run_details = f"{status}: {reason}", {"reason": reason}
+        logger.log(logging.ERROR if status == "failed" else logging.WARNING, "ZAP DAST %s: %s", status, reason)
         return []
 
     # Kept for backward compatibility with existing callers.
@@ -78,35 +94,44 @@ class ZAPDastScanner:
         seed_urls: list[str] | None = None,
         seed_requests: list[dict] | None = None,
         enable_dom_xss: bool = False,
-        enable_beta_rules: bool = False,
+        enable_beta_rules: bool = False, may_write: bool = True,  # False: only read the target
     ) -> list[dict]:
+        try:
+            config = self._config(target_url, scan_type, api_spec_path, auth_config, may_write)
+        except (ValueError, TypeError) as exc:  # a bad setting or login costs this stage, not the scan
+            return self._not_run(f"ZAP could not be set up: {exc}", "failed")
+        config.seed_urls, config.seed_requests = list(seed_urls or []), list(seed_requests or [])
+        config.enable_dom_xss, config.enable_beta_rules = enable_dom_xss, enable_beta_rules
+        return await self.scan_with_config(config)
+
+    @staticmethod
+    def _config(
+        target_url: str, scan_type: str, api_spec_path: str | None, auth_config: dict | AuthConfig | None,
+        may_write: bool = True,
+    ) -> ZapScanConfig:
         # Discovery hands us spec *URLs*; only local files may be mounted.
         is_url = bool(api_spec_path) and urlparse(api_spec_path).scheme in ("http", "https")
-        config = ZapScanConfig(
+        return ZapScanConfig(
             target_url=target_url,
             scan_type=scan_type,
             openapi=OpenApiConfig(
                 spec_path=None if is_url else api_spec_path,
                 spec_url=api_spec_path if is_url else None,
-                auto_discover=api_spec_path is None,
+                auto_discover=may_write and api_spec_path is None,
             ),
             auth=_coerce_auth(auth_config),
-            spider=SpiderConfig(scope_excludes=[WIPES_STATE_URL]),
+            spider=SpiderConfig(scope_excludes=[WIPES_STATE_URL], read_only=not may_write),
             timeout_seconds=_timeout_seconds(),
-            seed_urls=list(seed_urls or []),
-            seed_requests=list(seed_requests or []),
-            enable_dom_xss=enable_dom_xss,
-            enable_beta_rules=enable_beta_rules,
         )
-        return await self.scan_with_config(config)
 
     async def scan_with_config(self, config: ZapScanConfig) -> list[dict]:
-        broker, self.last_status = broker_from_env(), "completed"
+        broker = broker_from_env()
+        self.last_status, self.run_details = "completed", {}
         if broker is not None:
             if not await broker.available():
-                return self._not_run("skipped: the scanner broker is not reachable")
+                return self._not_run("the scanner broker is not reachable")
         elif not await _docker_available():
-            return self._not_run("skipped: Docker is not available")
+            return self._not_run("Docker is not available")
         else:
             await _ensure_image(self.docker_image)
 
@@ -126,28 +151,51 @@ class ZAPDastScanner:
 
         workdir = broker.new_job_dir("zap") if broker else Path(tempfile.mkdtemp(dir=_work_root()))
         try:
-            # Broker mode: backend and ZAP are both uid 1000, so owner access is
-            # enough. A developer's own uid differs from ZAP's, so open it up;
-            # the 0700 parent from _work_root() still keeps other users out.
-            mode = 0o770 if broker is not None else 0o777
-            if fetched := await fetch_retargeted(config.openapi.spec_url or resolved_spec_url, config.target_url):
-                (workdir / "openapi-spec").write_text(fetched)
-                as_file = replace(config.openapi, spec_path=str(workdir / "openapi-spec"), spec_url=None)
-                config, resolved_spec_url = replace(config, openapi=as_file), None
-            self._prepare_workdir(workdir, config, resolved_spec_url, spa_detected, mode)
-            if broker is not None:
-                await self._run_via_broker(broker, workdir, config)
-            else:
-                await self._run_local(workdir, config)
-            if self.last_status != "completed":
-                return []
-            if not (workdir / "zap-report.json").is_file():
-                return self._not_run("failed: ZAP wrote no report", logger.error)
-            return _parse_report(workdir / "zap-report.json")
+            return await self._scan_in(broker, workdir, config, resolved_spec_url, spa_detected)
         except BrokerError as exc:
-            return self._not_run(f"failed: refused by the scanner broker: {exc}", logger.error)
+            return self._not_run(f"refused by the scanner broker: {exc}", "failed")
         finally:
             shutil.rmtree(workdir, ignore_errors=True)
+
+    async def _scan_in(
+        self,
+        broker: ScannerBrokerClient | None,
+        workdir: Path,
+        config: ZapScanConfig,
+        resolved_spec_url: str | None,
+        spa_detected: bool,
+    ) -> list[dict]:
+        # Broker mode: backend and ZAP are both uid 1000, so owner access is
+        # enough. A developer's own uid differs from ZAP's, so open it up;
+        # the 0700 parent from _work_root() still keeps other users out.
+        mode = 0o770 if broker is not None else 0o777
+        if fetched := await fetch_retargeted(config.openapi.spec_url or resolved_spec_url, config.target_url):
+            (workdir / "openapi-spec").write_text(fetched)
+            as_file = replace(config.openapi, spec_path=str(workdir / "openapi-spec"), spec_url=None)
+            config, resolved_spec_url = replace(config, openapi=as_file), None
+        try:
+            self._prepare_workdir(workdir, config, resolved_spec_url, spa_detected, mode)
+        except ValueError as exc:  # an address or setting no safe plan can be built from
+            return self._not_run(f"no ZAP plan could be built: {exc}", "failed")
+        if self._stop.is_set():
+            return self._not_run("the scan was cancelled before ZAP started")
+        try:
+            ran = await self._run(broker, workdir, config)
+        except OSError as exc:
+            return self._not_run(f"could not start ZAP: {exc}", "failed")
+        if not (ran.stopped or ran.timed_out):
+            self._save_session(workdir, config)
+        findings, outcome = await conclude(config, ran, workdir / "zap-report.json")
+        self.run_details = outcome.details()
+        self.last_status = f"{outcome.status}: {outcome.reason}" if outcome.reason else outcome.status
+        return findings
+
+    async def _run(self, broker: ScannerBrokerClient | None, workdir: Path, config: ZapScanConfig) -> ZapExit:
+        if broker is not None:
+            return await run_in_broker(broker, workdir, list(ZAP_ARGS), config.timeout_seconds, self._stop)
+        name = f"fkx-zap-{workdir.name}"
+        argv = local_sandbox_argv(name, workdir, self.docker_image) + list(ZAP_ARGS)
+        return await run_locally(argv, name, config.timeout_seconds, self._stop)
 
     def _prepare_workdir(
         self, workdir: Path, config: ZapScanConfig, resolved_spec_url: str | None, spa_detected: bool, mode: int
@@ -173,7 +221,6 @@ class ZAPDastScanner:
             spa_detected=spa_detected,
         )
         (workdir / "plan.yaml").write_text(render_yaml(plan))
-        self._write_auth_scripts(workdir, config.auth)
 
     @staticmethod
     def _save_session(workdir: Path, config: ZapScanConfig) -> None:
@@ -181,185 +228,42 @@ class ZAPDastScanner:
             os.makedirs(config.session_dir, exist_ok=True)
             shutil.copytree(workdir / "session", config.session_dir, dirs_exist_ok=True)
 
-    async def _run_via_broker(self, broker: ScannerBrokerClient, workdir: Path, config: ZapScanConfig) -> None:
-        result = await broker.run("zap", workdir, list(ZAP_ARGS), timeout_s=config.timeout_seconds)
-        if result.timed_out:
-            self._not_run(f"failed: timed out after {config.timeout_seconds}s", logger.error)
-        elif result.returncode not in (0, 1, 2):
-            logger.error("ZAP exited %s: %s", result.returncode, result.stderr_tail[-2000:])
-            self._not_run(f"failed: ZAP exited with code {result.returncode}", logger.error)
-        self._save_session(workdir, config)
-
-    async def _run_local(self, workdir: Path, config: ZapScanConfig) -> None:
-        """Developer mode: a local Docker CLI, with the same sandbox the broker applies."""
-        name = f"fkx-zap-{workdir.name}"
-        cmd = local_sandbox_argv(name, workdir, self.docker_image) + list(ZAP_ARGS)
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=scanner_env()
-            )
-            try:
-                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=config.timeout_seconds)
-            except TimeoutError:
-                proc.kill()
-                await _docker_kill(name)  # killing the CLI leaves the --rm container running
-                self._not_run(f"failed: timed out after {config.timeout_seconds}s", logger.error)
-                return
-            logger.info("ZAP output (tail): %s", (stdout or b"").decode(errors="replace")[-3000:])
-            if proc.returncode not in (0, 1, 2):
-                logger.error(
-                    "ZAP exited %s: %s", proc.returncode, (stderr or b"").decode(errors="replace")[-2000:]
-                )
-                self._not_run(f"failed: ZAP exited with code {proc.returncode}", logger.error)
-        except Exception as exc:
-            self._not_run(f"failed: could not start ZAP: {exc}", logger.error)
-            return
-        self._save_session(workdir, config)
-
-    # ------------------------------------------------------------------ internals
-
-    @staticmethod
-    def _write_auth_scripts(workdir: Path, auth: AuthConfig | None) -> None:
-        """Drop the OAuth helper script into the work dir.
-
-        ZAP picks these up because the AF YAML references them by name
-        and the Nashorn engine searches ``/zap/wrk/`` first.
-        """
-        if not auth:
-            return
-        if auth.oauth_client_credentials:
-            (workdir / "fortknoxx-oauth-cc.js").write_text(OAUTH_CC_SCRIPT)
-
 
 # --------------------------------------------------------------------------- helpers
 
 
-def _coerce_auth(value: dict | AuthConfig | None) -> AuthConfig | None:
-    """Accept dicts (from the API layer) or typed configs.
+def stoppable(control: Any, scanner: Any) -> Any:
+    """Make ``control``'s cancel (``services.scan_control``) stop this scanner's container."""
+    if stop := getattr(scanner, "request_stop", None):
+        control.bind(stop)
+    return scanner
 
-    Schema accepted:
-      {"jwt": {"token": "...", "header": "...", "scheme": "Bearer"}}
-      {"form": {...}}
-      {"oauth_client_credentials": {...}}
+
+class _Refused:
+    """Stands in for a scanner that must not run; its result says why."""
+
+    def __init__(self, reason: str) -> None:
+        self.last_status = f"failed: {reason}"
+
+    async def scan_target(self, *args: Any, **kwargs: Any) -> list[dict]:
+        logger.error("ZAP DAST %s", self.last_status)
+        return []
+
+
+def for_profile(zap: Any, profile: str) -> tuple[Any, str]:
+    """The scanner to run and its scan type.
+
+    A job queued with a profile that no longer exists must neither attack nor cost the other stages
+    their findings, so it gets a scanner that only records why ZAP did not run.
     """
-    if value is None or isinstance(value, AuthConfig):
-        return value
-    from .zap.config import (
-        FormAuthConfig,
-        JwtAuthConfig,
-        OAuthClientCredentialsConfig,
-    )
-
-    auth = AuthConfig()
-    if token := value.get("bearer_token"):
-        # Shape used by the DAST orchestrator and MultiRoleProber.
-        auth.jwt = JwtAuthConfig(token=str(token))
-    elif cookie := value.get("cookie"):
-        # Session-cookie apps: inject the operator's logged-in cookie.
-        auth.jwt = JwtAuthConfig(token=str(cookie), header="Cookie", scheme="")
-    if jwt := value.get("jwt"):
-        auth.jwt = JwtAuthConfig(**jwt)
-    if form := value.get("form"):
-        auth.form = FormAuthConfig(**form)
-    if cc := value.get("oauth_client_credentials"):
-        auth.oauth_client_credentials = OAuthClientCredentialsConfig(**cc)
-    return auth if auth.is_set else None
+    try:
+        return zap, scan_type_for_profile(profile)
+    except ValueError as exc:
+        return _Refused(str(exc)), ""
 
 
 def _timeout_seconds() -> int:
     return int(os.environ.get("FORTKNOXX_ZAP_TIMEOUT_SECONDS", "1800"))
-
-
-def _work_root() -> str:
-    """Directory the Docker VM can bind-mount.
-
-    Docker Desktop and Colima share the user's home directory but not
-    macOS's ``/var/folders`` temp dir, so a default ``TemporaryDirectory``
-    mounted as an empty folder and ZAP never found its plan.
-    """
-    root = Path(os.environ.get("FORTKNOXX_ZAP_WORKDIR") or Path.home() / ".fortknoxx" / "zap-work")
-    root.mkdir(parents=True, exist_ok=True)
-    os.chmod(root, 0o700)
-    return str(root)
-
-
-async def _docker_available() -> bool:
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            "docker", "info",
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=scanner_env(),
-        )
-        await proc.communicate()
-        return proc.returncode == 0
-    except Exception:
-        return False
-
-
-def local_sandbox_argv(name: str, workdir: Path, image: str) -> list[str]:
-    """Mirror of apps/scanner-broker's sandbox for runs on a developer's Docker."""
-    return [
-        "docker", "run", "--rm", "--name", name,
-        "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges:true",
-        "--user=1000:1000", "--pids-limit=512", "--memory=4g",
-        "--tmpfs", "/tmp:rw,size=512m",  # noqa: S108 - container tmpfs
-        "--tmpfs", "/home/zap:rw,size=1g,uid=1000,gid=1000",
-        "-v", f"{workdir}:/zap/wrk:rw",
-        image,
-    ]
-
-
-async def _docker_kill(name: str) -> None:
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            "docker", "kill", name, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=scanner_env()
-        )
-        await proc.communicate()
-    except Exception as exc:
-        logger.warning("docker kill %s failed: %s", name, exc)
-
-
-async def _ensure_image(image: str) -> None:
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            "docker", "image", "inspect", image,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=scanner_env(),
-        )
-        await proc.communicate()
-        if proc.returncode == 0:
-            return
-        logger.info("Pulling ZAP image %s", image)
-        pull = await asyncio.create_subprocess_exec(
-            "docker", "pull", image,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=scanner_env(),
-        )
-        await pull.communicate()
-    except Exception as exc:
-        logger.warning("Failed to ensure ZAP image: %s", exc)
-
-
-async def _looks_like_spa(target_url: str) -> bool:
-    """Heuristic SPA detector — fetch the root and check for a single
-    ``<script>`` bundle reference + minimal text content. Cheap enough
-    to run on every scan; falls back to False on any error."""
-    try:
-        async with httpx.AsyncClient(timeout=4.0, follow_redirects=True) as c:
-            resp = await c.get(target_url)
-    except Exception:
-        return False
-    if resp.status_code != 200:
-        return False
-    body = resp.text or ""
-    if len(body) > 200_000:
-        return False
-    has_root_div = (
-        'id="root"' in body or 'id="app"' in body or 'id="__next"' in body
-        or "<app-root" in body or "ng-version" in body
-    )
-    bundle_ref = ".js" in body and (
-        "/static/" in body or "/_next/" in body or "/assets/" in body
-        or "main." in body or "runtime." in body
-    )
-    return has_root_div and bundle_ref
 
 
 # --------------------------------------------------------------------------- legacy entry point

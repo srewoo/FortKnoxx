@@ -1,4 +1,5 @@
 import { Badge } from "@/components/ui/badge";
+import { scoreTone } from "@/lib/score";
 import { Button } from "@/components/ui/button";
 import { CardContent } from "@/components/ui/card";
 import { GitBranch, Trash2 } from "lucide-react";
@@ -20,7 +21,7 @@ export default function RepositoryListRow({ deleteRepository, getSeverityColor, 
         {repo.security_score !== null && repo.security_score !== undefined ? (
           <div className="flex items-center gap-2">
             <span className="text-sm text-muted-foreground">Score:</span>
-            <span className={`text-xl font-bold ${repo.security_score >= 90 ? 'text-green-500' : repo.security_score >= 70 ? 'text-amber-500' : 'text-red-500'}`}>
+            <span className={`text-xl font-bold tabular-nums ${scoreTone(repo.security_score).text}`}>
               {repo.security_score}
             </span>
           </div>

@@ -59,4 +59,10 @@ async def get_ai_fix_recommendation(
         "model": request.model,
         "recommendation": response,
         "safety_warnings": safety_warnings,
+        # Advice is prose, so there is no patch to apply or re-scan.
+        "verification": {
+            "verified": False,
+            "status": "not_checked",
+            "reason": "This is written advice, not a patch, so nothing about it was checked",
+        },
     }

@@ -21,6 +21,7 @@ from scanner_contracts.cases import by_scanner
 from services.scan_pipeline.collect import ALL_SCANNERS
 from services.scan_pipeline.tracking import ScanContext, run_scanner_with_tracking
 from settings.models import ScannerSettings
+from utils import scanner_proc
 from utils.scanner_health import ScanExecutionReport
 
 FILES = {name: case.files for name, case in by_scanner().items()} | {
@@ -101,8 +102,8 @@ def broken(monkeypatch):
         async def spawn(*cmd, **_):
             return _Process(0, "1.0") if _is_probe(cmd) else _Process(code, out, hang=fault == "hang")
 
-        monkeypatch.setattr(subprocess, "run", run)
-        monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+        monkeypatch.setattr(scanner_proc, "run", run)
+        monkeypatch.setattr(scanner_proc, "create_subprocess_exec", spawn)
         monkeypatch.setattr(shutil, "which", lambda name, *_, **__: f"/usr/bin/{name}")
         exists = __import__("os").path.exists
         monkeypatch.setattr("os.path.exists", lambda p: "nuclei" in str(p) or exists(p))

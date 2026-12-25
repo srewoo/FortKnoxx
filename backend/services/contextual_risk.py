@@ -49,6 +49,8 @@ RISK_CONTEXT_VALUES = {
 
 KEV_FEED = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 _KEV_TTL_SECONDS = 24 * 3600
+# EPSS is one request per CVE; a slow feed must not use up the caller's whole time.
+_EPSS_DEADLINE_SECONDS = 30.0
 _CVE_RE = re.compile(r"^CVE-\d{4}-\d{4,}$", re.IGNORECASE)
 
 
@@ -151,6 +153,46 @@ def score_with_context(
     }
 
 
+async def _epss_scores(cves: list[str], db: Any) -> dict[str, float]:
+    """Every score that arrives before the deadline; the others stay unknown."""
+    if not cves:
+        return {}
+    sem = asyncio.Semaphore(8)  # bounded fan-out to the EPSS API
+    async with httpx.AsyncClient(timeout=5.0) as client:
+
+        async def _one(cve: str) -> float:
+            async with sem:
+                return await _epss_for_cve(cve, db=db, client=client)
+
+        tasks = {cve: asyncio.create_task(_one(cve)) for cve in cves}
+        try:
+            done, late = await asyncio.wait(tasks.values(), timeout=_EPSS_DEADLINE_SECONDS)
+        finally:
+            for task in tasks.values():
+                task.cancel()  # no-op for finished ones
+        await asyncio.gather(*late, return_exceptions=True)
+    failed = [error for task in done if (error := task.exception())]
+    if late or failed:
+        logger.warning(
+            "EPSS unknown for %d of %d CVEs (%s)", len(late) + len(failed), len(cves), failed[:1] or "too slow"
+        )
+    return {cve: task.result() for cve, task in tasks.items() if task in done and not task.exception()}
+
+
+def _score(
+    findings: list[dict[str, Any]],
+    context: Mapping[str, Any],
+    kev_catalog: frozenset[str],
+    epss: Mapping[str, float],
+) -> None:
+    for f in findings:
+        cve = cve_of(f)
+        f["kev"] = bool(cve and cve in kev_catalog)
+        f["risk_score"], f["risk_factors"] = score_with_context(
+            f, context, epss=epss.get(cve) if cve else None, kev=f["kev"]
+        )
+
+
 async def prioritize(
     findings: list[dict[str, Any]],
     context: Mapping[str, Any],
@@ -160,20 +202,8 @@ async def prioritize(
 ) -> list[dict[str, Any]]:
     """Score every finding in place and return them highest-risk first."""
     kev_catalog = kev_catalog if kev_catalog is not None else await load_kev_catalog(db)
+    # Known exploitation is tagged before asking EPSS: the gate reads it, even if the caller gives up.
+    _score(findings, context, kev_catalog, {})
     cves = sorted({c for c in (cve_of(f) for f in findings) if c})
-    sem = asyncio.Semaphore(8)  # bounded fan-out to the EPSS API
-    async with httpx.AsyncClient(timeout=5.0) as client:
-
-        async def _epss(cve: str) -> tuple[str, float]:
-            async with sem:
-                return cve, await _epss_for_cve(cve, db=db, client=client)
-
-        epss_by_cve = dict(await asyncio.gather(*(_epss(c) for c in cves)))
-    for f in findings:
-        cve = cve_of(f)
-        kev = bool(cve and cve in kev_catalog)
-        f["kev"] = kev
-        f["risk_score"], f["risk_factors"] = score_with_context(
-            f, context, epss=epss_by_cve.get(cve) if cve else None, kev=kev
-        )
+    _score(findings, context, kev_catalog, await _epss_scores(cves, db))
     return sorted(findings, key=lambda f: f["risk_score"], reverse=True)

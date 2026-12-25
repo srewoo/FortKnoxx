@@ -136,6 +136,13 @@ def test_gitlab_events():
     assert read_event({"x-gitlab-event": "Push Hook"}, {**push, "after": "0" * 40}) is None
 
 
+def publish_state(client, db, headers) -> str:
+    """The commit status the pull request would get now."""
+    from services.pull_requests.publish import _state
+
+    return _state(client.get("/api/scans/detail/pr/gate", headers=headers).json())
+
+
 def test_dismissing_a_finding_updates_the_check(client, db, monkeypatch):
     """Without this a false alarm would block the pull request for good."""
     from services.pull_requests import decision
@@ -160,7 +167,15 @@ def test_dismissing_a_finding_updates_the_check(client, db, monkeypatch):
     body = {"status": "false_positive", "reason": "checked: constant input"}
     assert client.get("/api/scans/detail/pr/gate", headers=dev).json()["passed"] is False
     assert client.patch("/api/findings/f", headers=stranger, json=body).status_code == 404
-    assert client.patch("/api/findings/f", headers=dev, json=body).status_code == 200
+    asked = client.patch("/api/findings/f", headers=dev, json=body)
+    assert asked.status_code == 200
+    # The developer's request alone leaves the check failing.
+    assert client.get("/api/scans/detail/pr/gate", headers=dev).json()["passed"] is False
+    assert publish_state(client, db, dev) == "failure"
+    lead = _issue(db, "acme", UserRole.SECURITY_LEAD)
+    approve = {"request_id": asked.json()["dismissal"]["id"], "decision": "approve"}
+    assert client.post("/api/findings/f/dismissal-review", headers=lead, json=approve).status_code == 200
     assert client.get("/api/scans/detail/pr/gate", headers=dev).json()["passed"] is True
-    assert told == [("pr", "repo-1", "git-secret-1")]
+    assert publish_state(client, db, dev) == "success"
+    assert told == [("pr", "repo-1", "git-secret-1")] * 2
     assert next(s for s in db.scans.docs if s["id"] == "pr")["vulnerabilities_count"] == 0

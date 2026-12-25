@@ -14,6 +14,7 @@ import subprocess
 import pytest
 
 from services.scan_pipeline import core_runners
+from utils import scanner_proc
 
 
 @pytest.fixture(autouse=True)
@@ -50,7 +51,7 @@ def test_skips_broken_binary_and_picks_working(monkeypatch, tmp_path):
         return str(working) if b == "pysemgrep" else str(tmp_path / b)
     monkeypatch.setattr(core_runners.os.path, "join", fake_join)
 
-    monkeypatch.setattr(core_runners.subprocess, "run", _fake_run({str(working)}))
+    monkeypatch.setattr(scanner_proc, "run", _fake_run({str(working)}))
 
     assert core_runners.resolve_semgrep() == str(working)
 

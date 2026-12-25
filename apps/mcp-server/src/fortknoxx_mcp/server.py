@@ -6,7 +6,6 @@ import json
 import logging
 from typing import Any
 
-import httpx
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from mcp.types import (
@@ -26,6 +25,7 @@ from mcp.types import (
 from . import sie_tools, skills
 from .api_client import ApiClient
 from .config import Settings, load_settings
+from .suggest_fix import handle as _handle_suggest_fix
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +55,7 @@ _SCAN_DAST_SCHEMA = {
         },
         "profile": {
             "type": "string",
-            "enum": ["passive", "safe", "comprehensive"],
+            "enum": ["passive", "safe"],
             "default": "safe",
         },
         "max_crawl_pages": {
@@ -97,7 +97,6 @@ _SUGGEST_FIX_SCHEMA = {
     "type": "object",
     "properties": {
         "vulnerability_id": {"type": "string"},
-        "repo_path": {"type": "string"},
         "provider": {
             "type": "string",
             "enum": ["openai", "anthropic", "gemini"],
@@ -135,8 +134,7 @@ _SCAN_DIFF_SCHEMA = {
     "properties": {
         "repo_id": {"type": "string"},
         "branch": {"type": "string"},
-        "commit_sha": {"type": "string"},
-        "changed_files": {"type": "array", "items": {"type": "string"}},
+        "commit_sha": {"type": "string", "description": "40-character commit; give this or branch."},
     },
     "required": ["repo_id"],
     "additionalProperties": False,
@@ -220,7 +218,7 @@ def build_server(settings: Settings | None = None) -> tuple[Server, ApiClient]:
                 ),
                 Tool(
                     name="fortknoxx.suggest_fix",
-                    description="Generate a git-apply-validated unified diff (or advice) for a finding.",
+                    description="Propose a fix diff and show whether re-scanning verified it (or give advice).",
                     inputSchema=_SUGGEST_FIX_SCHEMA,
                 ),
                 Tool(
@@ -240,7 +238,7 @@ def build_server(settings: Settings | None = None) -> tuple[Server, ApiClient]:
                 ),
                 Tool(
                     name="fortknoxx.scan_diff",
-                    description="Trigger a fast diff scan on changed files/branch.",
+                    description="Scan what a branch or commit changes. Needs branch or commit_sha.",
                     inputSchema=_SCAN_DIFF_SCHEMA,
                 ),
                 Tool(
@@ -391,7 +389,6 @@ def build_server(settings: Settings | None = None) -> tuple[Server, ApiClient]:
                     arguments["repo_id"],
                     branch=arguments.get("branch"),
                     commit_sha=arguments.get("commit_sha"),
-                    changed_files=arguments.get("changed_files"),
                 )
                 return _as_text(_format_scan_started(res))
             if name == "fortknoxx.scan_api":
@@ -516,34 +513,6 @@ def build_server(settings: Settings | None = None) -> tuple[Server, ApiClient]:
         raise ValueError(f"Unknown prompt: {name}")
 
     return server, api
-
-
-async def _handle_suggest_fix(api: ApiClient, arguments: dict[str, Any]) -> str:
-    vuln_id = arguments["vulnerability_id"]
-    provider = arguments.get("provider", "anthropic")
-    model = arguments.get("model")
-    try:
-        autofix = await api.request_autofix(
-            vulnerability_id=vuln_id,
-            repo_path=arguments.get("repo_path"),
-            provider=provider,
-            model=model,
-        )
-        if autofix.get("diff"):
-            return (
-                f"applies_cleanly: {autofix.get('applies_cleanly')}\n"
-                f"cached: {autofix.get('cached')}\n\n"
-                f"```diff\n{autofix['diff']}\n```"
-            )
-    except httpx.HTTPStatusError as exc:
-        if exc.response.status_code not in {400, 404, 503}:
-            raise
-    result = await api.request_ai_fix(
-        vulnerability_id=vuln_id,
-        provider=provider,
-        model=model,
-    )
-    return result.get("recommendation") or json.dumps(result, indent=2)
 
 
 async def _handle_policy_check(api: ApiClient, scan_id: str) -> str:

@@ -6,10 +6,10 @@ finding carries ``replay`` metadata. This module rebuilds the matching
 
 * ``confirmed`` → the finding keeps its severity, gains ``proof_outcome``
   and an ``evidence_bundle``.
-* anything else → the finding moves to ``needs_review`` and loses
-  ``runtime_verified``; the probe's own guess is not enough.
+* anything else → the finding moves to ``needs_review``, drops to ``info`` and
+  loses ``runtime_verified``; the probe's own guess is not enough.
 
-Findings without ``replay`` (e.g. declared-path checks) pass through.
+Findings without ``replay`` are leads the probe already marked for review.
 """
 
 from __future__ import annotations
@@ -19,14 +19,14 @@ from typing import Any
 
 import httpx
 
+from engines.api_testing.access_report import one_per_flaw
 from engines.api_testing.identities import Identity, IdentitySession, identity_from_auth_config
+from engines.api_testing.login_state import SessionUnavailable
 from engines.api_testing.proof import ProofTest, run_proof
+from engines.api_testing.proofs_declared import declared_anon_proof
+from engines.api_testing.proofs_owner import forged_owner_proof
 from engines.api_testing.proofs_read import cross_user_read_proof, unauthenticated_read_proof
-from engines.api_testing.proofs_write import (
-    cross_user_delete_proof,
-    cross_user_update_proof,
-    forged_owner_proof,
-)
+from engines.api_testing.proofs_write import cross_user_delete_proof, cross_user_update_proof
 from engines.specialized.multi_role_probe import identity_of
 
 logger = logging.getLogger(__name__)
@@ -44,14 +44,32 @@ def _build(replay: dict[str, Any], s: dict[str, IdentitySession], ids: dict[str,
         return unauthenticated_read_proof(replay["url"], owner=s[owner], anon=s["anonymous"],
                                           base_url=replay.get("base_url") or replay["url"],
                                           owner_id=str(replay["owner_id"]), template=template)
+    if kind == "declared_anon":
+        return declared_anon_proof(replay["url"], owner=s["primary"], anon=s["anonymous"],
+                                   base_url=replay["base_url"], template=template)
     common = {"owner": s["primary"], "attacker": s["secondary"], "template": template}
     if kind == "bola_update":
-        return cross_user_update_proof(replay["collection_url"], **common)
+        return cross_user_update_proof(replay["collection_url"], method=replay.get("method", "PUT"), **common)
     if kind == "bola_delete":
         return cross_user_delete_proof(replay["collection_url"], **common)
     if kind == "forged_owner":
         return forged_owner_proof(replay["collection_url"], owner_id=str(replay["owner_id"]), **common)
     return None
+
+
+async def _replayed(replay: dict[str, Any], s: dict[str, IdentitySession], ids: dict[str, str | None]) -> Any:
+    """None when it cannot be replayed: a user it needs is missing, or can no longer be used."""
+    used = [s["primary"], s["secondary"]]
+    if replay.get("kind") == "unauth_read":
+        used = [used[0] if ids["primary"] == str(replay.get("owner_id")) else used[1]]
+    if any(session.is_anonymous for session in used):
+        return None  # a visitor standing in for a test user would prove the wrong thing
+    test = _build(replay, s, ids)
+    try:
+        return await run_proof(test) if test else None
+    except SessionUnavailable as exc:
+        logger.info("probe finding not replayed: %s", exc)
+        return None
 
 
 async def confirm_probe_findings(
@@ -74,12 +92,11 @@ async def confirm_probe_findings(
         if not replay:
             out.append(finding)
             continue
-        key = f"{replay.get('kind')}:{replay.get('url') or replay.get('collection_url')}"
+        key = f"{replay.get('kind')}:{replay.get('method')}:{replay.get('url') or replay.get('collection_url')}"
         if key not in seen:
-            test = _build(replay, sessions, ids)
-            seen[key] = await run_proof(test) if test else None
+            seen[key] = await _replayed(replay, sessions, ids)
         out.append(_apply(finding, seen[key]))
-    return out
+    return one_per_flaw(out)
 
 
 def _apply(finding: dict[str, Any], result: Any) -> dict[str, Any]:
@@ -93,7 +110,6 @@ def _apply(finding: dict[str, Any], result: Any) -> dict[str, Any]:
         return {**updated, **proof, "runtime_verified": True}
     logger.info("probe finding not confirmed by proof protocol: %s (%s)", finding.get("title"), result.reason)
     if result.outcome == "not_vulnerable":  # the server said yes, but the effect was not seen
-        updated["severity"] = "info"
         updated["description"] = ("Not confirmed: the request was answered with a success code, but the check "
                                   "that followed did not show the effect. First reported as: " + str(finding.get("description")))
-    return {**updated, **proof, "runtime_verified": False, "triage_tier": "needs_review"}
+    return {**updated, **proof, "severity": "info", "runtime_verified": False, "triage_tier": "needs_review"}

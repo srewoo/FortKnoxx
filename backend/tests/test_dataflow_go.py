@@ -14,7 +14,9 @@ from tests.dataflow_go_cases import CASES, HEADS, PRELUDE
 
 # Safe fixtures the verifier deliberately leaves ``unknown``.
 EXPECTED_UNKNOWN = {
+    "path_open": 'os.Open also opens directories, and filepath.Base("..") is ".."',
     "path_env_args": "os.TempDir() is an unmodelled call result",
+    "path_gin_file": 'c.File serves directories, and filepath.Base("..") is ".."',
 }
 # Vulnerable fixtures that are kept as ``unknown`` rather than ``confirmed``.
 UNCONFIRMED = {

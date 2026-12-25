@@ -32,7 +32,8 @@ broker to run an allowlisted profile against it.
 |---|---|---|
 | GET | `/healthz` | liveness, no auth |
 | GET | `/v1/status` | Docker reachable, profiles and whether each is pinned |
-| POST | `/v1/run` | `{profile, job_id, args, timeout_s}` → `{returncode, timed_out, stdout_tail, stderr_tail}` |
+| POST | `/v1/run` | `{profile, job_id, args, timeout_s}` → `{returncode, timed_out, stdout_tail, stderr_tail, stopped}` |
+| POST | `/v1/stop` | `{profile, job_id}` → `{stopped, was_running}`; kills that job's container, and a job stopped before it starts is never started |
 | POST | `/v1/inspect-image` | `{image}` → image config, never pulls |
 
 ## Configuration

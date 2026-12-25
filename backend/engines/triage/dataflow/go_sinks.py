@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from . import go_model as gm
-from .go_values import UNKNOWN, Val
+from .go_values import UNKNOWN, Val, doubtful
 from .values import Taint
 
 _CLIENT_METHODS = frozenset({"Get", "Head", "Post", "PostForm"})
@@ -53,6 +53,10 @@ FUNCTION_SINKS: dict[str, dict[str, slice]] = {
 DIRECTORY_SINKS = frozenset(
     {"os.RemoveAll", "os.ReadDir", "io/ioutil.ReadDir", "path/filepath.Walk", "path/filepath.WalkDir"}
 )
+# These act on or list a directory too, so a last component of ".." is not proven harmless.
+_ON_DIRECTORIES = frozenset(
+    "os.Open os.OpenFile os.Stat os.Lstat os.Remove os.Chmod os.Chown os.Rename net/http.ServeFile".split()
+)
 # ``template.JS`` and friends are contexts HTML escaping does not cover.
 RAW_SINKS = frozenset(f"html/template.{n}" for n in ("JS", "HTMLAttr", "CSS", "URL", "JSStr", "Srcset"))
 
@@ -79,6 +83,10 @@ REQUEST_SINKS: dict[str, dict[str, slice]] = {
 }
 
 
+def _doubt_base(values: list[Val]) -> list[Val]:
+    return [doubtful(v.underlying()) if v.base_only else v for v in values]
+
+
 class SinkMixin:
     family: str
 
@@ -102,12 +110,15 @@ class SinkMixin:
             return [UNKNOWN]
         if qualified in DIRECTORY_SINKS or qualified in RAW_SINKS:
             return [Val(taint=v.underlying()) for v in chosen]
-        return chosen
+        return _doubt_base(chosen) if qualified in _ON_DIRECTORIES else chosen
 
     def _method_inputs(self, recv: Val, method: str, args: list[Val]) -> list[Val] | None:
         if recv.kind == "request":
             picked = REQUEST_SINKS.get(self.family, {}).get(method)
-            return None if picked is None else (args[picked] or [UNKNOWN])
+            if picked is None:
+                return None
+            chosen = args[picked] or [UNKNOWN]
+            return _doubt_base(chosen) if self.family == "path_traversal" else chosen
         fam = self.family
         if fam == "injection.sql" and method in SQL_METHODS and args:
             if recv.kind == "stmt":

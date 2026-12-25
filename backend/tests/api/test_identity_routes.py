@@ -75,3 +75,13 @@ def test_should_return_503_without_master_key(env, monkeypatch):
 def test_should_404_for_unknown_repository(env):
     client, _ = env
     assert client.get("/api/repositories/nope/identities").status_code == 404
+
+
+def test_should_not_take_the_clone_url_for_the_target(env):
+    client, db = env
+    db.repositories.docs.append({"id": "repo-3", "url": "https://github.com/org/app.git"})
+    recipe = {**RECIPE, "login_url": "https://github.com/session"}
+
+    resp = client.post("/api/repositories/repo-3/identities", json={"name": "x", "recipe": recipe})
+
+    assert resp.status_code == 422 and db.api_identities.docs == []

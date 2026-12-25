@@ -52,6 +52,15 @@ def client(make_client) -> TestClient:
     return make_client()
 
 
+@pytest.fixture
+def server():
+    """The app with its DNS listener up on a free loopback port."""
+    from dns_support import running  # imported here: it needs dnspython, the other tests do not
+
+    with running() as srv:
+        yield srv
+
+
 def auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 

@@ -1,58 +1,53 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import axios from "axios";
-import { ChevronDown, ChevronRight, HelpCircle } from "lucide-react";
+import { HelpCircle } from "lucide-react";
 import FindingDecision from "@/components/FindingDecision";
+import { EmptyState, ErrorState, LoadingState } from "@/components/states/PageState";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-
-const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
+import { API } from "@/lib/api";
+import { getErrorMessage } from "@/lib/errors";
 
 /**
- * Leads held back by the evidence gate, each with the reason. Collapsed by default so they
- * stay visible without diluting the evidence-backed list above.
+ * Findings held back for review, each with the reason. They are still stored,
+ * so a person can confirm or dismiss them here.
  */
 export default function ReviewFindingsPanel({ scanId, version = 0, onDecided }) {
-  const [items, setItems] = useState([]);
-  const [open, setOpen] = useState(false);
-  const [error, setError] = useState("");
+  const [state, setState] = useState({ items: null, error: "" });
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    let cancelled = false;
-    axios
-      .get(`${API}/vulnerabilities/${scanId}/review`)
-      .then((resp) => !cancelled && setItems(resp.data || []))
-      .catch(() => !cancelled && setError("Could not load findings that need review."));
-    return () => {
-      cancelled = true;
-    };
-  }, [scanId, version]);
+    const controller = new AbortController();
+    (async () => {
+      try {
+        const { data } = await axios.get(`${API}/vulnerabilities/${scanId}/review`, { signal: controller.signal });
+        if (!controller.signal.aborted) setState({ items: data ?? [], error: "" });
+      } catch (err) {
+        if (!controller.signal.aborted) setState((old) => ({ items: old.items, error: getErrorMessage(err) }));
+      }
+    })();
+    return () => controller.abort();
+  }, [scanId, version, attempt]);
 
-  if (!items.length && !error) return null;
+  const { items, error } = state;
+  if (items === null && !error) return <LoadingState label="Loading findings held for review" />;
 
   return (
-    <Card className="mt-6" data-testid="review-findings">
-      <CardHeader>
-        <button
-          type="button"
-          className="flex items-center gap-2 text-left"
-          onClick={() => setOpen((v) => !v)}
-          aria-expanded={open}
-          aria-controls="review-findings-list"
-        >
-          {open ? <ChevronDown className="h-4 w-4" aria-hidden="true" /> : <ChevronRight className="h-4 w-4" aria-hidden="true" />}
-          <CardTitle className="flex items-center gap-2">
-            <HelpCircle className="h-5 w-5" aria-hidden="true" /> Needs review ({items.length})
-          </CardTitle>
-        </button>
-        <CardDescription>
-          Probably not real problems: unused packages, name matches, unverified leads, and findings
-          marked as not an issue. Not counted in the score or reports until someone confirms them.
-        </CardDescription>
-      </CardHeader>
-      {error && <CardContent className="text-sm text-destructive" role="alert">{error}</CardContent>}
-      {open && (
-        <CardContent>
-          <ul id="review-findings-list" className="space-y-2">
+    <section className="space-y-4" data-testid="review-findings">
+      <p className="text-sm text-muted-foreground">
+        <HelpCircle className="mr-1 inline h-4 w-4" aria-hidden="true" />
+        Probably not real problems: unused packages, name matches, unverified leads and findings marked as not an
+        issue. Not counted in the score. The release gate still counts findings that only the AI review held.
+      </p>
+      {error && (
+        <ErrorState error={error} what="Findings held for review" notClean="This does not mean that nothing is held." stale={items !== null} onRetry={() => setAttempt((n) => n + 1)} />
+      )}
+      {items !== null && items.length === 0 && (
+        <EmptyState title="No findings are held for review">Every finding of this scan is either in the Findings list or under Removed.</EmptyState>
+      )}
+      {items !== null && items.length > 0 && (
+        <>
+          <p className="text-sm" role="status" data-testid="review-count">{items.length} held for review</p>
+          <ul className="space-y-2">
             {items.map((v) => (
               <li key={v.id} className="rounded border p-3 text-sm">
                 <div className="flex flex-wrap items-center gap-2">
@@ -61,7 +56,7 @@ export default function ReviewFindingsPanel({ scanId, version = 0, onDecided }) 
                   <span className="font-medium">{v.title}</span>
                 </div>
                 <div className="mt-1 text-muted-foreground">
-                  {v.package ? `${v.package} ${v.installed_version || ""}` : `${v.file_path}:${v.line_start}`} · {v.review_reason}
+                  {v.package ? `${v.package} ${v.installed_version || ""}` : `${v.file_path}:${v.line_start}`} · {v.review_reason ?? "No reason recorded"}
                 </div>
                 <div className="mt-2">
                   <FindingDecision finding={v} onDecided={onDecided} />
@@ -69,8 +64,8 @@ export default function ReviewFindingsPanel({ scanId, version = 0, onDecided }) 
               </li>
             ))}
           </ul>
-        </CardContent>
+        </>
       )}
-    </Card>
+    </section>
   );
 }

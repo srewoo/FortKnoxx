@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from scanners.problems import json_of, scan_problem
-from utils.scanner_env import cloud_env
+from utils import scanner_proc
 
 logger = logging.getLogger(__name__)
 
@@ -44,11 +44,11 @@ class KubeHunterScanner:
                 cmd += ["--cidr", "127.0.0.1/32"]
 
             try:
-                proc = await asyncio.create_subprocess_exec(
+                proc = await scanner_proc.create_subprocess_exec(
                     *cmd,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
-                    env=cloud_env(),
+                    cloud=True, needs_network=True,
                 )
                 stdout, stderr = await proc.communicate()
                 report_path.write_bytes(stdout)

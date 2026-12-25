@@ -10,7 +10,6 @@ whose source guards or path say "admin" are tried, capped at ``likely``.
 from __future__ import annotations
 
 import hashlib
-import re
 import secrets
 from typing import Any
 from urllib.parse import urljoin
@@ -18,11 +17,9 @@ from urllib.parse import urljoin
 from engines.api_testing.actions import act
 from engines.api_testing.context import ContextEngine, _json
 from engines.api_testing.identities import IdentitySession
+from engines.api_testing.privacy import ADMINISH
 from engines.api_testing.proof import ProofTest, Run, Verdict, is_real_success
 from engines.api_testing.safe_get import is_safe_to_open
-
-ADMINISH = re.compile(r"(?:^|/|_|-)(?:admin|administration|manage(?:ment)?|internal|staff|ops|debug|metrics)"
-                      r"(?:$|/|_|-)", re.IGNORECASE)
 
 
 def _shape(text: str) -> tuple[str, ...] | None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import socket
 
 import httpx
 import pytest
@@ -22,13 +23,18 @@ HAR = {"log": {"entries": [
 COLLECTION = {"info": {"name": "c"}, "item": [{"request": {"method": "GET", "url": "https://shop.example.com/api/a/:id"}}]}
 
 
+def _no_dns(*_args, **_kwargs):
+    raise OSError("no DNS in tests")
+
+
 @pytest.fixture
 def env(monkeypatch):
     monkeypatch.setenv("FORTKNOXX_EXPERIMENTAL", "recording_proxy")
+    monkeypatch.setattr(socket, "getaddrinfo", _no_dns)
     db = MemDB()
     db.repositories.docs += [
         {"id": "repo-1", "target_url": "https://shop.example.com", "target_environment": "staging"},
-        {"id": "repo-prod", "target_url": "https://shop.example.com", "target_environment": "production"},
+        {"id": "repo-prod", "target_url": "https://live.example.com", "target_environment": "production"},
         {"id": "repo-2", "target_url": "https://other.example.com"}]
     app = FastAPI()
     router = APIRouter(prefix="/api")
@@ -88,6 +94,12 @@ def test_should_reject_oversized_upload(env, monkeypatch):
 def test_should_refuse_proxy_for_production_with_409(env):
     client, _ = env
     assert client.post("/api/repositories/repo-prod/proxy/start").status_code == 409
+
+
+def test_should_refuse_proxy_for_a_staging_label_on_a_production_server(env):
+    client, db = env
+    db.repositories.docs[0]["target_url"] = "https://live.example.com"
+    assert client.post("/api/repositories/repo-1/proxy/start").status_code == 409
 
 
 def test_should_start_and_stop_proxy_and_flush_counts(env):

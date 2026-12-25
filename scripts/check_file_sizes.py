@@ -26,6 +26,7 @@ TREES = {
     "apps": (".py",),
     "frontend/src": (".js", ".jsx", ".ts", ".tsx"),
     "benchmarks/harness": (".py",),
+    "benchmarks/cve_corpus": (".py",),
     "scripts": (".py",),
 }
 # Vendored, generated or data directories.

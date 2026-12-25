@@ -7,6 +7,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from scanners.read_locations import CURSOR_RULES
+
 _SHELL_EXFIL_RE = re.compile(
     r"(curl\s+[^\n]*\|\s*(?:ba)?sh|wget\s+[^\n]*\|\s*(?:ba)?sh|nc\s+-e\s+|base64\s+-d\s*\|\s*(?:ba)?sh)",
     re.IGNORECASE,
@@ -28,7 +30,7 @@ def scan_repo_skills(repo_path: str | Path) -> list[dict[str, Any]]:
         return []
 
     findings: list[dict[str, Any]] = []
-    skill_files = list(root.glob("**/SKILL.md")) + list(root.glob("**/.cursorrules"))
+    skill_files = list(root.glob("**/SKILL.md")) + list(root.glob(f"**/{CURSOR_RULES}"))
     mcp_files = list(root.glob("**/mcp.json")) + list(root.glob("**/mcp_config.json"))
 
     for path in skill_files:

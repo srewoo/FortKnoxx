@@ -15,7 +15,8 @@ import subprocess
 from typing import Dict, List
 
 from scanners.problems import json_of, scan_problem
-from utils.scanner_env import scanner_env
+from utils import scanner_proc
+from utils.checkout_view import checkout_view
 
 logger = logging.getLogger(__name__)
 
@@ -44,25 +45,9 @@ async def scan(repo_path: str) -> List[Dict]:
             logger.info("No Ruby files found in repository")
             return []
 
-        cmd = [
-            "brakeman",
-            "-f", "json",
-            "-q",                  # quiet: suppress the progress banner
-            "--no-exit-on-warn",   # keep exit code 0 when warnings are found
-            "--no-exit-on-error",  # don't fail the run on scanning errors
-            repo_path,
-        ]
-
-        result = await asyncio.to_thread(
-            subprocess.run,
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=300,
-            env=scanner_env(),
-        )
-
-        data = json_of(result, "Brakeman") or {}
+        # config/brakeman.yml can name a folder of Ruby checks, which Brakeman loads and runs.
+        with checkout_view(repo_path, _without_repository_config) as view:
+            data = await _brakeman(view)
         issues = []
         for finding in data.get("warnings", []):
             issues.append(_to_vuln(finding))
@@ -76,6 +61,33 @@ async def scan(repo_path: str) -> List[Dict]:
     except Exception as e:
         scan_problem(f"Brakeman scan failed: {str(e)}")
         return []
+
+
+def _without_repository_config(relative: str) -> bool:
+    return not f"/{relative}".lower().endswith(("/config/brakeman.yml", "/config/brakeman.yaml"))
+
+
+async def _brakeman(repo_path: str) -> dict:
+    cmd = [
+        "brakeman",
+        "-f", "json",
+        "-q",                  # quiet: suppress the progress banner
+        "--no-exit-on-warn",   # keep exit code 0 when warnings are found
+        "--no-exit-on-error",  # don't fail the run on scanning errors
+        repo_path,
+    ]
+
+    result = await asyncio.to_thread(
+        scanner_proc.run,
+        cmd,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        needs_network=False,
+        checkout=repo_path,
+    )
+
+    return json_of(result, "Brakeman") or {}
 
 
 def _to_vuln(finding: Dict) -> Dict:
@@ -103,12 +115,12 @@ def _to_vuln(finding: Dict) -> Dict:
 def _is_brakeman_installed() -> bool:
     """Check if brakeman is installed."""
     try:
-        result = subprocess.run(
+        result = scanner_proc.run(
             ["brakeman", "--version"],
             capture_output=True,
             text=True,
             timeout=10,
-            env=scanner_env(),
+            needs_network=False,
         )
         return result.returncode == 0
     except Exception:

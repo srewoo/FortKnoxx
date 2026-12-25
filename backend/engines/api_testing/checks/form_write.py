@@ -15,8 +15,8 @@ Never built for a production target.
 
 from __future__ import annotations
 
-from engines.api_testing.checks.form_delete import delete_tests
-from engines.api_testing.checks.form_edit import edit_tests
+from engines.api_testing.checks.form_delete import MAX_DELETES, delete_tests
+from engines.api_testing.checks.form_edit import MAX_EDITS, edit_tests
 from engines.api_testing.context import ContextEngine
 from engines.api_testing.form_pages import collect_pages
 from engines.api_testing.identities import IdentitySession
@@ -34,6 +34,8 @@ async def form_write_tests(
     if not any(p.forms for p in theirs):
         return []
     mine = await collect_pages(engine, "secondary", attacker, base_url, routes)
-    return edit_tests(owner, attacker, theirs, mine, routes) + delete_tests(
-        owner, attacker, theirs, mine, routes
+    edits = edit_tests(owner, attacker, theirs, mine, routes)
+    deletes = delete_tests(owner, attacker, theirs, mine, routes)
+    return engine.capped("form edit tests", edits, MAX_EDITS) + engine.capped(
+        "form delete tests", deletes, MAX_DELETES
     )

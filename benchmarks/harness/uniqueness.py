@@ -52,7 +52,7 @@ def render_unique(counts: dict[str, dict[str, int]], *, dataset: str) -> str:
 
 def _truth(run: dict) -> list[dict]:
     from .ground_truth import load_ground_truth
-    from .runner import DATASETS_ROOT
+    from .measure import DATASETS_ROOT
 
     cases = load_ground_truth(run["dataset"], DATASETS_ROOT / run["dataset"])
     return [{"case_id": c.case_id, "cwe": c.cwe, "is_vulnerable": c.is_vulnerable} for c in cases]

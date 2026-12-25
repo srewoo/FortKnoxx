@@ -1,22 +1,19 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
 import axios from "axios";
 import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { TabsContent } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { API } from "@/lib/api";
 import { Can, useAuth } from "@/lib/auth";
 import { getErrorMessage } from "@/lib/errors";
-import AccessMatrix from "./AccessMatrix";
+import { ENDED } from "../firstRun";
+import ControlProof from "./ControlProof";
 import LiveTarget from "./LiveTarget";
+import RunTab from "./RunTab";
+import { runRequest } from "./runRequest";
 import TestUsers from "./TestUsers";
 
-// Everything the server can prove with the saved users. It creates and deletes its own objects in the target.
-const CHECKS = { use_saved_identities: true, enable_access_suite: true, enable_write_access: true, enable_nosql: true, enable_jwt_tampering: true };
-
 const POLL_MS = 5000;
-const ENDED = ["completed", "partial", "failed", "cancelled", "timed_out"];
 
 const Section = ({ children, title }) => (
   <Card>
@@ -25,13 +22,18 @@ const Section = ({ children, title }) => (
   </Card>
 );
 
-export default function LiveTestingTab({ repoId }) {
+export default function LiveTestingTab({ onLoaded, repoId, scans = [] }) {
   const { can } = useAuth();
   const canManage = can("identity:manage");
   const [data, setData] = useState(null);
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
   const [started, setStarted] = useState(null);
+  const [approval, setApproval] = useState("");
+  const [mayWrite, setMayWrite] = useState(false);
+  const [mayAttack, setMayAttack] = useState(false);
+  const [refusal, setRefusal] = useState("");
+  const [section, setSection] = useState("target");
   const base = `${API}/repositories/${repoId}`;
 
   const load = useCallback(async () => {
@@ -42,15 +44,22 @@ export default function LiveTestingTab({ repoId }) {
         canManage ? axios.get(`${base}/identities`) : { data: [] },
       ]);
       setData({ target: target.data, matrix: matrix.data, users: users.data });
+      onLoaded?.({ target: target.data, users: users.data });
       setProblem("");
     } catch (error) {
       setProblem(getErrorMessage(error));
     }
-  }, [base, canManage]);
+  }, [base, canManage, onLoaded]);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  // A test started before this page was loaded is followed too.
+  useEffect(() => {
+    const running = scans.find((scan) => scan.scan_type === "dast" && !ENDED.includes(scan.status));
+    if (running) setStarted((old) => old ?? { scan_id: running.id, status: running.status });
+  }, [scans]);
 
   // Follow the running test, then show the access it found.
   useEffect(() => {
@@ -81,49 +90,75 @@ export default function LiveTestingTab({ repoId }) {
     }
   };
 
+  // A refusal stays beside the button in the server's own words: the browser has no second rule set.
   const start = async () => {
-    const body = { ...CHECKS, allow_private: data.target.allow_private_dast };
-    setStarted(await act("Could not start the test", () => axios.post(`${API}/scans/${repoId}/dast`, body)));
+    setBusy(true);
+    setRefusal("");
+    try {
+      const body = runRequest({ approvalId: approval, isProduction, mayAttack, mayWrite });
+      const { data: answer } = await axios.post(`${API}/scans/${repoId}/dast`, body);
+      setStarted(answer);
+    } catch (error) {
+      setRefusal(getErrorMessage(error));
+    } finally {
+      setBusy(false);
+    }
   };
 
+  // The server treats a target without a label as production.
+  const isProduction = (data?.target.target_environment ?? "production") === "production";
   const isRunning = Boolean(started) && !ENDED.includes(started.status);
   const isReady = data?.target.target_url && data.users.filter((u) => u.role !== "admin").length >= 2;
+  const usersShown = canManage && Boolean(data?.target.target_url);
   return (
     <TabsContent value="live-testing" className="space-y-4">
       {problem && <p role="alert" className="text-sm text-destructive">Could not load this page: {problem}</p>}
       {data && (
-        <>
-          <Section title="Application to test">
-            <Can permission="repo:update" fallback={<p className="text-sm">{data.target.target_url ?? "Not set up yet."}</p>}>
-              <LiveTarget busy={busy} target={data.target} onSave={(body) => act("Could not save", () => axios.put(`${base}/dast-target`, body))} />
-            </Can>
-          </Section>
-          {canManage && data.target.target_url && (
-            <Section title="Test users">
-              <TestUsers onChanged={load} targetUrl={data.target.target_url} url={`${base}/identities`} users={data.users} />
-            </Section>
-          )}
-          <Section title="Who can reach what">
-            <div className="space-y-6">
-              <Can permission="scan:start">
-                <div className="flex flex-wrap items-center gap-4">
-                  <Button onClick={start} disabled={busy || isRunning || !isReady}>Test the application</Button>
-                  <p className="text-sm text-muted-foreground" role="status">
-                    {started
-                      ? <>{isRunning ? "The test is running." : started.status === "failed" ? "The test failed." : "The test has finished."} <Link className="underline underline-offset-4 hover:no-underline" to={`/scan/${started.scan_id}`}>Open its results</Link></>
-                      : isReady ? "Creates its own data in the application and deletes it again. Findings name anything the application would not let it delete." : "Needs the address and two normal test users."}
-                  </p>
-                </div>
+        <Tabs value={section} onValueChange={setSection} data-testid="live-sections">
+          <TabsList>
+            <TabsTrigger value="target" data-testid="live-section-target">Target</TabsTrigger>
+            {usersShown && <TabsTrigger value="users" data-testid="live-section-users">Test users</TabsTrigger>}
+            <TabsTrigger value="run" data-testid="live-section-run">Run</TabsTrigger>
+          </TabsList>
+          <TabsContent value="target" className="space-y-4">
+            <Section title="Application to test">
+              <Can permission="repo:update" fallback={<p className="text-sm">{data.target.target_url ?? "Not set up yet."}</p>}>
+                <LiveTarget busy={busy} target={data.target} onSave={(body) => act("Could not save", () => axios.put(`${base}/dast-target`, body))} />
               </Can>
-              <AccessMatrix
-                baseline={data.matrix.baseline}
+            </Section>
+            {data.target.target_url && (
+              <Section title="Proof that you control this application">
+                <ControlProof onChanged={load} url={`${base}/target-verification`} verification={data.target.verification ?? null} />
+              </Section>
+            )}
+          </TabsContent>
+          {usersShown && (
+            <TabsContent value="users">
+              <Section title="Test users">
+                <TestUsers onChanged={load} targetUrl={data.target.target_url} url={`${base}/identities`} users={data.users} />
+              </Section>
+            </TabsContent>
+          )}
+          <TabsContent value="run">
+            <Section title="Who can reach what">
+              <RunTab
+                approval={approval}
                 busy={busy}
-                latest={data.matrix.latest}
+                choices={{ mayAttack, mayWrite, setMayAttack, setMayWrite }}
+                refusal={refusal}
+                repoId={repoId}
+                isProduction={isProduction}
+                isReady={isReady}
+                isRunning={isRunning}
+                matrix={data.matrix}
                 onApprove={(reason) => act("Could not approve", () => axios.post(`${base}/access-matrix/baseline`, { scan_id: data.matrix.latest.scan_id, reason }))}
+                onStart={start}
+                setApproval={setApproval}
+                started={started}
               />
-            </div>
-          </Section>
-        </>
+            </Section>
+          </TabsContent>
+        </Tabs>
       )}
     </TabsContent>
   );

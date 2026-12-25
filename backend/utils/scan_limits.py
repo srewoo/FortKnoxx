@@ -12,6 +12,8 @@ from pathlib import Path
 from functools import wraps
 import time
 
+from utils.timeouts import run_with_timeout  # noqa: F401 - part of this module's interface
+
 logger = logging.getLogger(__name__)
 
 
@@ -279,23 +281,6 @@ def with_timeout(timeout_seconds: int):
                 return None
         return wrapper
     return decorator
-
-
-async def run_with_timeout(
-    coro,
-    timeout_seconds: int,
-    name: str = "operation",
-    default_return=None
-):
-    """Run a coroutine with timeout and return default on timeout"""
-    try:
-        return await asyncio.wait_for(coro, timeout=timeout_seconds)
-    except asyncio.TimeoutError:
-        logger.warning(f"{name} timed out after {timeout_seconds}s")
-        return default_return
-    except Exception as e:
-        logger.error(f"{name} failed: {str(e)}")
-        return default_return
 
 
 class LLMBatcher:

@@ -1,86 +1,58 @@
-# Dashboard — Triage + Code Review UX
+# Dashboard — Triage, release gate and exports
 
-Two new self-contained React pages that surface the v1.1 backend
-signals in the UI. Built as standalone components so we don't churn
-`frontend/src/App.js` (a 2 800-line monolith).
+## `/repository/:repoId/triage` — Triage
 
-## Pages
+`frontend/src/pages/Triage/`. One page that shows:
 
-### `/repository/:repoId/triage` — Triage dashboard
-
-`frontend/src/components/TriageDashboard.jsx`. One page that shows:
-
-* **Quality Gate** — Sonar-style PASSED / FAILED banner. Default rules:
-  no critical findings, < 5 high findings, < 20 confirmed true positives.
-  Wire into required PR checks.
-* **Highest current risk** — circular gauge fed by `risk_score` from
-  `services/contextual_risk.py`.
-* **Dedup snapshot** — number of confirmed-by-≥2-scanners findings,
-  cache-hit count from the LLM verdict cache.
-* **Trend chart** — daily findings introduced over a configurable
-  window (7 / 30 / 90 days). Pure inline SVG, no chart deps.
-* **Top-risk list** — 20 highest-risk findings with severity badge,
-  triage verdict pill, dedup source pills, owner email, one-click
-  Autofix button.
-* **Owner heatmap** — bar per `owner_email` from `git blame`,
-  segmented red (critical) / orange (high) / muted (other).
-* **Evidence-pack** download — calls
-  `/api/reports/evidence-pack` and streams the SOC2/PCI ZIP.
+* **Release gate** of the latest code scan, exactly as the server computed it
+  (`components/gate/GateVerdict.jsx`). The browser computes no verdict: it prints
+  the server's `outcome` (`passed`, `failed`, `undecided`), its reasons and the
+  first five breaching findings. Loading, a failed read and "no scan yet" never
+  read as a pass.
+* **Top risk** — the 20 findings with the highest stored `risk_score` across all
+  scans of the repository, in the server's order. Findings held for review or
+  dismissed are left out by the server.
+* **Findings first seen per day** — 7, 30 or 90 days, inline SVG with the numbers
+  available as a table. No chart dependency.
 
 Reads from:
 
 ```
-GET /api/trends/findings?repo_id=…&days=…
+GET /api/scans/{repo_id}                  code scans, newest first
+GET /api/scans/detail/{scan_id}/gate      the release gate
 GET /api/trends/top-risk?repo_id=…&limit=20
-GET /api/trends/owners?repo_id=…
-GET /api/scans/{repo_id}
-GET /api/reports/evidence-pack
-POST /api/autofix
+GET /api/trends/findings?repo_id=…&days=…
 ```
 
-### `/repository/:repoId/file?path=…` — Code review view
+The same gate component is in the scan header (`/scan/:scanId`) and, as one line,
+in the repository header. A live or agent test that passed reads "No blocking
+findings from the checks that ran", never the bare word "Passed".
 
-`frontend/src/components/CodeReviewView.jsx`. Sonar-grade dev-loop UX:
+## Export menu (scan header)
 
-* **File header** — severity counts as badges, A–E quality grade
-  computed from `findings`. Grade weights live in `computeQualityScore`.
-* **Hotspot cards** — one card per finding: title, severity, CWE,
-  CWE family, dedup sources, code snippet, risk score, owner,
-  Confirm / Mark safe / Needs review buttons, Autofix shortcut.
-* **Annotated source** — full file rendered with line numbers; lines
-  with findings get a left-border severity colour and a per-line
-  badge with the count.
+`frontend/src/pages/ScanDetail/ExportMenu.jsx`: SARIF, VEX, HTML report, SBOM
+(latest for the repository), evidence pack, and "Send to DefectDojo" (asks first
+and names the destination). Files are fetched with `axios` as a blob, so a
+refusal such as "The scan is still running" is shown as a sentence, and the
+server's file name is kept (an unfinished scan's evidence pack ends in
+`-INCOMPLETE`).
 
-Triage verdicts are persisted via
-`POST /api/findings/{id}/triage { verdict }` (optional during rollout —
-the UI degrades gracefully when the endpoint isn't there).
+## Removed
 
-## Why no chart library
+The browser-made "Quality Gate", the dedup card, the Owners tab and the
+unreachable code review page (`/repository/:repoId/file`) are gone. Git history
+keeps `TriageDashboard.jsx` and `CodeReviewView.jsx`.
 
-We deliberately ship the dashboard with zero new npm dependencies. The
-sparkline is a one-line SVG `<polyline>`, the gauge is two `<circle>`s
-with `strokeDasharray`. Anyone reviewing the bundle won't see Recharts
-or Victory ballooning the build.
+## Other screens added with the gate
 
-## Wiring
+| Screen | Where | Code |
+|---|---|---|
+| Left out (held for review, removed) | tab of a scan | `pages/ScanDetail/hidden/` |
+| Run (live and agent tests) | tab of a scan | `pages/ScanDetail/live/` |
+| Dismissals waiting for a second person | `/reviews` | `pages/Reviews/`, `components/dismissal/` |
+| Proof of control, approvals, production run boxes | repository, Live Testing | `pages/RepositoryDetail/LiveTesting/` |
+| DefectDojo connection | `/settings/connections` | `pages/SettingsPage/DefectDojoCard.jsx` |
+| Proposed fix | an opened finding | `components/fix/` (see `docs/autofix.md`) |
 
-Two `<Route>` lines added to `App.js`:
-
-```jsx
-<Route path="/repository/:repoId/triage" element={<TriageDashboard />} />
-<Route path="/repository/:repoId/file"   element={<CodeReviewView />} />
-```
-
-Plus a "Triage" button next to "Start Scan" on the existing
-`RepositoryDetail` page so the dashboard is reachable from the main
-flow.
-
-## What this closes from the v1.1 gap analysis
-
-* **Gap #2 — Triage UX in React dashboard.** All v1.1 backend signals
-  (risk score, owner attribution, trend, top-N, dedup metadata,
-  triage verdicts, evidence pack, autofix) now have UI surfaces.
-* **Gap #6 — SAST quality + code-review UX.** Quality Gate (PASSED /
-  FAILED) and the Sonar-style file viewer with inline annotations and
-  a hotspot review workflow give us the dev-loop UX Sonar built its
-  reputation on, on top of FortKnoxx's broader detection stack.
+The gate on a code scan links to `#what-ran`, the per-scanner results on the
+Findings tab. The Help page (`pages/Help/`) describes all of these for users.

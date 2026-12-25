@@ -12,8 +12,14 @@ export default function RepositoryStats({ stats }) {
             </CardHeader>
             <CardContent>
               <div className="flex items-center gap-4">
-                <div className="text-4xl font-bold" data-testid="security-score">{stats.security_score}</div>
-                <Progress value={stats.security_score} className="flex-1" />
+                {stats.security_score === null ? (
+                  <div className="text-sm text-muted-foreground" data-testid="security-score">Not available</div>
+                ) : (
+                  <>
+                    <div className="text-4xl font-bold" data-testid="security-score">{stats.security_score}</div>
+                    <Progress value={stats.security_score} className="flex-1" />
+                  </>
+                )}
               </div>
             </CardContent>
           </Card>

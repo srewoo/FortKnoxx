@@ -15,7 +15,8 @@ import shutil
 import subprocess
 
 from scanners import njsscan_engine
-from utils.scanner_env import scanner_env
+from scanners.inline_suppression import suppression_fields
+from utils import scanner_proc
 
 logger = logging.getLogger(__name__)
 
@@ -111,18 +112,19 @@ def _to_vuln(rule_id: str, metadata: dict, file_entry: dict) -> dict:
         "rule_id": rule_id,
         "cwe": _format_cwe(metadata.get("cwe", "")),
         "owasp_category": _map_owasp(owasp_raw, description),
+        **suppression_fields(file_entry),
     }
 
 
 def _is_njsscan_installed() -> bool:
     """Check if njsscan is installed."""
     try:
-        result = subprocess.run(
+        result = scanner_proc.run(
             ["njsscan", "--version"],
             capture_output=True,
             text=True,
             timeout=10,
-            env=scanner_env(),
+            needs_network=False,
         )
         return result.returncode == 0
     except Exception:

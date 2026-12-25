@@ -47,7 +47,9 @@ async def test_settings_are_never_written_through_a_link(tmp_path):
     (outside / "ignore.yml").write_text("keep me")
     (checkout / ".fortknoxx").symlink_to(outside)
     (checkout / ".trivyignore").symlink_to(outside / "ignore.yml")
-    changes = Changes("base", scan_config={".fortknoxx/ignore.yml": "old", ".trivyignore": "old"})
+    changes = Changes(
+        "base", scan_config={".trivyignore": "old"}, owned_config={".fortknoxx/ignore.yml": "old"}
+    )
     restore_scan_config(str(checkout), changes)
     assert (outside / "ignore.yml").read_text() == "keep me"
     assert (checkout / ".fortknoxx" / "ignore.yml").read_text() == "old"
@@ -241,14 +243,15 @@ async def test_which_package_a_lock_file_line_names(text, package, named):
 async def test_the_token_is_never_written_down(origin, tmp_path, monkeypatch):
     from services.scan_pipeline import repo_clone
 
-    seen, real = [], repo_clone.subprocess.run
+    seen, real = [], repo_clone.scanner_proc.run
 
     def run(cmd, **kwargs):
-        seen.append((" ".join(cmd), kwargs["env"]))
-        return real(cmd, **{**kwargs, "env": {k: v for k, v in kwargs["env"].items() if "CONFIG_" not in k}})
+        env = kwargs["extra_env"]
+        seen.append((" ".join(cmd), env))
+        return real(cmd, **{**kwargs, "extra_env": {k: v for k, v in env.items() if "CONFIG_" not in k}})
 
     origin.commit(a="1")
-    monkeypatch.setattr(repo_clone.subprocess, "run", run)
+    monkeypatch.setattr(repo_clone.scanner_proc, "run", run)
     monkeypatch.setattr(repo_clone, "auth_url", lambda url, token: f"{url}?{token}")
     path = await clone_repository(origin.url, "tok123", "main", "work-00000000")
     assert not any("tok123" in cmd for cmd, _ in seen)

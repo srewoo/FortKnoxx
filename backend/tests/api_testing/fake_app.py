@@ -2,7 +2,8 @@
 
 Users: token ``tA`` → id ``1``, token ``tB`` → id ``2``. Collection
 ``/api/Notes`` with items ``/api/Notes/{id}`` owned via ``UserId``. Each
-``flaws`` entry switches one authorisation check off.
+``flaws`` entry switches one authorisation check off. Each user is listed their
+own notes, which is what shows a note is private to its owner.
 """
 
 from __future__ import annotations
@@ -46,6 +47,8 @@ class FakeApp:
                 stored["role"] = body["role"]
             self.notes[nid] = {**stored, "id": nid, "UserId": owner, "role": stored.get("role", "user")}
             return httpx.Response(201, json={"data": self.notes[nid]})
+        if path == "/api/Notes" and request.method == "GET" and user:
+            return httpx.Response(200, json=[n for n in self.notes.values() if n["UserId"] == user])
         if item:
             return self._item(request, user, item.group(1))
         if self.spa:

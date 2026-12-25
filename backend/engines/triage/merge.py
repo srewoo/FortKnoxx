@@ -6,6 +6,7 @@ from typing import Any
 
 from .advisories import is_dependency, scanners_of, worst_severity
 from .cwe_map import canonical_cwe_family
+from .hidden import record_merge
 from .placeholder_secrets import is_secret_finding
 
 # Turning certificate checks off is filed as either of these.
@@ -13,7 +14,15 @@ _SAME_DEFECT = {"transport.cleartext": "tls.validation"}
 
 
 # Reasons to doubt a finding: they hold for the merged one only if both scanners' reports have them.
-_DOUBTS = ("review_hint", "review_source", "in_test_code", "dev_only")
+# An inline comment next to one report must not mute what another tool still says.
+_DOUBTS = (
+    "review_hint",
+    "review_source",
+    "in_test_code",
+    "dev_only",
+    "inline_suppressed",
+    "inline_suppression",
+)
 # Proof: one scanner having it is enough.
 _PROOFS = ("verified", "kev", "runtime_verified", "reachable", "known_format", "private_key")
 
@@ -43,7 +52,9 @@ def _key(finding: dict[str, Any]) -> tuple[str, int, str] | None:
     return str(finding.get("file_path")), line, _SAME_DEFECT.get(family, family)
 
 
-def merge_same_line(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def merge_same_line(
+    findings: list[dict[str, Any]], dropped: list[dict] | None = None
+) -> list[dict[str, Any]]:
     """One finding per (file, line, weakness) when *different* scanners agree.
 
     Two rules of one scanner stay separate: the scanner itself says they differ.
@@ -61,6 +72,7 @@ def merge_same_line(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
             by_key.setdefault(key, []).append(finding)
             continue
         combine_evidence(match, finding)
+        record_merge(match, finding, dropped)
         match["severity"] = worst_severity([match, finding])
         match["detected_by_scanners"] = scanners_of([match, finding])
         match["detection_count"] = len(match["detected_by_scanners"])

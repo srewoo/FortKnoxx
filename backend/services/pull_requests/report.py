@@ -7,6 +7,8 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
+from services.scan_state import coverage_gaps, ignore_file_notes
+
 from .select import NEW
 
 MARKER = "<!-- fortknoxx-scan -->"
@@ -49,7 +51,11 @@ def _table(findings: list[dict[str, Any]]) -> list[str]:
 def headline(scan: dict[str, Any], gate: dict[str, Any]) -> str:
     """Short enough for a commit status."""
     if gate["scan_completeness"] != "COMPLETE" and not gate["breach_count"]:
-        broken = ", ".join(sorted({str(r.get("scanner")) for r in scan.get("status_reasons") or []}))
+        named = {
+            f"{r.get('scanner')} ({str(r['detail']).lower()})" if r.get("detail") else str(r.get("scanner"))
+            for r in coverage_gaps(scan)
+        }
+        broken = ", ".join(sorted(named))
         reason = f"Not everything could be checked: {broken}" if broken else scan.get("error_message")
         return str(reason or "The scan did not finish")[:140]
     if gate["passed"]:
@@ -96,6 +102,11 @@ def summary(scan: dict[str, Any], gate: dict[str, Any], findings: list[dict[str,
             "",
             f"Comments that mute a scanner have no effect in the pull request that adds them ({names}).",
         ]
+    if problems := [r for r in scan.get("status_reasons") or [] if r.get("kind") == "config"]:
+        said = "; ".join(plain(f"{r['scanner']}: {r['reason']}") for r in problems[:5])
+        lines += ["", f"Some suppression settings were not used. {said}"]
+    for note in ignore_file_notes(scan)[:5]:  # the repository narrowing its own scan
+        lines += ["", plain(note, 300)]
     commit = str(scan.get("commit_sha") or "")[:12]
     lines += ["", f"Commit {commit}. Only code this pull request changes is reported."]
     return "\n".join(lines)

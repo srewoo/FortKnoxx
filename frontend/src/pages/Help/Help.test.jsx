@@ -38,3 +38,18 @@ describe("Help", () => {
     expect(container.querySelector("#scanners").textContent).toContain("Gosec");
   });
 });
+
+describe("Help wording", () => {
+  it("should describe the screens by the names they have", async () => {
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    await act(async () => root.render(<Help />));
+    const text = container.textContent;
+    for (const phrase of ["Left out", "Held for review", "Waiting for a second person", "Proof of control", "Send to DefectDojo", "Propose a fix", "Not recorded", "No blocking findings from the checks that ran"]) {
+      expect(text).toContain(phrase);
+    }
+    expect(text).not.toContain("Get AI Fix");
+    expect([...container.querySelectorAll('a[href="/reviews"], a[href="/settings/connections"]')]).toHaveLength(2);
+    await act(async () => root.unmount());
+  });
+});

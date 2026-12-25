@@ -1,40 +1,31 @@
 """Read-side scan routes (list, get, delete).
 
-Live scans (DAST, API, recon) and verification also start here; repository
-scans start in ``scan_start.py``.
+Cancel and verification are also here; repository scans start in
+``scan_start.py``, live scans in ``live_scans.py``.
 """
 
 from __future__ import annotations
 
 import logging
-import uuid
 from datetime import UTC, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 
 from api import deps
+from api.routes.live_scans import enforce_production_approval as _enforce_production_approval
 from api.schemas import Scan
-from api.schemas.live_scans import (
-    ApiScanRequest,
-    GuardedDastScanRequest,
-    ReconScanRequest,
-    VerifyFindingRequest,
-)
-from auth.permissions import allowed
-from auth.principal import current_principal
+from api.schemas.live_scans import VerifyFindingRequest
 from engines.triage.evidence_gate import CONFIRMED_QUERY
-from services.approvals import ApprovalError, require_approval
 from services.attack_chain import correlate_attack_chains, correlate_repo_attack_graph
 from services.coverage_ledger import build_coverage_ledger
-from services.dast_orchestrator import run_dast_scan
-from services.live_identities import LiveIdentityError, log_in
+from services.finding_store import delete_scan_findings
+from services.live_result import run_fields
 from services.pull_requests.publish import publish_ended
-from services.recon_guard import validate_nuclei_templates
 from services.release_gate import DEFAULT_POLICY
+from services.scan_control import request_cancel
 from services.scan_state import ScanState, is_terminal, normalize_status, scanner_runs_from_details
-from services.target_guard import TargetGuardError, verify_registered_dast_target
-from services.verify_sandbox import execute_non_destructive_verification
+from services.verify_sandbox import execute_non_destructive_verification, pending_recheck
 
 router = APIRouter(tags=["scans"])
 logger = logging.getLogger(__name__)
@@ -84,11 +75,7 @@ async def delete_scan(
     result = await db.scans.delete_one({"id": scan_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Scan not found")
-    # Cascade — the same triplet that the repository delete cascades.
-    await db.vulnerabilities.delete_many({"scan_id": scan_id})
-    await db.quality_issues.delete_many({"scan_id": scan_id})
-    await db.compliance_issues.delete_many({"scan_id": scan_id})
-    await db.pull_request_findings.delete_many({"scan_id": scan_id})
+    await delete_scan_findings(db, scan_id)
     return {"message": "Scan deleted successfully"}
 
 
@@ -101,7 +88,7 @@ async def get_scan_coverage(
     if not scan:
         raise HTTPException(status_code=404, detail="Scan not found")
     if scan.get("coverage_ledger"):
-        return scan["coverage_ledger"]
+        return _as_of_now(scan["coverage_ledger"], scan)
 
     vulns = await db.vulnerabilities.find({**{"scan_id": scan_id}, **CONFIRMED_QUERY}, {"_id": 0}).to_list(10000)
     exec_details = (scan.get("execution_report") or {}).get("scanner_details") or {}
@@ -114,7 +101,7 @@ async def get_scan_coverage(
         }
         for name, items in (scan.get("scan_results") or {}).items()
     ]
-    return build_coverage_ledger(
+    ledger = build_coverage_ledger(
         scan_id=scan_id,
         repo_id=scan.get("repo_id", "unknown"),
         tier=scan.get("tier", "auto"),
@@ -122,6 +109,15 @@ async def get_scan_coverage(
         findings=vulns,
         completeness=_completeness_from_status(scan.get("status")),
     )
+    return _as_of_now(ledger, scan)
+
+
+def _as_of_now(ledger: dict[str, Any], scan: dict[str, Any]) -> dict[str, Any]:
+    """``final`` says whether the scan has ended; until then nothing in the ledger is a verdict."""
+    shown = {**ledger, **run_fields(scan)}
+    if is_terminal(scan.get("status")):
+        return {**shown, "final": True}
+    return {**shown, "scan_completeness": "IN_PROGRESS", "final": False}
 
 
 def _completeness_from_status(status: str | None) -> str | None:
@@ -148,111 +144,6 @@ async def get_active_policies() -> dict[str, Any]:
     }
 
 
-@router.post("/scans/{repo_id}/dast")
-async def start_guarded_dast_scan(
-    repo_id: str,
-    payload: GuardedDastScanRequest,
-    background_tasks: BackgroundTasks,
-    db=Depends(deps.get_db),
-) -> dict[str, Any]:
-    try:
-        repo, verified_url = await verify_registered_dast_target(
-            db,
-            repo_id,
-            payload.target_url,
-            allow_private=payload.allow_private,
-        )
-        if payload.enable_nuclei:
-            validate_nuclei_templates(payload.nuclei_templates)
-    except TargetGuardError as exc:
-        msg = str(exc)
-        status_code = 404 if "not registered" in msg else 400
-        raise HTTPException(status_code=status_code, detail=msg) from exc
-    await _enforce_production_approval(
-        db, repo, claimed_environment=None, authorization_id=payload.authorization_id, action="dast"
-    )
-
-    users = {"primary": payload.auth_config, "secondary": payload.secondary_auth_config,
-             "admin": payload.admin_auth_config}  # fmt: skip
-    if payload.use_saved_identities:
-        try:
-            users |= await log_in(db, repo, verified_url)
-        except LiveIdentityError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-    scan_id = str(uuid.uuid4())
-    scan_doc = {
-        "id": scan_id,
-        "repo_id": repo["id"],
-        "status": "queued",
-        "scan_type": "dast",
-        "target_url": verified_url,
-        "profile": payload.profile,
-        "changed_files": payload.changed_files,
-        "commit_sha": payload.commit_sha,
-        "started_at": datetime.now(UTC).isoformat(),
-    }
-    await db.scans.insert_one(scan_doc)
-    background_tasks.add_task(
-        run_dast_scan,
-        db,
-        scan_id=scan_id,
-        repo_id=repo["id"],
-        target_url=verified_url,
-        scan_type="dast",
-        profile=payload.profile,
-        max_crawl_pages=payload.max_crawl_pages,
-        auth_config=users["primary"],
-        secondary_auth_config=users["secondary"],
-        probe_paths=payload.probe_paths,
-        enable_zap=payload.enable_zap,
-        enable_nuclei=payload.enable_nuclei,
-        enable_schemathesis=payload.enable_schemathesis,
-        enable_dom_xss=payload.enable_dom_xss,
-        enable_nosql=payload.enable_nosql,
-        enable_jwt_tampering=payload.enable_jwt_tampering,
-        enable_write_access=payload.enable_write_access,
-        enable_access_suite=payload.enable_access_suite,
-        admin_auth_config=users["admin"],
-        templates=payload.nuclei_templates,
-        openapi_url=repo.get("openapi_url"),
-        allow_private=payload.allow_private,
-    )
-    return {
-        "scan_id": scan_id,
-        "repo_id": repo["id"],
-        "status": "queued",
-        "target_url": verified_url,
-        "profile": payload.profile,
-    }
-
-
-async def _enforce_production_approval(
-    db: Any,
-    repo: dict[str, Any],
-    *,
-    claimed_environment: str | None,
-    authorization_id: str | None,
-    action: str,
-) -> None:
-    """Production needs a stored approval, whatever environment the client claims.
-
-    The repository's registered ``target_environment`` wins over the request
-    body, so a caller cannot label a production target "staging" to skip it.
-    """
-    registered = repo.get("target_environment")
-    if "production" not in {registered, claimed_environment}:
-        return
-    principal = current_principal()
-    if principal is not None and not allowed(principal, "dast:run_prod"):
-        raise HTTPException(status_code=403, detail="Permission denied: dast:run_prod")
-    try:
-        await require_approval(
-            db, authorization_id, repo_id=repo["id"], environment="production", action=action
-        )
-    except ApprovalError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
-
-
 @router.post("/scans/{scan_id}/cancel")
 async def cancel_scan(
     scan_id: str,
@@ -268,12 +159,14 @@ async def cancel_scan(
     now = datetime.now(UTC).isoformat()
     ended = {"status": "cancelled", "completed_at": now, "error_message": "The scan was cancelled"}
     await db.scans.update_one({"id": scan_id}, {"$set": ended})
+    # Stops a live scan in this process now; one in another worker sees the status at its next checkpoint.
+    signalled = request_cancel(scan_id)
     if scan.get("pull_request"):
         background_tasks.add_task(publish_ended, db, git, scan)
     if (scan.get("job") or {}).get("kind") == "repository":
         await db.repositories.update_one({"id": scan["repo_id"]}, {"$set": {"scan_status": "cancelled"}})
     await db.scan_jobs.update_many({"scan_id": scan_id}, {"$set": {"status": "cancelled"}})
-    return {"scan_id": scan_id, "status": "cancelled", "changed": True}
+    return {"scan_id": scan_id, "status": "cancelled", "changed": True, "traffic_stopped": signalled}
 
 
 @router.post("/scans/{scan_id}/verify")
@@ -300,7 +193,7 @@ async def verify_scan_findings(
 
     await db.vulnerabilities.update_many(
         {"scan_id": scan_id, "id": {"$in": payload.finding_ids}},
-        {"$set": {"validation_status": "pending_validation", "verification_mode": payload.verification_mode}},
+        {"$set": pending_recheck(payload.verification_mode)},
     )
     background_tasks.add_task(
         execute_non_destructive_verification,
@@ -313,59 +206,6 @@ async def verify_scan_findings(
         "queued_finding_ids": payload.finding_ids,
         "verification_mode": payload.verification_mode,
         "status": "pending_validation",
-    }
-
-
-@router.post("/scans/{repo_id}/api-scan")
-async def start_api_scan(
-    repo_id: str,
-    payload: ApiScanRequest,
-    background_tasks: BackgroundTasks,
-    db=Depends(deps.get_db),
-) -> dict[str, Any]:
-    try:
-        repo, verified_url = await verify_registered_dast_target(
-            db,
-            repo_id,
-            payload.target_url,
-            allow_private=payload.allow_private,
-        )
-    except TargetGuardError as exc:
-        msg = str(exc)
-        status_code = 404 if "not registered" in msg else 400
-        raise HTTPException(status_code=status_code, detail=msg) from exc
-
-    scan_id = str(uuid.uuid4())
-    await db.scans.insert_one(
-        {
-            "id": scan_id,
-            "repo_id": repo["id"],
-            "status": "queued",
-            "scan_type": "api_schemathesis",
-            "target_url": verified_url,
-            "openapi_url": payload.openapi_url,
-            "started_at": datetime.now(UTC).isoformat(),
-        }
-    )
-    background_tasks.add_task(
-        run_dast_scan,
-        db,
-        scan_id=scan_id,
-        repo_id=repo["id"],
-        target_url=verified_url,
-        scan_type="api_schemathesis",
-        openapi_url=payload.openapi_url,
-        auth_config=payload.auth_config,
-        secondary_auth_config=payload.secondary_auth_config,
-        enable_schemathesis=payload.enable_schemathesis,
-        allow_private=payload.allow_private,
-    )
-    return {
-        "scan_id": scan_id,
-        "repo_id": repo["id"],
-        "status": "queued",
-        "scan_type": "api_schemathesis",
-        "target_url": verified_url,
     }
 
 
@@ -385,58 +225,6 @@ async def get_attack_surface(repo_id: str, db=Depends(deps.get_db)) -> dict[str,
         "openapi_url": repo.get("openapi_url"),
         "exposure": repo.get("exposure", "internal"),
         "latest_scan": latest_scan,
-    }
-
-
-@router.post("/scans/{repo_id}/recon")
-async def start_recon_scan(
-    repo_id: str,
-    payload: ReconScanRequest,
-    background_tasks: BackgroundTasks,
-    db=Depends(deps.get_db),
-) -> dict[str, Any]:
-    try:
-        repo, verified_url = await verify_registered_dast_target(
-            db,
-            repo_id,
-            payload.target_url,
-            allow_private=payload.allow_private,
-        )
-        templates = validate_nuclei_templates(payload.templates)
-    except TargetGuardError as exc:
-        msg = str(exc)
-        status_code = 404 if "not registered" in msg else 400
-        raise HTTPException(status_code=status_code, detail=msg) from exc
-
-    scan_id = str(uuid.uuid4())
-    await db.scans.insert_one(
-        {
-            "id": scan_id,
-            "repo_id": repo["id"],
-            "status": "queued",
-            "scan_type": "recon_nuclei",
-            "target_url": verified_url,
-            "templates": templates,
-            "started_at": datetime.now(UTC).isoformat(),
-        }
-    )
-    background_tasks.add_task(
-        run_dast_scan,
-        db,
-        scan_id=scan_id,
-        repo_id=repo["id"],
-        target_url=verified_url,
-        scan_type="recon_nuclei",
-        templates=templates,
-        allow_private=payload.allow_private,
-    )
-    return {
-        "scan_id": scan_id,
-        "repo_id": repo["id"],
-        "status": "queued",
-        "scan_type": "recon_nuclei",
-        "target_url": verified_url,
-        "templates": templates,
     }
 
 

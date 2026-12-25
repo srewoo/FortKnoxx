@@ -1,6 +1,7 @@
 """
 Bandit Scanner - Python Security Linter
-Free and open-source tool for finding common security issues in Python code
+Free and open-source tool for finding common security issues in Python code.
+All severities are collected, LOW included; ``# nosec`` is reported, not obeyed.
 """
 
 import asyncio
@@ -10,8 +11,10 @@ import shutil
 import subprocess
 from typing import Dict, List, Optional
 
+from scanners.inline_suppression import files_with, mark_hidden, nearest_above
 from scanners.problems import json_of, scan_problem
-from utils.scanner_env import scanner_env
+from utils import scanner_proc
+from utils.checkout_view import private_dir, write_new
 
 logger = logging.getLogger(__name__)
 
@@ -62,27 +65,7 @@ class BanditScanner:
                 logger.info("No Python files found")
                 return []
 
-            cmd = [
-                self.bandit_path,
-                "-r", repo_path,
-                "-f", "json",
-                "--quiet",
-                "-ll",  # Report from LOW level up
-                "--exclude", "**/venv/**,**/node_modules/**,**/.git/**,**/__pycache__/**"
-            ]
-
-            # Bandit returns non-zero when issues found, which is expected
-            result = await asyncio.to_thread(
-                subprocess.run,
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=300,
-                env=scanner_env(),
-            )
-
-            # Exit 1 means issues were found.
-            vulnerabilities = self._parse_results(json_of(result, "Bandit", ok=(0, 1)) or {})
+            vulnerabilities = await self._with_marks(repo_path)
             logger.info(f"Bandit found {len(vulnerabilities)} issues")
             return vulnerabilities
 
@@ -92,6 +75,36 @@ class BanditScanner:
         except Exception as e:
             scan_problem(f"Bandit scan error: {str(e)}")
             return []
+
+    async def _run(self, repo_path: str, *extra: str) -> dict:
+        """Every severity is collected: LOW holds hardcoded passwords and shell use."""
+        cmd = [
+            self.bandit_path,
+            "-r", repo_path,
+            "-f", "json",
+            "--quiet",
+            *extra,
+            "--exclude", "**/venv/**,**/node_modules/**,**/.git/**,**/__pycache__/**",
+        ]
+        # Without --ini, Bandit obeys a .bandit found anywhere in the repository,
+        # also one that sends it to scan folders outside the checkout.
+        with private_dir("bandit") as work:
+            ini = write_new(os.path.join(work, "bandit.ini"), "[bandit]\n")
+            result = await asyncio.to_thread(
+                scanner_proc.run, [*cmd, "--ini", ini], capture_output=True, text=True, timeout=300,
+                needs_network=False, checkout=repo_path, readable=[ini],
+            )
+        return json_of(result, "Bandit", ok=(0, 1)) or {}  # exit 1 means issues were found
+
+    async def _with_marks(self, repo_path: str) -> list[dict]:
+        data = await self._run(repo_path, "--ignore-nosec")
+        if broken := [str(e.get("filename")) for e in data.get("errors") or []]:
+            scan_problem(f"Bandit could not read {len(broken)} files, e.g. {broken[0]}")
+        every = self._parse_results(data)
+        if not any(files_with(repo_path, "bandit", lambda name: name.endswith(".py"))):
+            return every
+        visible = self._parse_results(await self._run(repo_path))
+        return mark_hidden(every, visible, _key, _directive)
 
     def _find_python_files(self, repo_path: str) -> List[str]:
         """Find all Python files in repository"""
@@ -171,6 +184,14 @@ class BanditScanner:
         previous hand-written table mislabelled e.g. B401 telnet as CWE-89
         (SQLi) and B307 eval as CWE-327, corrupting dedup and compliance."""
         return _BANDIT_CWE.get(test_id)
+
+def _key(finding: dict) -> tuple:
+    return finding["file_path"], finding["line_start"], finding["category"], finding["code_snippet"]
+
+
+def _directive(finding: dict) -> str:
+    return nearest_above(finding["file_path"], finding["line_start"], "bandit")
+
 
 _BANDIT_CWE: dict[str, str] = {
     'B201': 'CWE-94',

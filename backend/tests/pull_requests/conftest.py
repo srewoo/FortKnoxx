@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.pull_requests.test_scan import repo  # noqa: F401 - a fixture for the whole folder
+
 
 class Origin:
     def __init__(self, path: Path) -> None:
@@ -46,3 +48,13 @@ def origin(tmp_path, monkeypatch) -> Origin:
     source = tmp_path / "origin"
     source.mkdir()
     return Origin(source)
+
+
+@pytest.fixture(autouse=True)
+def _no_exploit_feed(monkeypatch):
+    """Risk scoring would otherwise download CISA's list of exploited flaws."""
+
+    async def empty(*_args, **_kwargs):
+        return frozenset()
+
+    monkeypatch.setattr("services.contextual_risk.load_kev_catalog", empty)

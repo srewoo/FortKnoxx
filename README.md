@@ -14,10 +14,10 @@ Shipped on top of the v1.0 scanner platform:
 
 | Feature | What it does | Docs |
 | --- | --- | --- |
-| **Docker Compose stack** | `make up` runs mongo + redis + backend + scanner-broker + frontend with healthchecks. The backend has no Docker socket ([ADR-012](docs/adr/ADR-012-docker-socket-scanner-broker.md)) | [`docker-compose.yml`](docker-compose.yml) |
+| **Docker Compose stack** | `make up` runs mongo + backend + scanner-broker + frontend with healthchecks. The backend has no Docker socket ([ADR-012](docs/adr/ADR-012-docker-socket-scanner-broker.md)) | [`docker-compose.yml`](docker-compose.yml) |
 | **Triage engine** | Cross-scanner dedup via fingerprint + CWE family map, LLM verdict cache, `.fortknoxx/ignore.yml` | [`docs/triage.md`](docs/triage.md) |
 | **Two-tier scan model** | `?tier=fast\|deep\|auto` — secs for PR builds, minutes for nightlies | [`docs/scan-tiers.md`](docs/scan-tiers.md) |
-| **LLM autofix** | Returns *unified diffs* validated by `git apply --check`, cached per `(fingerprint, file_hash)`, Ollama fallback | [`docs/autofix.md`](docs/autofix.md) |
+| **LLM autofix** | Returns *unified diffs* validated by `git apply --check`, cached per `(fingerprint, file_hash)` | [`docs/autofix.md`](docs/autofix.md) |
 | **API authentication** | Every `/api` route requires a token (Bearer or HttpOnly session cookie); per-runner tokens for local runners; CORS allowlist | [Auth](#auth) |
 | **Dataflow verifier + detector** | Java, Python, JS/TS and Go engines that refute provably-safe SAST findings (fail open); the Java detector also finds cross-method/file taint flows Semgrep OSS can't | [`backend/engines/triage/dataflow/`](backend/engines/triage/dataflow/) |
 | **Tenants, roles, scoped tokens** | Every route has a declared permission (default deny); the database handle itself is limited to the caller's tenant and repositories | [`ADR-016`](docs/adr/ADR-016-multi-tenancy-and-rbac.md) |
@@ -45,14 +45,22 @@ Benchmark scorecard (a case counts only if the reported weakness matches);
 
 | Dataset | Cases | Raw recall / FPR / Youden | **FortKnoxx recall / FPR / Youden** |
 | --- | ---: | --- | --- |
-| OWASP Benchmark 1.2 (Java) | 2,740 | 86.9% / 40.1% / 0.468 | **93.5% / 6.9% / 0.866** (precision 93.5%) |
-| NIST Juliet 1.3 (Java, 10 injection/XSS/path CWEs, testcase-level) | 12,210 | 40.5% / 16.1% / 0.245 | **56.2% / 14.1% / 0.421** |
-| ↳ remote sources, flow within one method | 3,990 | — | **85.7% / 8.1% / 0.776** |
-| ↳ remote sources, flow across methods/files | 3,780 | — | **68.4% / 15.4% / 0.530** |
+| OWASP Benchmark 1.2 (Java) | 2,740 | 86.9% / 40.1% / 0.468 | **93.5% / 11.7% / 0.818** (precision 89.5%) |
+| NIST Juliet 1.3 (Java, 10 injection/XSS/path CWEs, testcase-level) | 12,210 | 40.5% / 16.1% / 0.245 | **58.9% / 15.9% / 0.430** (precision 78.8%) |
 | SecurityEval (Python, vulnerable-only) | 121 | 38.8% recall | **51.2% recall** |
+
+Measured on 25 December 2026. Precision on the Java suites is lower than the
+95.4% and 80.7% published before: the verifier no longer removes a finding it
+cannot disprove, so more false positives stay visible and no real one is hidden.
 
 Soundness: across both Java datasets the verifier suppressed **zero** real
 vulnerabilities that raw Semgrep had found (checked per case on every run).
+
+**On real vulnerabilities the figures are much lower.** Of publicly fixed flaws in
+open-source Python, JavaScript/TypeScript, Java and Go projects, `fortknoxx`
+reported 13 of 54 (24%) on the flawed lines and raw Semgrep 7 of 56 (12%). Small
+sample, static scanner only, measured on 26 December 2026:
+[`benchmarks/cve_corpus`](benchmarks/cve_corpus/README.md).
 
 **Read these numbers honestly:**
 * The verifier was developed against OWASP Benchmark; Juliet started as a
@@ -142,9 +150,11 @@ Before this work the shipped product scored ~0 on all of the above: its
 pinned Semgrep could no longer parse the rule registry and every SAST scan
 silently returned zero results (see Troubleshooting).
 
-**Cost ceiling:** every LLM-using feature has fingerprint caching + an
-Ollama fallback. Every cloud feature uses free OSS or free APIs (FIRST
-EPSS, OTel collector). Marginal LLM cost only.
+**Cost ceiling:** every LLM-using feature has fingerprint caching. Every
+cloud feature uses free OSS or free APIs (FIRST EPSS, OTel collector).
+Marginal LLM cost only. A local model can be set up as the custom endpoint
+in Settings; `FORTKNOXX_AUTOFIX_LLM=ollama` is not wired (the provider is
+rejected).
 
 ---
 
@@ -182,41 +192,35 @@ The ML "zero-day" detector was removed after benchmarking showed its GNN put
 the same labels on every file at ~0.5 confidence
 ([ADR-013](docs/adr/ADR-013-archive-zero-day-ml-engine.md)).
 
-#### 1. Business Logic Scanner (Runtime Testing)
-- Detects: IDOR, workflow bypass, race conditions, price manipulation
-- **Static Flow Analysis** + **Runtime Verification**
-- 10+ business logic vulnerability patterns
-- Actual HTTP requests to verify exploitability
+#### 1. Business logic scanner (static)
+- Reads request flows out of the source and checks rules over them: IDOR,
+  workflow bypass, race conditions, price manipulation (8 violation types)
+- Sends no requests. Proof on a running application comes from live testing
+  (the access suite and the FK-BL checks below), not from this scanner
 
-#### 2. LLM Security Scanner (Adversarial Testing)
+#### 2. LLM security scanner (experimental, off by default)
 - Wraps Garak and Promptfoo alongside FortKnoxx's own payloads
-- 1 000+ adversarial payloads (prompt injection, jailbreak, data leakage)
-- Real API testing (OpenAI, Anthropic, Gemini)
-- 8 attack categories: injection, jailbreak, prompt extraction, tool abuse, …
+- 160 generated payloads in 10 categories; a scan sends a sample of 5 or 10
+- Tests the model provider or a custom endpoint with your key
 
-#### 3. Auth/AuthZ Scanner (Runtime Testing)
-- **JWT**: algorithm confusion, weak secrets, signature bypass
-- **OAuth 2.0**: redirect URI manipulation, PKCE enforcement, scope escalation
-- **Session**: cookie security, fixation, hijacking
-- Drives actual authentication flow probes
+#### 3. Auth scanner (static)
+- Finds JWT, OAuth and session mistakes in source code
+- Live JWT checks (`alg=none`, weak HS256 keys) are a separate, opt-in probe
+  in live scans. OAuth and session flows are not tested live
 
-### 💥 PayloadsAllTheThings Integration
-- 500+ attack payloads across 13 categories
-- WAF evasion, encoding variants, obfuscation
-- Smart payload selection driven by detected language/framework
+#### 4. Agent-driven live testing (experimental, off by default)
+- A model chooses which access-control checks to run; the proof protocol
+  decides each one. See [`docs/agent-pentest.md`](docs/agent-pentest.md)
+- Not yet measured against the benchmark apps
 
-### 🎯 Strix-Inspired Fuzzing
-- 10 mutation strategies, coverage-guided
-- Property-based testing, anomaly detection, concurrent fuzzing
-
-### 🔧 Specialized Scanner Integrations
-- **CodeQL** — 1 000+ semantic queries (Python/JS/Java/Go/C++/Ruby/C#)
-- **Docker Security** — Trivy CVE, hadolint, CIS benchmarks
-- **IaC** — Terraform (tfsec, checkov), Kubernetes (kube-score, kube-bench), CloudFormation (cfn-lint, cfn_nag)
+### 🔧 Scanner integrations
+- **CodeQL** — supported, off by default (it needs a database build)
+- **Docker** — Trivy CVE, hadolint
+- **IaC** — checkov; kube-bench (experimental)
 - **OWASP ZAP DAST** — full Automation Framework with auth + SPA crawl + OpenAPI auto-discovery
 
-### 📊 Unified Security Platform
-- 7 specialized scanner families running in parallel + 25+ external tool wrappers
+### 📊 One findings list
+- 25+ external tool wrappers and FortKnoxx's own checks report into one list
 - Risk scoring 0–100 with EPSS, reachability, asset criticality
 - Compliance mapping: OWASP Top 10, CWE, MITRE ATT&CK, PCI-DSS, HIPAA, SOC 2
 - Trend dashboards, owner attribution, top-risk lists
@@ -235,7 +239,6 @@ the same labels on every file at ~0.5 confidence
 
 - **Docker + Docker Compose** (recommended path)
 - *or* Python 3.10+ / MongoDB / Node.js 16+ / Yarn (manual path)
-- **Redis** (optional — used for the triage / autofix cache and job queue)
 
 ### Option A — Docker (recommended)
 
@@ -248,13 +251,18 @@ cp env.sample .env
 openssl rand -hex 32                                                 # JWT_SECRET_KEY
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"   # ENCRYPTION_MASTER_KEY
 make broker-token            # FORTKNOXX_SCANNER_BROKER_TOKEN(+_HASH) for ZAP via the broker
-# edit .env, paste all four values
+openssl rand -hex 24                                                 # MONGO_ROOT_PASSWORD
+# edit .env, paste all five values; compose will not start without the database login
 
 # 2. Bring up the full stack
-make up                       # mongo + redis + backend + scanner-broker + frontend
+make up                       # mongo + backend + scanner-broker + frontend
 make logs                     # tail everything
 make down                     # stop
 ```
+
+The database needs that login and publishes no port; only the other containers
+reach it. **Upgrading an install that already has data?** Follow
+[docs/runbooks/mongo-enable-auth.md](docs/runbooks/mongo-enable-auth.md) first.
 
 Then open **http://localhost:3000** and sign in with an API token. On first
 start the backend generates one (it never runs unauthenticated):
@@ -294,16 +302,16 @@ cp .env.sample backend/.env   # then edit it as above
 for the manual stack. Required keys:
 
 ```env
-# Database
+# Database (docker compose builds MONGO_URL from the two login values)
+MONGO_ROOT_USERNAME=fortknoxx
+MONGO_ROOT_PASSWORD=<openssl rand -hex 24>
+# Local run. A database on another host must carry credentials in the URL.
 MONGO_URL=mongodb://localhost:27017
 DB_NAME=fortknox_db
 
 # Required security keys
 JWT_SECRET_KEY=<openssl rand -hex 32>
 ENCRYPTION_MASTER_KEY=<Fernet.generate_key>
-
-# Optional job queue + triage cache
-REDIS_URL=redis://localhost:6379
 
 # Optional LLM keys (BYOK — also configurable via Settings UI)
 # OPENAI_API_KEY=sk-...
@@ -315,6 +323,25 @@ REDIS_URL=redis://localhost:6379
 # SNYK_TOKEN=...
 ```
 
+### Network exposure
+
+| Variable | What it controls | Default |
+| --- | --- | --- |
+| `FORTKNOXX_API_DOCS` | Serve `/docs`, `/redoc` and `/openapi.json` without a login (development) | `false` |
+| `FORTKNOXX_AUTH_RATE_LIMIT` | Different rejected tokens (any route) accepted per address and minute before a `429`; `0` turns it off. Counted per API process | `10` |
+| `FORTKNOXX_ALLOW_UNAUTHENTICATED_DB` | Start against a database on another host with no credentials in `MONGO_URL` | unset |
+
+The API sends `nosniff`, `X-Frame-Options`, `Referrer-Policy` and a
+Content-Security-Policy, plus HSTS over HTTPS. While an address is blocked,
+every token from it is refused, right or wrong, so guessing cannot confirm one.
+A browser that signed in keeps working (it holds a signed `fk_device` cookie for
+its token); CLI, CI and MCP clients on the same address wait up to a minute.
+Checks that fail because the database is down count too. Requests without a
+token are not counted. Behind a reverse proxy every client shares the proxy's
+address for the rate limit unless you set uvicorn's `FORWARDED_ALLOW_IPS` to
+that proxy. Neither compose nor the API terminates
+TLS: put a TLS proxy in front before exposing ports 3000 and 8000.
+
 ### v1.1 feature flags
 
 | Variable | What it controls | Default |
@@ -324,7 +351,7 @@ REDIS_URL=redis://localhost:6379
 | `FORTKNOXX_REACHABILITY` | Demote vulnerable Go packages the code never calls (needs `govulncheck`) | `1` |
 | `FORTKNOXX_TRIAGE_MEMORY` | Carry people's decisions over to the next scan | `1` |
 | `FORTKNOXX_PLACEHOLDER_SECRETS` | Drop "hard-coded secret" findings on dummy values and names | `1` |
-| `FORTKNOXX_AUTOFIX_LLM` | Override autofix provider; set to `ollama` for zero-cost local fixes | unset |
+| `FORTKNOXX_AUTOFIX_LLM` | Override autofix provider: `openai`, `anthropic`, `gemini` or `custom` | unset |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Enable OpenTelemetry tracing → ship spans to a collector | unset (off) |
 
 ### API keys via Settings UI
@@ -363,10 +390,20 @@ status, keeps one summary comment up to date and comments on the lines to fix.
   older code of the changed files are listed, but never block.
 * An incomplete scan is reported as an error, not as passed.
 * A pull request can't mute its own problems: its changes to known scanner
-  settings (`.fortknoxx/ignore.yml`, `.semgrepignore`, `.npmrc` and others) are
-  undone for the scan, and comments it adds such as `nosemgrep` have no effect.
+  settings (`.semgrepignore`, `.npmrc` and others) are undone for the scan,
+  FortKnoxx's own settings (`.fortknoxx/ignore.yml` and `mcp-approved.json`) are
+  read from the target branch, comments it adds such as `nosemgrep` have no
+  effect (nor do old ones in a file it renames into use), and new or renamed
+  files get no benefit from being named like tests or development requirements.
+  A folder where a settings file belongs fails the scan.
+* A scan started through `POST /api/scans/{id}/diff` reports on the pull request
+  only if it compared with the branch the pull request merges into, and it never
+  turns a check that has not passed into a passing one.
 * A person can dismiss a finding on the scan's page, which updates the check.
-  The developer role may do this; `GET /api/findings/{id}/history` shows who did.
+  The developer role may do this, but if the finding would fail the release gate
+  it keeps failing until a security lead or admin approves
+  (`FORTKNOXX_DISMISSAL_REVIEW`, see `docs/adr/ADR-020-dismissal-review.md`).
+  `GET /api/findings/{id}/history` shows who did.
 * The repository's Git token must be allowed to write commit statuses and
   comments (GitHub: Commit statuses and Pull requests, write; GitLab: `api`).
 
@@ -388,19 +425,20 @@ the release gate if more opens up.
   through an external identity provider or with JavaScript are not supported.
 * Every finding says how it is known: **Proven** (the effect was seen), **Tested
   live**, **Traced in code**, or a **Rule match**.
-* The test creates data. It leaves out the riskiest checks on a target marked as
-  production, and every test there needs an approval.
+* The test creates data. A target is production unless you say otherwise; there every
+  test needs an approval and only reads, unless the approval names `dast_write` or
+  `dast_active`. Anything that attacks a public host first needs proof that you control it
+  ([ADR-021](docs/adr/ADR-021-live-scan-target-safety.md)).
 
 ### Live DAST against a running app
 
 ```bash
-# 1. Register the live URL for a repo (private IPs need explicit opt-in; loopback is always refused)
+# 1. Register the live URL for a repo (private IPs need an admin or security lead; loopback is always refused)
 curl -X PUT  $API/repositories/$REPO/dast-target -H "Authorization: Bearer $TOKEN" \
      -d '{"target_url":"http://192.168.0.49:3000","allow_private":true}'
 # 2. Scan with two test users (bearer_token or cookie) so the multi-role IDOR probe can run
 curl -X POST $API/scans/$REPO/dast -H "Authorization: Bearer $TOKEN" -d '{
-  "profile":"full","enable_zap":true,"enable_nuclei":true,"enable_schemathesis":true,
-  "allow_private":true,
+  "profile":"active","enable_zap":true,"enable_nuclei":true,"enable_schemathesis":true,
   "auth_config":{"bearer_token":"<user A>"}, "secondary_auth_config":{"bearer_token":"<user B>"}}'
 ```
 
@@ -466,8 +504,7 @@ POST /api/autofix
 ```
 
 Returns `{ diff, applies_cleanly, cached, … }`. The UI surfaces an
-"Apply fix" button only when `applies_cleanly: true`. Set
-`FORTKNOXX_AUTOFIX_LLM=ollama` to run fully on a local model.
+"Apply fix" button only when `applies_cleanly: true`.
 
 ### Export evidence pack (SOC2 / PCI auditors)
 
@@ -478,7 +515,7 @@ GET /api/reports/evidence-pack?repo_id={id}&scan_id={id}
 Streams a ZIP with `manifest.json`, `findings.json`, `summary.md`, and
 `scanner_health.json` mapped to SOC2 CC7.1/CC7.2 + PCI 6.5/11.3.
 
-Full Swagger UI: **http://localhost:8000/docs**
+Full Swagger UI: **http://localhost:8000/docs** (start the backend with `FORTKNOXX_API_DOCS=true`)
 
 ---
 
@@ -531,9 +568,8 @@ finding ─▶ fingerprint+file_hash cache lookup
        ─▶ return { diff, applies_cleanly, cached, provider, model }
 ```
 
-`FORTKNOXX_AUTOFIX_LLM=ollama` routes every call to a local model. The
-fingerprint cache means even paid-LLM mode amortises to nearly zero
-cost across re-scans.
+The fingerprint cache means paid-LLM mode amortises to nearly zero cost
+across re-scans.
 
 ---
 
@@ -626,11 +662,13 @@ FortKnoxx/
 │   │   ├── triage/                     # v1.1 (dedup + LLM verdict cache + ignore.yml)
 │   │   ├── cnapp/                      # v1.1 (code↔cloud correlation)
 │   │   ├── tiers.py                    # v1.1 (fast / deep)
-│   │   ├── auth_scanner/               # JWT / OAuth2 / session
-│   │   ├── logic/                      # business-logic flaws
+│   │   ├── auth_scanner/               # auth mistakes in source (static)
+│   │   ├── logic/                      # business-logic flaws (static)
+│   │   ├── api_testing/                # live access-control tests + proof protocol
+│   │   ├── agent_pentest/              # experimental: model-chosen live tests
 │   │   ├── llm_security/               # adversarial LLM testing
-│   │   ├── payloads/                   # 500+ attack payloads
-│   │   └── specialized/                # external scanner adapters
+│   │   ├── payloads/                   # technology detection for live scans
+│   │   └── specialized/                # live probes (GraphQL, multi-role, NoSQL, JWT)
 │   ├── scanners/
 │   │   ├── zap/                        # v1.1 (config + AF YAML + OpenAPI discovery)
 │   │   └── (24 other scanner wrappers)
@@ -840,7 +878,7 @@ GET  /api/settings/scanners/config
 PUT  /api/settings/scanners
 ```
 
-Full Swagger UI: **http://localhost:8000/docs**
+Full Swagger UI: **http://localhost:8000/docs** (start the backend with `FORTKNOXX_API_DOCS=true`)
 
 ---
 
@@ -851,11 +889,9 @@ Full Swagger UI: **http://localhost:8000/docs**
 | Feature | FortKnoxx | Traditional SAST |
 | --- | --- | --- |
 | SAST false-positive control | ✅ Dataflow verifier, measured on OWASP + Juliet | ⚠ Varies, rarely published |
-| Business logic bugs | ✅ Runtime testing | ❌ Limited |
+| Access-control flaws | ✅ Proven on the running application (live tests) | ❌ Limited |
 | LLM security | ✅ Dedicated scanner | ❌ Not supported |
 | Runtime verification | ✅ Real HTTP probes | ❌ Static only |
-| Attack payloads | ✅ 500+ with mutations | ❌ Limited |
-| Coverage-guided fuzzing | ✅ 10 strategies | ❌ Basic / none |
 | Cross-scanner dedup | ✅ CWE-family fingerprint | ❌ None |
 | Triage cache | ✅ One LLM call per fingerprint, ever | ❌ N/A |
 | Verified autofix diffs | ✅ `git apply --check` gated | ⚠ Markdown advice |
@@ -877,7 +913,7 @@ Full Swagger UI: **http://localhost:8000/docs**
 
 1. **Pre-commit / PR security** — `tier=fast` runs in seconds.
 2. **CI/CD** — autofix branch suggestions per finding.
-3. **Pentesting** — runtime verification + 500-payload library.
+3. **Access-control testing** — live tests with two test users; every finding comes with the requests that prove it.
 4. **Compliance audits** — `evidence-pack` ZIP for SOC2/PCI.
 5. **AI/LLM apps** — dedicated prompt-injection / jailbreak scanner.
 6. **Vendor evaluation** — `make benchmark` produces numbers you can compare.
@@ -905,12 +941,12 @@ See `docs/` for module-level guides before opening an MR.
 
 - [`docs/triage.md`](docs/triage.md) — fingerprinting, dedup, LLM verdict cache, ignore rules
 - [`docs/scan-tiers.md`](docs/scan-tiers.md) — fast vs deep allowlists, auto-resolution
-- [`docs/autofix.md`](docs/autofix.md) — unified-diff generation + cache + Ollama mode
+- [`docs/autofix.md`](docs/autofix.md) — unified-diff generation + cache
 - [`docs/reporting.md`](docs/reporting.md) — risk score, blame attribution, evidence pack
 - [`docs/cnapp-and-otel.md`](docs/cnapp-and-otel.md) — code↔cloud correlation + tracing
 - [`docs/zap-dast.md`](docs/zap-dast.md) — ZAP AF YAML, auth, AJAX spider, OpenAPI discovery
 - [`docs/benchmarks/`](docs/benchmarks) — published precision/recall/F1 per scanner
-- **API Reference** — http://localhost:8000/docs (Swagger)
+- **API Reference** — http://localhost:8000/docs (Swagger, with `FORTKNOXX_API_DOCS=true`)
 
 ---
 
@@ -933,7 +969,7 @@ See `docs/` for module-level guides before opening an MR.
 - ⏳ GitHub / GitLab Action with diff-aware PR comments
 - ⏳ VS Code extension via the existing MCP server
 - ⏳ SBOM watch loop (nightly diff vs Grype CVE feed)
-- ⏳ Service split — api-gateway / scan-orchestrator / report-service over Redis Streams
+- ⏳ Service split — api-gateway / scan-orchestrator / report-service over a message broker
 - ⏳ Reachability filter for SCA findings
 
 ### Future v2.0
@@ -953,8 +989,6 @@ MIT — see [LICENSE](LICENSE).
 ## 🙏 Acknowledgments
 
 - **OWASP** — Benchmark, Top 10, ZAP
-- **PayloadsAllTheThings** — attack payload library
-- **Strix** — fuzzing framework inspiration
 - **CodeQL** (GitHub), **Semgrep** (r2c), **Trivy** (Aqua), **Grype** (Anchore), **Nuclei** (ProjectDiscovery), **Gitleaks**, **TruffleHog**, **gosec**, **Bandit**, **Pyre**, **SpotBugs**, **Horusec**, **Snyk**, **Checkov**, **kube-bench**, **kube-hunter**, **Prowler**
 - **NIST** — Juliet test suite
 - **Lab Datasets** — SecurityEval (s2e-lab), BigVul

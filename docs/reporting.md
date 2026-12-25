@@ -1,7 +1,7 @@
 # Reporting Upgrades
 
-Trend dashboards, owner attribution, EPSS-weighted risk scoring, and a
-SOC2/PCI evidence pack export. Pure read-side endpoints — no scanner
+Trend dashboards, owner attribution, EPSS-weighted risk scoring, and an
+audit evidence pack export. Pure read-side endpoints — no scanner
 work happens here.
 
 ## Endpoints
@@ -42,14 +42,22 @@ to each finding.
 
 `/api/reports/evidence-pack` returns a ZIP with:
 
-* `manifest.json` — repo metadata, scan timestamps, control mapping
-  (SOC2 CC7.1/CC7.2, PCI 6.5/11.3), totals
-* `findings.json` — full finding list including risk + owner annotations
-* `summary.md` — human-readable overview for auditors
-* `scanner_health.json` — which scanners ran, which didn't
+* `manifest.json`: repository, how the scan ended (`status`, `status_reasons`),
+  `complete`, totals split into open, needs review, false positive, resolved and
+  accepted risk, and OWASP Top 10 category counts
+* `findings.json`: every finding of the scan with its decision
+* `summary.md`: the same for a human, including what ran and the gaps
+* `scanner_health.json`: the scanner runs stored on the scan, or, for live, DAST
+  and agent scans, the runs in its coverage ledger
 
-Designed to be self-contained: no calls back to the FortKnoxx server are
-required to verify the evidence later.
+A pack is marked INCOMPLETE (summary, `complete: false` in the manifest, and the
+file name) when the scan is partial, its coverage ledger is partial, no run was
+recorded, or any run did not finish, including an optional tool that was not
+installed. Those runs are listed under Gaps. A scan that
+failed, was cancelled, timed out or is still running has no pack (409).
+
+The pack claims no compliance with SOC 2, PCI DSS or any other framework:
+nothing in FortKnoxx assesses one.
 
 ## Tests
 

@@ -9,16 +9,19 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from services import scan_queue
-from services.scan_state import ScanState, derive_terminal_status, scanner_runs_from_details
+from services import hidden_findings, scan_queue
+from services.scan_state import (
+    REPOSITORY_IGNORE_FILE,
+    ScanState,
+    derive_terminal_status,
+    scanner_runs_from_details,
+)
 from services.scoring import calculate_compliance_score, calculate_quality_score, security_score_for
-from utils import checkout_remotes
+from utils import checkout_links, checkout_remotes
 
 from .refine import Refined
 
 logger = logging.getLogger(__name__)
-
-_SUPPRESSED_STORE_LIMIT = 1000
 
 
 def _now() -> str:
@@ -56,6 +59,24 @@ def _scores(vulns: list[dict], quality: list[dict], compliance: list[dict]) -> d
     }
 
 
+def _ignore_yml_reasons(suppressed: list[dict]) -> list[dict]:
+    hidden = sum(str(v.get("suppressed_reason", "")).startswith("ignore.yml:") for v in suppressed)
+    if not hidden:
+        return []
+    detail = f"The repository's .fortknoxx/ignore.yml hid {hidden} findings."
+    return [{"scanner": "fortknoxx", "reason": REPOSITORY_IGNORE_FILE, "detail": detail}]
+
+
+def _score_unproven(reasons: list[dict], required_scanners: tuple[str, ...]) -> bool:
+    """Part of what a security score stands for was not checked."""
+    promised = {name.lower() for name in required_scanners}
+    if promised:
+        return any(reason["scanner"] in promised for reason in reasons)
+    # Both core engines off: a tool with no input still reads as a success, so
+    # after any failure nothing shows that the code was looked at.
+    return any(reason["reason"] == "failed" for reason in reasons)
+
+
 def build_completion(
     report: Any,
     refined: Refined,
@@ -66,19 +87,22 @@ def build_completion(
     *,
     required_scanners: tuple[str, ...],
     total_files: int,
+    removed_links: int = 0,
 ) -> dict:
     """The ``$set`` for a finished scan. A crashed or missing required scanner
     makes the scan PARTIAL, never clean (SIE section 7.7)."""
     state, reasons = derive_terminal_status(report.scanner_details, required_scanners=required_scanners)
-    return {
+    if removed_links:
+        reasons.append(checkout_links.status_reason(removed_links))
+    completion = {
         "status": state.value,
-        "status_reasons": reasons,
+        "status_reasons": reasons + refined.config_problems + _ignore_yml_reasons(refined.suppressed),
         "scanner_runs": scanner_runs_from_details(report.scanner_details),
         "completed_at": _now(),
         "total_files": total_files,
         "vulnerabilities_count": len(refined.vulnerabilities),
-        "suppressed_findings": refined.suppressed[:_SUPPRESSED_STORE_LIMIT],
-        "suppressed_count": len(refined.suppressed),
+        **hidden_findings.for_scan_document(refined.suppressed),
+        **hidden_findings.summary(refined),
         "review_count": len(refined.review_findings),
         "dataflow_verification": refined.dataflow_counts,
         "review_stats": refined.review_stats,
@@ -90,6 +114,16 @@ def build_completion(
         "scan_results": {name: len(found) for name, found in results.items()},
         "execution_report": report.to_dict(),
     }
+    if _score_unproven(reasons, required_scanners):
+        completion["security_score"] = None
+    if state is ScanState.FAILED:  # no result is not a perfect score
+        completion.update(
+            error_message="Nothing was checked: no scanning engine ran to the end",
+            security_score=None,
+            quality_score=None,
+            compliance_score=None,
+        )
+    return completion
 
 
 def count_files(repo_path: str) -> int:
@@ -98,6 +132,7 @@ def count_files(repo_path: str) -> int:
 
 def cleanup(repo_path: str) -> None:
     checkout_remotes.forget(repo_path)
+    checkout_links.forget(repo_path)
     if os.path.exists(repo_path):
         shutil.rmtree(repo_path, ignore_errors=True)
 

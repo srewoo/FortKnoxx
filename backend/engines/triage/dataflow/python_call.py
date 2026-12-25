@@ -2,50 +2,17 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from typing import Any
 
 from . import python_model as pm
 from .escaping_context import leans_on_sanitizer
-from .values import CLEAN, NO_CONST, TAINTED, UNKNOWN, ListModel, MapModel, Taint, Val, combine, join
+from .python_results import Args, ResultMixin
+from .values import NO_CONST, UNKNOWN, ListModel, MapModel, Taint, Val, combine, join
 
-_PURE_CALLS = frozenset(
-    {
-        "print",
-        "isinstance",
-        "issubclass",
-        "callable",
-        "type",
-        "debug",
-        "info",
-        "warning",
-        "error",
-        "critical",
-        "exception",
-        "log",
-    }
-)
 _KEEP_EXACT = frozenset({"append", "copy", "index", "count", "get", "items", "values", "keys", "join"})
 
 
-@dataclass
-class Args:
-    pos: list[Val] = field(default_factory=list)
-    kw: dict[str, Val] = field(default_factory=dict)
-    pos_nodes: list[Any] = field(default_factory=list)
-    kw_nodes: dict[str, Any] = field(default_factory=dict)
-    star: bool = False  # *args / **kwargs / generator argument: contents unknown
-
-    def every(self) -> list[Val]:
-        return [*self.pos, *self.kw.values(), *([UNKNOWN] if self.star else [])]
-
-    def pick(self, index: int, *keywords: str) -> Val | None:
-        if len(self.pos) > index:
-            return self.pos[index]
-        return next((self.kw[k] for k in keywords if k in self.kw), None)
-
-
-class CallMixin:
+class CallMixin(ResultMixin):
     family: str
     target_row: int
     end_row: int
@@ -60,6 +27,7 @@ class CallMixin:
         if node is None:
             return out
         if node.type != "argument_list":  # bare generator expression argument
+            self.eval(node)  # ``any(parts.append(v) for v in x)`` still writes
             out.star = True
             return out
         for child in node.named_children:
@@ -87,6 +55,8 @@ class CallMixin:
         last = self.text(fn.child_by_field_name("attribute")) if is_method else self.text(fn)
         obj = fn.child_by_field_name("object") if is_method else None
         recv = self.eval(obj) if obj is not None else None
+        if fn.type not in {"identifier", "attribute"}:
+            self.eval(fn)  # ``partial(parts.append, x)()``: the callee runs code too
         args = self._args(node.child_by_field_name("arguments"))
         if recv is not None:
             self._touch_receiver(recv, self.text(obj) if obj.type == "identifier" else None, last, args)
@@ -123,7 +93,7 @@ class CallMixin:
         if not self._is_sink(fn, names, last):
             return False
         fam = self.family
-        if any(n in pm.ALWAYS_SAFE.get(fam, ()) for n in names):
+        if self.real_name(names) in pm.ALWAYS_SAFE.get(fam, ()):
             self.sink_taints.append(Taint.CLEAN)
             return True
         chosen = self._sink_inputs(fam, names, last, a)
@@ -143,7 +113,7 @@ class CallMixin:
         if fam == "injection.command":
             return self._command_inputs(names, a)
         if fam == "deserialization" and (
-            any(n in pm.SAFE_DESERIALIZERS for n in names) or self._safe_yaml_loader(names, a)
+            self.real_name(names) in pm.SAFE_DESERIALIZERS or self._safe_yaml_loader(names, a)
         ):
             return []
         if fam == "path_traversal":
@@ -157,7 +127,7 @@ class CallMixin:
         if not any(n in {"yaml.load", "yaml.load_all"} for n in names):
             return False
         node = a.kw_nodes.get("Loader") or (a.pos_nodes[1] if len(a.pos_nodes) > 1 else None)
-        return node is not None and (self.dotted(node) or "") in pm.SAFE_YAML_LOADERS
+        return node is not None and self.real_name(self.names_of(node)) in pm.SAFE_YAML_LOADERS
 
     def _command_inputs(self, names: list[str], a: Args) -> list[Val]:
         if not any(n.startswith("subprocess.") for n in names):
@@ -179,39 +149,6 @@ class CallMixin:
             return [items[0], *([UNKNOWN] if risky else [])]
         return a.every()
 
-    # ------------------------------------------------------------- results
-    def _call_result(self, names: list[str], last: str, recv: Val | None, a: Args) -> Val:
-        if a.star:
-            return UNKNOWN
-        if any(n in pm.TAINTED_CALLS for n in names):
-            return TAINTED
-        if any(n in pm.COERCIONS for n in names):
-            return CLEAN
-        if recv is not None and last in pm.SAFE_RESULT_METHODS:
-            # ``find``/``count``/``index`` on an unmodelled object may be a query.
-            return UNKNOWN if recv.taint == Taint.UNKNOWN and last in pm.AMBIGUOUS_RESULT_METHODS else CLEAN
-        families = frozenset(f for f, s in pm.SANITIZERS.items() if any(n in s for n in names))
-        if families:
-            out = combine(a.every()).sanitize(families)
-            # options can weaken an HTML escaper (``quote=False``, ``tags=``)
-            return out.edited() if a.kw and "xss" in families else out
-        module_fn = any(n in pm.PASSTHROUGH for n in names)
-        if module_fn or (recv is not None and last in pm.PASSTHROUGH):
-            return self._passthrough(recv if not module_fn else None, last, a)
-        if recv is not None and recv.taint == Taint.TAINTED and last not in pm.MUTATORS:
-            return TAINTED
-        if last not in _PURE_CALLS and last not in pm.MUTATORS:
-            self._escape(a.every())
-        return CLEAN if last in pm.MUTATORS else UNKNOWN
-
-    def _passthrough(self, recv: Val | None, last: str, a: Args) -> Val:
-        model = recv.container if recv is not None else None
-        if last == "get" and isinstance(model, MapModel) and a.pos:
-            found = model.get(a.pos[0].const)
-            return join(found, a.pos[1]) if len(a.pos) > 1 else join(found, Val(const=None))
-        out = combine([*([recv] if recv is not None else []), *a.every()])
-        return out if last in pm.PRESERVING else out.edited()
-
     def _touch_receiver(self, recv: Val, name: str | None, last: str, a: Args) -> None:
         model = recv.container
         if last in pm.MUTATORS:
@@ -228,13 +165,25 @@ class CallMixin:
 
     def _taint_variable(self, name: str | None, incoming: Val) -> None:
         if name is not None and name in self.env:
-            self.env[name] = join(self.env[name], incoming.flat())
+            self._replace(name, join(self.env[name], incoming.flat()))
+
+    def _escape_inner(self, vals: list[Val]) -> None:
+        """A shallow copy shares the lists and dicts held inside these containers."""
+        for model in (v.container for v in vals if v.container is not None):
+            self._escape(list(model.items if isinstance(model, ListModel) else model.entries.values()))
 
     def _escape(self, vals: list[Val]) -> None:
-        """An unknown callee may mutate any container it is handed."""
-        for v in vals:
-            if isinstance(v.container, ListModel):
-                v.container.add(UNKNOWN)
-                v.container.exact = False
-            elif isinstance(v.container, MapModel):
-                v.container.put(NO_CONST, UNKNOWN)
+        """An unknown callee may mutate any container it is handed, and those inside it."""
+        pending, seen = list(vals), set()
+        while pending:
+            model = pending.pop().container
+            if model is None or id(model) in seen:
+                continue
+            seen.add(id(model))
+            if isinstance(model, ListModel):
+                pending.extend(model.items)
+                model.add(UNKNOWN)
+                model.exact = False
+            else:
+                pending.extend(model.entries.values())
+                model.put(NO_CONST, UNKNOWN)

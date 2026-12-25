@@ -1,0 +1,110 @@
+{
+  "scan_id": "s1",
+  "final": true,
+  "scan_completeness": "PARTIAL",
+  "scanners_executed": [
+    {
+      "name": "HeaderProbe",
+      "status": "completed",
+      "duration_ms": 0,
+      "findings_count": 0
+    }
+  ],
+  "scanners_failed_or_skipped": [
+    {
+      "name": "AccessSuite",
+      "status": "partial",
+      "duration_ms": 0,
+      "findings_count": 3,
+      "error": "1 access tests could not be carried out."
+    }
+  ],
+  "warnings": [
+    "Test data was left on the target and should be removed: /orders/9"
+  ],
+  "access": {
+    "status": "partial",
+    "reason": "1 access tests could not be carried out.",
+    "skipped": null,
+    "tests_run": 4,
+    "tests_skipped": 1,
+    "confirmed": 1,
+    "needs_review": 2,
+    "canary_cleanup_failed": 1,
+    "inconclusive": [
+      {
+        "test_id": "FK-BL001",
+        "target": "/orders/{id}",
+        "reason": "both users got 500"
+      }
+    ],
+    "not_run": [
+      {
+        "test_id": "FK-BL005",
+        "target": "/orders/{id}",
+        "reason": "no working starting request"
+      }
+    ],
+    "tests_errored": [
+      {
+        "test_id": "FK-BL006",
+        "target": "/orders/{id}",
+        "reason": "the test itself failed"
+      }
+    ],
+    "identities": [
+      {
+        "name": "alice",
+        "login_state": "verified",
+        "reason": ""
+      },
+      {
+        "name": "bob",
+        "login_state": "unverified",
+        "reason": "no page shows who is signed in"
+      }
+    ],
+    "skipped_tests": [
+      {
+        "test": "FK-BL001 /orders/{id}",
+        "reason": "bob was not signed in"
+      }
+    ],
+    "left_out": [
+      {
+        "what": "routes",
+        "count": 12
+      }
+    ],
+    "sampled": [
+      {
+        "what": "objects",
+        "count": 3
+      }
+    ],
+    "test_data_left_at": [
+      {
+        "method": "DELETE",
+        "url": "https://app.example.com/orders/9?api_key=<masked>",
+        "object_id": "9",
+        "reason": "not deleted"
+      }
+    ],
+    "canary_survivors": [
+      "https://app.example.com/notes/4"
+    ],
+    "canary_unchecked": [
+      "https://app.example.com/notes/5"
+    ],
+    "totals": {}
+  },
+  "agent": {
+    "stop_reason": "budget",
+    "narrative": "Tested the order routes.",
+    "narrative_caveat": null,
+    "limits_reached": [
+      "the run reached its turn, token or cost limit"
+    ],
+    "finished_by_agent": false
+  }
+}

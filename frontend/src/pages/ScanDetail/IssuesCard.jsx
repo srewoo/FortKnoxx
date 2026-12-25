@@ -1,6 +1,7 @@
 import { Accordion } from "@/components/ui/accordion";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { emptyFindings } from "./scanState";
 import VulnerabilityItem from "./VulnerabilityItem";
 
 export default function IssuesCard({
@@ -11,6 +12,7 @@ export default function IssuesCard({
   getAIRecommendation,
   loadingAI,
   onDecided,
+  scanStatus,
   selectedModel,
   selectedProvider,
   selectedVuln,
@@ -37,7 +39,7 @@ export default function IssuesCard({
       <CardContent>
         {shown === 0 && (
           <p className="py-6 text-sm text-muted-foreground" data-testid="no-issues">
-            {isFiltered ? "No issues match these filters." : "This scan found no issues."}
+            {isFiltered ? "No issues match these filters." : emptyFindings(scanStatus).text}
           </p>
         )}
         <Accordion type="single" collapsible className="w-full">

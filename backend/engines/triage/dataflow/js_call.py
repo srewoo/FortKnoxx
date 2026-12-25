@@ -37,6 +37,16 @@ class CallMixin:
         module = module.removeprefix("node:").replace("fs/promises", "fs")
         return module if export in (None, "default") else f"{module}.{export}"
 
+    def _from_import(self, fn: Any) -> bool:
+        """The callee starts at an ``import`` / ``require``, not at a global anyone may define."""
+        head = unwrap(fn)
+        while head is not None and head.type == "member_expression":
+            head = unwrap(head.child_by_field_name("object"))
+        if head is None or head.type != "identifier":
+            return False
+        binding = self.index.resolve(self.text(head), head)
+        return binding is not None and binding.origin is not None
+
     def arguments(self, node: Any) -> list[Any]:
         args = node.child_by_field_name("arguments")
         if args is None:
@@ -67,8 +77,10 @@ class CallMixin:
         if name in jm.COERCIONS or name.startswith(jm.COERCION_PREFIXES):
             return CLEAN
         values = [self.eval(a) for a in nodes]
+        if name in jm.PARTIAL_SANITIZERS:
+            return CLEAN if mix(values).taint == CLEAN.taint else UNKNOWN
         families = frozenset(f for f, names in jm.SANITIZERS.items() if name in names)
-        if families:
+        if families and (name in jm.LANGUAGE_SANITIZERS or self._from_import(fn)):
             return self._sanitized(values, families)
         spread = any(a.type == "spread_element" for a in nodes)
         if name in jm.PASSTHROUGH_CALLS and not spread:

@@ -11,8 +11,7 @@ import subprocess
 
 from auth.principal import DEFAULT_TENANT, current_tenant
 from services.git_tokens import git_host
-from utils import checkout_remotes
-from utils.scanner_env import scanner_env
+from utils import checkout_links, checkout_remotes, scanner_proc
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +34,8 @@ class CloneError(RuntimeError):
 
 
 def clone_base_dir() -> str:
-    base_dir = os.environ.get("FORTKNOXX_CLONE_DIR", "/tmp/fortknoxx_repos")  # noqa: S108
+    # Absolute: tools start outside the worker's directory, where a relative path leads nowhere.
+    base_dir = os.path.abspath(os.environ.get("FORTKNOXX_CLONE_DIR", "/tmp/fortknoxx_repos"))  # noqa: S108
     os.makedirs(base_dir, mode=0o700, exist_ok=True)
     return base_dir
 
@@ -93,19 +93,23 @@ async def run_git(
     args: list[str], *, cwd: str, url: str = "", token: str | None = None, ref: str | None = None
 ) -> str:
     """Run git off the event loop; raises CloneError with an explanation. Never logs the token."""
-    env = scanner_env(GIT_TERMINAL_PROMPT="0", GIT_LFS_SKIP_SMUDGE="1", LC_ALL="C", **remote_env(url, token))
+    env = {"GIT_TERMINAL_PROMPT": "0", "GIT_LFS_SKIP_SMUDGE": "1", "LC_ALL": "C", **remote_env(url, token)}
     try:
         result = await asyncio.to_thread(
-            subprocess.run,
+            scanner_proc.run,
             ["git", *args],
             cwd=cwd,
-            env=env,
+            checkout=cwd,
+            repo_writable=True,
+            needs_network=args[0] == "fetch",
+            extra_env=env,
             capture_output=True,
             timeout=GIT_TIMEOUT_S,
-            stdin=subprocess.DEVNULL,
         )
     except subprocess.TimeoutExpired as exc:
         raise CloneError("The Git server took too long to send the code") from exc
+    except scanner_proc.ScanProcessesStopped as exc:
+        raise CloneError("The scan was stopped while the code was being downloaded") from exc
     # Not text=True: that turns a lone carriage return into a new line and so shifts line numbers.
     stdout, stderr = (out.decode("utf-8", "replace") for out in (result.stdout, result.stderr))
     if result.returncode != 0:
@@ -138,6 +142,7 @@ async def clone_repository(
         fetch = ["fetch", "-q", "--depth", "1", "--no-tags", "--", repo_url, wanted]
         await run_git(fetch, cwd=path, url=repo_url, token=token, ref=ref)
         await run_git(["checkout", "-q", "--detach", "FETCH_HEAD"], cwd=path)
+        await asyncio.to_thread(checkout_links.strip_links, path)  # before any tool or parser
     except BaseException:
         shutil.rmtree(path, ignore_errors=True)
         raise

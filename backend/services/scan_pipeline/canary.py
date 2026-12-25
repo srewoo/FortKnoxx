@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from engines.feature_tiers import FEATURES, Tier
+from utils.scanner_lifecycle import current_scope
 
 from .spec import ScannerSpec
 
@@ -72,8 +73,12 @@ async def canary_failures(
         cached = _cache.get(spec.name)
         if cached and now - cached[0] < _TTL_S:
             reason = cached[1]
+        elif current_scope().stopped:
+            continue
         else:
             reason = await _probe(spec, api_keys)
+            if current_scope().stopped:
+                continue  # interrupted: it says nothing about the scanner, now or for later scans
             _cache[spec.name] = (now, reason)
         if reason:
             failures[spec.name] = reason

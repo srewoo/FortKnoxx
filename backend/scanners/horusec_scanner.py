@@ -12,7 +12,8 @@ import shutil
 import subprocess
 import tempfile
 
-from utils.scanner_env import scanner_env
+from utils import scanner_proc
+from utils.checkout_view import write_new
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +22,7 @@ _SKIP_DIRS = frozenset({".git", ".horusec", "node_modules", "vendor", "venv", ".
 # Horusec opens all files at once. A few thousand exhaust the threads a process
 # may have, and it dies with "failed to create new OS thread".
 _BATCH_FILES = 800
+_CONFIG_NAME = "horusec-config.json"
 _MAX_FILE_BYTES = 1_000_000  # bundled fonts, generated code; Semgrep has the same limit
 
 
@@ -51,6 +53,8 @@ def _run_batch(repo_path: str, files: list[str]) -> list[dict]:
     with tempfile.TemporaryDirectory(prefix="fkx-horusec-") as work:
         project = os.path.join(work, "project")
         for name in files:
+            if os.path.basename(name).lower() == _CONFIG_NAME:
+                continue  # it can name a log file to write and a server to send the results to
             target = os.path.join(project, name)
             os.makedirs(os.path.dirname(target), exist_ok=True)
             shutil.copyfile(os.path.join(repo_path, name), target)
@@ -67,8 +71,13 @@ def _run_batch(repo_path: str, files: list[str]) -> list[dict]:
             report,
             "--disable-docker",
             "--enable-git-history=false",
+            "--config-file-path",
+            write_new(os.path.join(os.path.realpath(work), _CONFIG_NAME), "{}"),
         ]
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=600, env=scanner_env())
+        result = scanner_proc.run(
+            cmd, capture_output=True, text=True, timeout=600,
+            needs_network=False, checkout=project, repo_writable=True, writable=[work],
+        )  # fmt: skip
         if not os.path.exists(report):
             raise RuntimeError(f"Horusec wrote no report (rc {result.returncode}): {_error_text(result)}")
         with open(report) as handle:
@@ -146,7 +155,7 @@ async def scan(repo_path: str) -> list[dict]:
 def _is_horusec_installed() -> bool:
     """Check if Horusec is installed"""
     try:
-        result = subprocess.run(["horusec", "version"], capture_output=True, text=True, timeout=10, env=scanner_env())
+        result = scanner_proc.run(["horusec", "version"], capture_output=True, text=True, timeout=10, needs_network=False)
         return result.returncode == 0
     except Exception:
         return False

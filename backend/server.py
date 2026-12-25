@@ -18,6 +18,7 @@ import os  # noqa: E402
 from fastapi import FastAPI  # noqa: E402
 from starlette.middleware.cors import CORSMiddleware  # noqa: E402
 
+from api.hardening import add_security_headers, docs_kwargs, install_hardening  # noqa: E402
 from api.lifespan import build_lifespan, create_mongo  # noqa: E402
 from api.router_registry import build_routers  # noqa: E402
 from api.versioning import ApiV1AliasMiddleware  # noqa: E402
@@ -35,6 +36,7 @@ app = FastAPI(
     ),
     version="1.0.0",
     lifespan=build_lifespan(client, db),
+    **docs_kwargs(),
 )
 
 # OpenTelemetry tracing: a no-op unless OTEL_EXPORTER_OTLP_ENDPOINT is set.
@@ -48,6 +50,8 @@ except Exception as _otel_exc:  # noqa: BLE001 - tracing is optional
 public_router, api_router = build_routers()
 app.include_router(public_router)
 app.include_router(api_router)
+
+install_hardening(app)
 
 # /api/v1/* is an alias of /api/* (SIE section 7): one route table, two prefixes.
 app.add_middleware(ApiV1AliasMiddleware)
@@ -74,3 +78,4 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "X-Request-ID", "Idempotency-Key"],
 )
+add_security_headers(app)

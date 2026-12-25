@@ -6,22 +6,36 @@ import ipaddress
 import socket
 from collections.abc import Callable
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urlsplit
 
+from services.target_url import TargetGuardError, canonical_url, origin_of, plain_address
 
-class TargetGuardError(ValueError):
-    """Raised when a target URL or asset fails SSRF or ownership checks."""
-
-
-_ALLOWED_SCHEMES = {"http", "https"}
 _BLOCKED_HOSTNAMES = {"localhost", "metadata.google.internal", "metadata"}
 
 
+_NEVER = "never allowed for live tests; the private-address setting does not change this"
+_PRIVATE = "refused unless the private-address setting is on for this repository"
+
+
+def _refusal(ip_str: str, *, allow_private: bool) -> str | None:
+    """Why ``ip_str`` may not be tested (blocked by the SSRF policy), or None if it may."""
+    addr = ipaddress.ip_address(plain_address(ip_str))
+    never = (
+        ("loopback", addr.is_loopback),
+        ("link-local", addr.is_link_local),
+        ("multicast", addr.is_multicast),
+        ("unspecified", addr.is_unspecified),
+    )
+    for kind, hit in never:
+        if hit:
+            return f"a {kind} address is {_NEVER}"
+    if not allow_private and (addr.is_private or addr.is_reserved):
+        return f"a private or reserved address is {_PRIVATE}"
+    return None
+
+
 def _is_blocked_ip(ip_str: str, *, allow_private: bool) -> bool:
-    addr = ipaddress.ip_address(ip_str)
-    if addr.is_loopback or addr.is_link_local or addr.is_multicast or addr.is_unspecified:
-        return True
-    return not allow_private and (addr.is_private or addr.is_reserved)
+    return _refusal(ip_str, allow_private=allow_private) is not None
 
 
 def validate_target_url(
@@ -30,26 +44,23 @@ def validate_target_url(
     allow_private: bool = False,
     allowed_hosts: set[str] | None = None,
     resolver: Callable[..., list[Any]] | None = None,
+    allow_userinfo: bool = False,
 ) -> str:
-    """Validate that `url` is a safe HTTP(S) target and does not resolve to blocked IPs."""
-    if not url or not isinstance(url, str):
-        raise TargetGuardError("Target URL must be a non-empty string")
+    """Return `url` rebuilt, if it is a safe HTTP(S) target that does not resolve to blocked IPs.
 
-    parsed = urlparse(url.strip())
-    if parsed.scheme.lower() not in _ALLOWED_SCHEMES:
-        raise TargetGuardError(f"Unsupported URL scheme: {parsed.scheme!r}")
-
-    hostname = (parsed.hostname or "").strip().lower()
-    if not hostname:
-        raise TargetGuardError("Target URL is missing a hostname")
+    Only the returned value may be connected to or handed to a scanner.
+    """
+    verified = canonical_url(url, allow_userinfo=allow_userinfo)
+    parsed = urlsplit(verified)
+    hostname = parsed.hostname or ""
 
     if hostname in _BLOCKED_HOSTNAMES and not allow_private:
-        raise TargetGuardError(f"Blocked internal hostname: {hostname}")
+        raise TargetGuardError(f"Blocked internal hostname {hostname}: {_PRIVATE}")
 
     if allowed_hosts is not None and hostname not in {h.lower() for h in allowed_hosts}:
         raise TargetGuardError(f"Target host {hostname!r} is not in the registered allowlist")
 
-    port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
 
     # Check literal IP first so we don't rely solely on DNS.
     try:
@@ -57,13 +68,17 @@ def validate_target_url(
     except ValueError:
         pass
     else:
-        if _is_blocked_ip(hostname, allow_private=allow_private):
-            raise TargetGuardError(f"Target IP {hostname} is blocked by SSRF policy")
-        return url.strip()
+        if why := _refusal(hostname, allow_private=allow_private):
+            raise TargetGuardError(f"Target address {hostname} is blocked: {why}")
+        return verified
 
-    resolve_fn = resolver or socket.getaddrinfo
+    _check_resolved(hostname, port, allow_private, resolver or socket.getaddrinfo)
+    return verified
+
+
+def _check_resolved(hostname: str, port: int, allow_private: bool, resolve: Callable[..., list[Any]]) -> None:
     try:
-        infos = resolve_fn(hostname, port, 0, socket.SOCK_STREAM)
+        infos = resolve(hostname, port, 0, socket.SOCK_STREAM)
     except OSError as exc:
         raise TargetGuardError(f"Failed to resolve target host {hostname!r}: {exc}") from exc
 
@@ -71,14 +86,28 @@ def validate_target_url(
         raise TargetGuardError(f"No DNS records resolved for target host {hostname!r}")
 
     for info in infos:
-        sockaddr = info[4]
-        resolved_ip = sockaddr[0]
-        if _is_blocked_ip(resolved_ip, allow_private=allow_private):
+        resolved_ip = info[4][0]
+        if why := _refusal(resolved_ip, allow_private=allow_private):
             raise TargetGuardError(
-                f"Target host {hostname!r} resolved to blocked IP {resolved_ip}"
+                f"Target host {hostname!r} resolved to blocked address {resolved_ip}: {why}"
             )
 
-    return url.strip()
+
+def _same_address(registered_url: str, target_url: str | None) -> str:
+    """The address to scan: the registered one, or a path on its scheme, host and port."""
+    try:
+        registered = canonical_url(registered_url)
+    except TargetGuardError as exc:
+        raise TargetGuardError(f"The registered address cannot be used, set it again: {exc}") from exc
+    candidate = canonical_url(target_url) if target_url else registered
+    host, wanted = urlsplit(candidate).hostname, urlsplit(registered).hostname
+    if host != wanted:
+        raise TargetGuardError(f"Target host {host!r} does not match registered host {wanted!r}")
+    if origin_of(candidate) != origin_of(registered):
+        raise TargetGuardError(
+            "A scan uses the registered scheme and port; a request may only choose the path"
+        )
+    return candidate
 
 
 async def verify_registered_dast_target(
@@ -86,31 +115,27 @@ async def verify_registered_dast_target(
     repo_id: str,
     target_url: str | None = None,
     *,
-    allow_private: bool = False,
     resolver: Callable[..., list[Any]] | None = None,
 ) -> tuple[dict[str, Any], str]:
-    """Ensure `repo_id` is registered and `target_url` matches its allowlisted host."""
+    """Ensure `repo_id` is registered and `target_url` matches its allowlisted host.
+
+    Only the repository's ``allow_private_dast`` opens private addresses: a flag
+    sent with a scan request would let whoever starts the scan decide that.
+    """
     repo = await db.repositories.find_one({"id": repo_id}, {"_id": 0})
     if not repo:
         raise TargetGuardError(f"Repository {repo_id!r} is not registered")
 
-    registered_url = repo.get("target_url") or repo.get("dast_url") or repo.get("url")
+    # Never the clone URL: without a live target there is nothing that may be scanned.
+    registered_url = repo.get("target_url") or repo.get("dast_url")
     if not registered_url:
-        raise TargetGuardError(f"Repository {repo_id!r} has no registered target_url")
-
-    registered_host = (urlparse(str(registered_url)).hostname or "").lower()
-    candidate = target_url or str(registered_url)
-    candidate_host = (urlparse(candidate).hostname or "").lower()
-
-    if registered_host and candidate_host != registered_host:
         raise TargetGuardError(
-            f"Target host {candidate_host!r} does not match registered host {registered_host!r}"
+            "No live application address is set for this repository. "
+            f"Set one with PUT /api/repositories/{repo_id}/dast-target."
         )
 
+    candidate = _same_address(str(registered_url), target_url)
     verified = validate_target_url(
-        candidate,
-        allow_private=allow_private or bool(repo.get("allow_private_dast")),
-        allowed_hosts={registered_host} if registered_host else None,
-        resolver=resolver,
+        candidate, allow_private=bool(repo.get("allow_private_dast")), resolver=resolver
     )
     return repo, verified

@@ -33,3 +33,12 @@ def complete_finding(raw: dict[str, Any], scanner_name: str = "Unknown") -> dict
         "severity": raw.get("severity") or "medium",
         "detected_by": raw.get("detected_by") or raw.get("scanner") or scanner_name,
     }
+
+
+# Written by the storage layer; never part of what a caller is shown.
+_STORAGE_ONLY = ("_id", "tenant_id")
+
+
+def public_row(row: dict[str, Any]) -> dict[str, Any]:
+    """``row`` without the fields only the database needs."""
+    return {key: value for key, value in row.items() if key not in _STORAGE_ONLY}

@@ -1,9 +1,18 @@
 import { Link } from "react-router-dom";
+import GateVerdict from "@/components/gate/GateVerdict";
+import { gateScan } from "@/components/gate/gateScan";
 import { Button } from "@/components/ui/button";
 import { Activity, Clock, Search } from "lucide-react";
 import { Can } from "@/lib/auth";
 
-export default function RepositoryHeader({ navigate, repository, scanning, startScan }) {
+const startedAt = (scan) => {
+  const date = new Date(scan.started_at ?? scan.created_at ?? "");
+  return Number.isNaN(date.getTime()) ? "date not recorded" : date.toLocaleString();
+};
+
+/** `scans` is the repository's code scans, newest first; undefined while they could not be read. */
+export default function RepositoryHeader({ navigate, repository, scanning, scans, startScan }) {
+  const { scan: latest, newerRunning } = Array.isArray(scans) ? gateScan(scans) : { scan: undefined, newerRunning: false };
   return (
     <div className="flex justify-between items-start">
       <div>
@@ -12,6 +21,18 @@ export default function RepositoryHeader({ navigate, repository, scanning, start
         </Button>
         <h1 className="text-4xl font-bold" data-testid="repo-detail-title">{repository.name}</h1>
         <p className="text-muted-foreground mt-2">{repository.url}</p>
+        {latest !== undefined && (
+          <div className="mt-3" data-testid="repo-gate">
+            <GateVerdict
+              key={`${latest?.id ?? "none"}-${latest?.status ?? ""}`}
+              compact
+              linkToScan
+              newerRunning={newerRunning}
+              scan={latest}
+              scanLabel={latest ? `Release gate of the latest ${newerRunning ? "finished " : ""}code scan, started ${startedAt(latest)}` : undefined}
+            />
+          </div>
+        )}
       </div>
       <div className="flex gap-3">
         <Can permission="scan:start">

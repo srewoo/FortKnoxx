@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import shutil
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
@@ -32,12 +33,25 @@ class ScannerSpec:
     timeout: int | None = DEFAULT_TIMEOUT_S
     available: Callable[[], Any] | None = None
     precondition: Callable[[ScanContext], str | None] | None = None
+    installed: Callable[[], bool] | None = None
 
     def enabled(self, ctx: ScanContext) -> bool:
         return self.flag is None or bool(getattr(ctx.settings, self.flag, False))
 
     def timeout_for(self, ctx: ScanContext) -> int:
         return self.timeout if self.timeout is not None else int(ctx.limits.ai_scanner_timeout)
+
+    async def cannot_run(self) -> tuple[bool, str | None]:
+        """``(installed, why_broken)``. A tool that is there but fails its check is broken, not absent."""
+        try:
+            if await self.is_available():
+                return True, None
+            found = self.installed or (lambda: shutil.which(self.name.replace("_", "-")) is not None)
+            if await asyncio.to_thread(found):
+                return True, f"{self.name} is installed but does not run"
+        except Exception as exc:  # noqa: BLE001 - recorded as the scanner's failure
+            return True, f"Could not check whether {self.name} can run: {exc}"
+        return False, None
 
     async def is_available(self) -> bool:
         if self.available is None:

@@ -1,10 +1,10 @@
-"""The queue of repository and pull-request scans, kept in the ``scans`` collection.
+"""The queue of repository, pull-request and live scans, kept in the ``scans`` collection.
 
 A scan document with a ``job`` is the queue entry, so there is no second record
 that could disagree with it. A worker claims an entry atomically and holds a
 lease that it renews; when the worker dies the lease runs out and the scan is
-started again. Live (DAST) scans are not queued: their login details must not
-be stored.
+started again. A live (DAST) scan is queued only when its request holds no login
+details (``services.live_jobs``): those must not be stored.
 """
 
 from __future__ import annotations
@@ -74,6 +74,7 @@ def checkout_name(scan: dict[str, Any]) -> str:
 
 async def ensure_indexes(db: Any) -> None:
     await db.scans.create_index([("status", 1), ("job.priority", -1), ("started_at", 1)])
+    await db.scan_checkpoints.create_index([("scan_id", 1), ("scanner", 1)])
 
 
 async def claim(db: Any, worker: str) -> dict[str, Any] | None:

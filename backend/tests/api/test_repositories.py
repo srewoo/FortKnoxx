@@ -116,6 +116,17 @@ def test_delete_cascades_scans_and_findings(client, fake_db):
     assert client.get("/api/repositories/repo-1").status_code == 404
 
 
+def test_should_delete_the_stored_request_data_with_the_repository(client, fake_db):
+    names = ("api_request_shapes", "api_request_overrides", "api_request_attempts")
+    _seed_repo(fake_db)
+    for name in names:
+        fake_db[name].insert(*[{"repo_id": "repo-1"}, {"repo_id": "other"}])
+
+    assert client.delete("/api/repositories/repo-1").status_code == 200
+    for name in names:
+        assert [d["repo_id"] for d in fake_db[name]._docs] == ["other"]
+
+
 def test_should_register_dast_target_for_existing_repo(client, fake_db):
     _seed_repo(fake_db)
     resp = client.put(

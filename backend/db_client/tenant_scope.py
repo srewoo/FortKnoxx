@@ -20,7 +20,8 @@ from auth.principal import DEFAULT_TENANT, Principal, current_principal
 # Shared public reference data (CVE feeds): the only collections without a tenant.
 GLOBAL_COLLECTIONS = frozenset({"epss_cache", "kev_cache"})
 # Never reachable through a scoped handle; api/routes/tenants.py uses the raw database.
-SYSTEM_COLLECTIONS = frozenset({"tenants"})
+# notify_lease: which process dispatches notifications (services/notify/lease.py).
+SYSTEM_COLLECTIONS = frozenset({"tenants", "notify_lease"})
 
 # Collections whose documents belong to one repository -> the field naming it.
 REPO_FIELD: dict[str, str] = {
@@ -30,8 +31,11 @@ REPO_FIELD: dict[str, str] = {
     **dict.fromkeys(
         (
             "scans", "vulnerabilities", "pull_request_findings", "sboms", "quality_issues", "compliance_issues", "unified_scans", "scan_jobs",
-            "finding_triage_events", "coverage_routes", "api_code_routes", "api_spec_routes",
+            "finding_triage_events", "hidden_findings", "scan_checkpoints", "coverage_routes", "api_code_routes",
+            "api_spec_routes",
             "api_harvested_routes", "api_imported_routes", "api_identities", "access_matrices",
+            "api_request_shapes", "api_request_overrides", "api_request_attempts",
+            "notify_deliveries", "notify_seen", "ticket_links",
         ),
         "repo_id",
     ),
@@ -49,6 +53,7 @@ TENANT_COLLECTIONS = (
     "autofix_cache",
     "triage_cache",
     "scanner_runs",
+    "notify_destinations",
 )
 
 _FORBIDDEN_STAGES = frozenset({"$lookup", "$graphLookup", "$unionWith", "$out", "$merge", "$currentOp"})

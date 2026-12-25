@@ -84,7 +84,7 @@ def guard_base_url(base_url: str) -> None:
             f"API URL must use https. For an internal address, set {ALLOW_PRIVATE_ENV}=true on the server"
         )
     try:
-        validate_target_url(base_url)
+        validate_target_url(base_url, allow_userinfo=True)
     except TargetGuardError as exc:
         raise EndpointError(
             f"API URL is unreachable or points to a private address. For an internal address, "

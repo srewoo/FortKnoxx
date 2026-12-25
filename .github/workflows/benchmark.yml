@@ -1,0 +1,85 @@
+# Detection quality on every pull request.
+#
+# WHY: the published accuracy figures were only ever produced by hand. This runs
+# the harness's own tests, the custom Semgrep rule fixtures, the SecurityEval
+# soundness gate and the small Go suite against its floor (benchmarks/floors.yaml).
+# The large datasets run nightly (benchmark-nightly.yml).
+
+name: benchmark
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go-suite:
+    name: harness tests, rule fixtures and the Go floor
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      MONGO_URL: mongodb://localhost:27017  # imported by tests; nothing connects
+      DB_NAME: fortknoxx_ci
+      SEMGREP_SEND_METRICS: "off"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "stable"
+
+      - name: Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install "numpy<2"
+          pip install -r backend/requirements-base.txt
+
+      - name: Scanners (the versions the backend image ships)
+        run: |
+          python -m venv "$RUNNER_TEMP/semgrep"
+          "$RUNNER_TEMP/semgrep/bin/pip" install "semgrep==1.160.0"
+          echo "FORTKNOXX_SEMGREP_BIN=$RUNNER_TEMP/semgrep/bin/semgrep" >> "$GITHUB_ENV"
+          backend/docker/install-scanner-binaries.sh "$HOME/bin" gosec
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+
+      - name: SecurityEval (pinned commit)
+        run: benchmarks/datasets/fetch.sh security_eval
+
+      - name: Harness unit tests
+        run: python -m pytest -q -p no:cacheprovider benchmarks/harness
+
+      - name: Harness behaviour, rule fixtures and the soundness gate
+        # A skip here means a tool or dataset is missing, so it fails the job.
+        shell: bash
+        working-directory: backend
+        run: |
+          python -m pytest -q -p no:cacheprovider -rs tests/accuracy \
+            tests/test_custom_semgrep_rules.py tests/test_dataflow_python.py | tee "$RUNNER_TEMP/tests.txt"
+          ! grep -q "^SKIPPED" "$RUNNER_TEMP/tests.txt"
+
+      - name: Go suite
+        run: |
+          python -m benchmarks.harness.runner --datasets go_suite \
+            --scanners fortknoxx,semgrep,gosec --no-latest --output-dir "$RUNNER_TEMP/bench"
+
+      - name: Floors
+        run: python -m benchmarks.harness.floors "$RUNNER_TEMP"/bench/*/*.json
+
+      - name: Upload result files
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-go-suite
+          path: ${{ runner.temp }}/bench
+          if-no-files-found: ignore

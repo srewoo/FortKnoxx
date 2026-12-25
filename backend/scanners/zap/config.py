@@ -8,7 +8,32 @@ behaviour, no I/O.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
+
+# "baseline" only watches; the other three send attacks.
+SCAN_TYPES = ("baseline", "full", "api", "combined")
+_PROFILE_SCAN_TYPES = {"passive": "baseline", "safe": "baseline", "active": "full"}
+_MAX_INSTANCES_ENV = "FORTKNOXX_ZAP_MAX_INSTANCES"
+DEFAULT_MAX_INSTANCES = 5
+
+
+def scan_type_for_profile(profile: str) -> str:
+    """The ZAP mode of a live-scan profile. An unknown one is an error: it must never become an attack."""
+    try:
+        return _PROFILE_SCAN_TYPES[profile]
+    except (KeyError, TypeError):
+        raise ValueError(f"unknown live-scan profile {profile!r}: use passive, safe or active") from None
+
+
+def _max_instances() -> int:
+    """Attacked places reported per alert; 0 means all of them."""
+    raw = os.environ.get(_MAX_INSTANCES_ENV, "").strip()
+    if not raw:
+        return DEFAULT_MAX_INSTANCES
+    if not raw.isdigit():
+        raise ValueError(f"{_MAX_INSTANCES_ENV} must be 0 or a positive number, got {raw!r}")
+    return int(raw)
 
 
 @dataclass
@@ -26,6 +51,9 @@ class SpiderConfig:
     # Scope controls — regexes evaluated against the full URL.
     scope_includes: list[str] = field(default_factory=list)
     scope_excludes: list[str] = field(default_factory=list)
+
+    # Submit no POST forms and click nothing: for targets that may only be read.
+    read_only: bool = False
 
     # AJAX spider (Selenium-driven; used to crawl SPAs).
     enable_ajax_spider: bool = False
@@ -59,9 +87,8 @@ class JwtAuthConfig:
 class OAuthClientCredentialsConfig:
     """OAuth 2.0 client_credentials grant (machine-to-machine).
 
-    The ZAP Automation script will request a token at scan-start and
-    refresh it on 401s. We keep the secret in the in-memory dataclass
-    only — never written into the AF YAML on disk.
+    ZAP cannot run this grant here, so a run given one is reported as
+    unauthenticated. Kept so the request is recognised rather than ignored.
     """
 
     token_endpoint: str
@@ -72,15 +99,19 @@ class OAuthClientCredentialsConfig:
 
 @dataclass
 class AuthConfig:
-    """Wrapper — exactly one of the three may be set."""
+    """The test user ZAP scans as."""
 
     form: FormAuthConfig | None = None
     jwt: JwtAuthConfig | None = None
     oauth_client_credentials: OAuthClientCredentialsConfig | None = None
+    # Further request headers of the same user (API key, custom or non-Bearer Authorization).
+    headers: dict[str, str] = field(default_factory=dict)
+    # What was given but ZAP cannot be handed, in words for the result.
+    unrepresented: list[str] = field(default_factory=list)
 
     @property
     def is_set(self) -> bool:
-        return any((self.form, self.jwt, self.oauth_client_credentials))
+        return any((self.form, self.jwt, self.oauth_client_credentials, self.headers))
 
 
 @dataclass
@@ -115,6 +146,8 @@ class ZapScanConfig:
     session_dir: str | None = None
 
     timeout_seconds: int = 600
+
+    max_instances_per_alert: int = field(default_factory=_max_instances)
 
     # Extra URLs to request before the active scan. SPAs keep their API
     # in JS bundles where ZAP's spiders can't see it; the orchestrator

@@ -34,8 +34,6 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S", "B"]
-"tests/benchmarks.py" = ["F841"]                     # legacy: unused locals are part of the benchmark setup
-"tests/test_unified_scanner.py" = ["E712", "C401"]   # legacy: rewriting belongs to Phase 9
 "tests/test_schemas.py" = ["C408"]                   # `dict(**kwargs)` is the readable form for the test factory
 "server.py" = ["B904"]  # to be fixed during Phase 1 decomposition
 
@@ -80,10 +78,8 @@ addopts = [
     "-ra",
 ]
 markers = [
-    "integration: tests that touch real DB/Kafka/Redis (use testcontainers)",
+    "integration: tests that touch real DB/Kafka (use testcontainers)",
     "slow: tests >5s",
-    "benchmark: performance checks in tests/test_unified_scanner.py",
-    "asyncio: legacy marker on tests/test_unified_scanner.py — Phase 9 will rewrite under pytest-asyncio",
 ]
 
 [tool.coverage.run]

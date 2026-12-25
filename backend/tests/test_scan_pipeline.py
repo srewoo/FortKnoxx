@@ -39,7 +39,7 @@ class FakeDB:
             FakeCollection(),
             FakeCollection(),
         )
-        self.sboms = FakeCollection()
+        self.sboms, self.hidden_findings = FakeCollection(), FakeCollection()
 
     def last_scan_set(self) -> dict:
         merged: dict = {}
@@ -180,6 +180,26 @@ def test_process_scan_results_writes_partial_status_and_cleans_up(tmp_path, monk
     assert not repo.exists()
 
 
+def test_process_scan_results_stores_what_it_left_out(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "app.py").write_text("x = 1\n")
+
+    async def gosec(ctx: ScanContext) -> list:
+        finding = {"title": "weak", "severity": "high", "file_path": "app.py", "line_start": 1}
+        return [dict(finding), dict(finding)]
+
+    monkeypatch.setattr(collect, "ALL_SCANNERS", (ScannerSpec("gosec", None, gosec),))
+    monkeypatch.setattr(collect, "refresh_route_inventory", lambda db, ctx: asyncio.sleep(0))
+    monkeypatch.setattr(runner, "settings_manager", _Settings())
+    monkeypatch.setenv("FORTKNOXX_DATAFLOW_VERIFY", "0")
+    db = FakeDB()
+    asyncio.run(runner.process_scan_results(db, "r1", "s1", str(repo)))
+    stored = [(d["scan_id"], d["stage"]) for d in db.hidden_findings.docs]
+    assert stored == [("s1", "deduplication"), ("s1", "evidence_gate")]  # gosec is a lead to review
+    assert db.last_scan_set()["hidden_total"] == 2
+
+
 def test_process_scan_results_records_failure_and_still_cleans_up(tmp_path, monkeypatch):
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -197,11 +217,3 @@ def test_process_scan_results_records_failure_and_still_cleans_up(tmp_path, monk
 @pytest.mark.parametrize("repo_id", ["", "../etc", "a/b", "a\\b", ".."])
 def test_clone_dir_rejects_unsafe_ids(repo_id):
     assert repo_clone.get_secure_clone_dir(repo_id) is None
-
-
-def test_unified_scan_never_persists_supplied_credentials():
-    from api.routes.unified_scan import SECRET_FIELDS, UnifiedScanRequest
-
-    req = UnifiedScanRequest(auth_token="a", openai_api_key="b", anthropic_api_key="c")
-    stored = req.model_dump(exclude=set(SECRET_FIELDS))
-    assert not SECRET_FIELDS & stored.keys()

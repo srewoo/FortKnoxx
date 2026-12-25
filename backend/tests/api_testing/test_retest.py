@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 
 import httpx
 import pytest
@@ -12,8 +13,9 @@ from engines.api_testing import identity_store
 from engines.api_testing.credential_store import FernetCipher
 from engines.api_testing.identities import Identity, IdentitySession, identity_from_auth_config
 from engines.api_testing.proof import run_proof
+from engines.api_testing.proofs_owner import forged_owner_proof
 from engines.api_testing.proofs_read import cross_user_read_proof
-from engines.api_testing.proofs_write import cross_user_update_proof, forged_owner_proof
+from engines.api_testing.proofs_write import cross_user_update_proof
 from engines.api_testing.retest import (
     RetestError,
     parse_record,
@@ -24,10 +26,21 @@ from engines.api_testing.retest import (
 from services.approvals import build_approval
 from services.retest import retest_after_merge, retest_findings
 from tests.api.memdb import MemDB
-from tests.api_testing.fake_app import FakeApp
+from tests.api_testing.fake_app import USERS, FakeApp
 
 BASE = "https://app.test"
 TOKENS = {"alice": "Bearer tA", "bob": "Bearer tB"}
+
+
+class App(FakeApp):
+    """With a "who am I" address: a retest only trusts a user whose login it can prove."""
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path != "/api/me":
+            return super().__call__(request)
+        self.requests.append(request)
+        user = USERS.get(request.headers.get("Authorization", ""))
+        return httpx.Response(200, json={"id": user}) if user else self._deny(401)
 
 
 @pytest.fixture
@@ -42,7 +55,9 @@ def factory(app: FakeApp):
 
 async def seed_db(cipher, *, environment: str = "staging", repo_id: str = "repo-1") -> MemDB:
     db = MemDB()
-    db.repositories.docs.append({"id": repo_id, "target_url": BASE, "target_environment": environment})
+    proof = {"host": "app.test", "token": "t", "verified_at": datetime.now(UTC).isoformat()}
+    db.repositories.docs.append({"id": repo_id, "target_url": BASE, "target_environment": environment,
+                                 "target_verification": proof})
     for name, header in TOKENS.items():
         await identity_store.create_identity(
             db, repo_id, name=name, role="user", user_id=None, cipher=cipher,
@@ -96,7 +111,7 @@ def get(db: MemDB, fid: str) -> dict:
 
 
 def test_should_close_finding_once_the_app_is_fixed(cipher):
-    app = FakeApp("bola_read")
+    app = App("bola_read")
     db = asyncio.run(seed_db(cipher))
     store(db, asyncio.run(_confirm(app, read_proof)), "f1")
     app.flaws.discard("bola_read")
@@ -110,7 +125,7 @@ def test_should_close_finding_once_the_app_is_fixed(cipher):
 
 
 def test_should_keep_finding_open_while_still_flawed(cipher):
-    app = FakeApp("bola_read")
+    app = App("bola_read")
     db = asyncio.run(seed_db(cipher))
     store(db, asyncio.run(_confirm(app, read_proof)), "f1")
     (res,) = run(db, cipher, app)
@@ -121,7 +136,7 @@ def test_should_keep_finding_open_while_still_flawed(cipher):
 
 
 def test_should_mark_inconclusive_when_baseline_breaks(cipher):
-    app = FakeApp("bola_read")
+    app = App("bola_read")
     db = asyncio.run(seed_db(cipher))
     store(db, asyncio.run(_confirm(app, read_proof)), "f1")
     app.flaws.discard("bola_read")
@@ -133,7 +148,7 @@ def test_should_mark_inconclusive_when_baseline_breaks(cipher):
 
 
 def test_should_close_a_write_finding_after_fix(cipher):
-    app = FakeApp("bola_write")
+    app = App("bola_write")
     db = asyncio.run(seed_db(cipher))
     store(db, asyncio.run(_confirm(app, update_proof)), "f1")
     assert retest_record_from_finding(get(db, "f1")).params["collection_url"] == f"{BASE}/api/Notes"
@@ -144,7 +159,7 @@ def test_should_close_a_write_finding_after_fix(cipher):
 
 
 def test_should_refuse_production_write_retest_without_approval_but_allow_reads(cipher):
-    app = FakeApp("bola_read", "mass_assignment")
+    app = App("bola_read", "mass_assignment")
     db = asyncio.run(seed_db(cipher, environment="production"))
     store(db, asyncio.run(_confirm(app, read_proof)), "read")
     store(db, asyncio.run(_confirm(app, forge_proof)), "write")
@@ -164,7 +179,7 @@ def test_should_refuse_production_write_retest_without_approval_but_allow_reads(
 
 
 def test_should_report_unretestable_and_foreign_findings(cipher):
-    app = FakeApp("bola_read")
+    app = App("bola_read")
     db = asyncio.run(seed_db(cipher))
     finding = asyncio.run(_confirm(app, read_proof))
     store(db, finding, "other", repo_id="repo-2")
@@ -177,7 +192,7 @@ def test_should_report_unretestable_and_foreign_findings(cipher):
 
 
 def test_should_not_retest_when_identity_is_not_stored(cipher):
-    app = FakeApp("bola_read")
+    app = App("bola_read")
     db = asyncio.run(seed_db(cipher))
     store(db, asyncio.run(_confirm(app, read_proof)), "f1")
     db.api_identities.docs[:] = [d for d in db.api_identities.docs if d["name"] != "bob"]
@@ -186,7 +201,7 @@ def test_should_not_retest_when_identity_is_not_stored(cipher):
 
 
 def test_should_pick_only_findings_on_routes_served_by_changed_files(cipher):
-    app = FakeApp("bola_read")
+    app = App("bola_read")
     db = asyncio.run(seed_db(cipher))
     finding = asyncio.run(_confirm(app, read_proof))
     store(db, finding, "notes")
@@ -237,3 +252,16 @@ def test_should_derive_record_from_probe_replay():
     record = retest_record_from_finding(finding)
     assert record.identities == {"owner": "primary", "attacker": "secondary"}
     assert record.params["url"].endswith("/api/Notes/1")
+
+
+def test_should_not_close_a_finding_when_the_attacker_login_is_stale(cipher):
+    app = App("bola_read")
+    db = asyncio.run(seed_db(cipher))
+    store(db, asyncio.run(_confirm(app, read_proof)), "f1")
+    db.api_identities.docs[:] = [d for d in db.api_identities.docs if d["name"] != "bob"]
+    asyncio.run(identity_store.create_identity(
+        db, "repo-1", name="bob", role="user", user_id=None, cipher=cipher,
+        recipe={"kind": "static_header", "header_name": "Authorization", "value": "Bearer expired"}))
+    (res,) = run(db, cipher, app)
+    assert res["outcome"] == "retest_inconclusive" and "bob" in res["reason"]
+    assert get(db, "f1")["triage_status"] == "open"

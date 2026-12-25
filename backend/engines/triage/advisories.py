@@ -12,6 +12,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from .go_version import build_evidence
+from .hidden import record_merge
 
 SEVERITY_ORDER = ("info", "low", "medium", "high", "critical")
 _ID = re.compile(r"\b(CVE-\d{4}-\d{4,}|GHSA(?:-[0-9a-z]{4}){3}|(?:GO|PYSEC|RUSTSEC)-\d{4}-\d+)\b", re.I)
@@ -114,7 +115,18 @@ def _merge(group: list[dict[str, Any]]) -> dict[str, Any]:
     return merged
 
 
-def merge_dependencies(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _merge_and_record(group: list[dict[str, Any]], dropped: list[dict] | None) -> dict[str, Any]:
+    merged = _merge(group)
+    base = max(group, key=lambda f: len(str(f.get("description") or "")))  # the one _merge built on
+    for other in group:
+        if other is not base:
+            record_merge(merged, other, dropped)
+    return merged
+
+
+def merge_dependencies(
+    findings: list[dict[str, Any]], dropped: list[dict] | None = None
+) -> list[dict[str, Any]]:
     """Merge reports of one vulnerability in one package. Other findings pass through in order."""
     others, groups = [], []  # type: list[dict[str, Any]], list[dict[str, Any]]
     for finding in findings:
@@ -134,10 +146,12 @@ def merge_dependencies(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
             else:
                 rest.append(group)
         groups = [*rest, new]
-    return others + [_merge(g["items"]) for g in groups]
+    return others + [_merge_and_record(g["items"], dropped) for g in groups]
 
 
-def fold_go_stdlib(findings: list[dict[str, Any]], repo_path: str | None = None) -> list[dict[str, Any]]:
+def fold_go_stdlib(
+    findings: list[dict[str, Any]], repo_path: str | None = None, dropped: list[dict] | None = None
+) -> list[dict[str, Any]]:
     """Turn all Go standard-library advisories into one "check your Go version" finding.
 
     Scanners read the version from the ``go`` line of go.mod. That is the oldest
@@ -170,4 +184,6 @@ def fold_go_stdlib(findings: list[dict[str, Any]], repo_path: str | None = None)
     }
     if not is_built:
         folded["review_hint"] = why
+    for other in std[1:]:
+        record_merge(folded, other, dropped)
     return [f for f in findings if not any(f is s for s in std)] + [folded]

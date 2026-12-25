@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
-from utils.scanner_env import scanner_env
+from utils import scanner_proc
 
 logger = logging.getLogger(__name__)
 
@@ -95,13 +95,16 @@ class TierDecision:
 def _git_diff_lines(repo_path: str, base_ref: str = "HEAD~1") -> int:
     """Return the number of changed lines vs ``base_ref``. -1 if git fails."""
     try:
-        out = subprocess.check_output(
+        out = scanner_proc.run(
             ["git", "-C", repo_path, "diff", "--shortstat", base_ref],
+            stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
+            check=True,
             timeout=10,
-            env=scanner_env(),
-        )
+            needs_network=False,
+            checkout=repo_path,
+        ).stdout
     except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
         return -1
 

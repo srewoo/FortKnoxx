@@ -98,7 +98,7 @@ def own_update_tests(
             res, path = own[0]
             url = urljoin(base, path.lstrip("/"))
             tests.append(_test(write, url, template, sessions[OWNER], res.ids or (res.rid,)))
-    return tests[:MAX_ROUTES]
+    return engine.capped("tests on a user's own record", tests, MAX_ROUTES)
 
 
 class _Object:

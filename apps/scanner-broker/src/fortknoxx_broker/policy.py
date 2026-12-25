@@ -22,6 +22,15 @@ class PolicyError(ValueError):
     """The request asked for something the policy does not allow."""
 
 
+# A scanner container reaches the target over the Docker network it is attached
+# to. ``host`` shares the host's stack (the host's loopback and every LAN route
+# included) and is never allowed. ``bridge`` is Docker's shared default network:
+# it routes anywhere, so a scanner that follows a redirect or a spec pointing off
+# the target leaves the engagement unnoticed. A deployment is expected to attach
+# scanners to a user-defined network whose only route out reaches the targets.
+UNCONFINED_NETWORKS = frozenset({"bridge", "host", "default", ""})
+
+
 @dataclass(frozen=True)
 class Profile:
     name: str
@@ -113,10 +122,20 @@ def build_run_argv(
     mount: list[str],
     args: list[str],
     require_digest: bool,
+    require_confined_network: bool = True,
 ) -> list[str]:
     """Every container gets the same sandbox. There is no way to ask for less."""
     if require_digest and not profile.pinned:
         raise PolicyError(f"profile {profile.name!r} image is not pinned to a digest")
+    network = (profile.network or "").strip().lower()
+    if network == "host":
+        raise PolicyError("--network=host is never allowed for a scanner container")
+    if require_confined_network and network in UNCONFINED_NETWORKS:
+        raise PolicyError(
+            f"profile {profile.name!r} would run on the unconfined network {profile.network!r}: "
+            "attach scanners to a user-defined network that only reaches the targets "
+            "(BROKER_ZAP_NETWORK), or set BROKER_REQUIRE_CONFINED_NETWORK=0 to accept the risk"
+        )
     argv = [
         "docker", "run", "--rm",
         "--name", container_name(profile, job_id),

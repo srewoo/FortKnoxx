@@ -81,13 +81,13 @@ class ProjectIndex:
             node, owner = stack.pop()
             if node.type in {"class_declaration", "enum_declaration", "record_declaration"}:
                 name_node = node.child_by_field_name("name")
-                name = parsed.src[name_node.start_byte:name_node.end_byte].decode("utf-8", "replace")
+                name = parsed.src[name_node.start_byte : name_node.end_byte].decode("utf-8", "replace")
                 if name in self._classes and self._classes[name].file.path != parsed.path:
                     self._ambiguous.add(name)  # same simple name in two files: don't guess
                 owner = self._classes.setdefault(name, _ClassInfo(parsed))
             elif node.type in {"method_declaration", "constructor_declaration"} and owner is not None:
                 name_node = node.child_by_field_name("name")
-                mname = parsed.src[name_node.start_byte:name_node.end_byte].decode("utf-8", "replace")
+                mname = parsed.src[name_node.start_byte : name_node.end_byte].decode("utf-8", "replace")
                 owner.methods.setdefault(mname, []).append(node)
                 self._method_names.add(mname)
                 self._index_calls(node, parsed)
@@ -122,6 +122,23 @@ class ProjectIndex:
 
         return self.context_for(self._classes[cls].file.path)[JavaFlow._CTX_FIELDS.index("mutable_fields")]
 
+    def fixed_fields(self, cls: str) -> set[str]:
+        """``static final`` values and enum constants in the file of ``cls``."""
+        if not self.has_class(cls):
+            return set()
+        from .java_flow import JavaFlow
+
+        return self.context_for(self._classes[cls].file.path)[JavaFlow._CTX_FIELDS.index("fixed_fields")]
+
+    def declared_types(self, cls: str, name: str) -> set[str]:
+        """Declared types of ``name`` anywhere in the file of ``cls``."""
+        if not self.has_class(cls):
+            return set()
+        from .java_flow import JavaFlow
+
+        context = self.context_for(self._classes[cls].file.path)
+        return context[JavaFlow._CTX_FIELDS.index("types")].get(name, set())
+
     def context_for(self, path: str) -> tuple:
         """Per-file analysis context (methods, classes, constant fields), cached."""
         if path not in self._contexts:
@@ -134,7 +151,7 @@ class ProjectIndex:
 
     def _index_calls(self, method: Any, parsed: ParsedFile) -> None:
         def text(node: Any) -> str:
-            return parsed.src[node.start_byte:node.end_byte].decode("utf-8", "replace")
+            return parsed.src[node.start_byte : node.end_byte].decode("utf-8", "replace")
 
         stack = list(method.named_children)
         while stack:
@@ -145,14 +162,21 @@ class ProjectIndex:
                     qual = ("self", parsed.path)
                 elif obj.type == "object_creation_expression":
                     qual = ("class", text(obj.child_by_field_name("type")).split("<")[0].split(".")[-1])
-                elif obj.type in {"identifier", "field_access", "scoped_identifier"} and text(obj).split(".")[-1][:1].isupper():
+                elif (
+                    obj.type in {"identifier", "field_access", "scoped_identifier"}
+                    and text(obj).split(".")[-1][:1].isupper()
+                ):
                     qual = ("class", text(obj).split(".")[-1])
                 else:
                     qual = ("var", "")
-                self._callers.setdefault(text(n.child_by_field_name("name")), []).append((method, parsed.path, *qual))
+                self._callers.setdefault(text(n.child_by_field_name("name")), []).append(
+                    (method, parsed.path, *qual)
+                )
             stack.extend(n.named_children)
 
-    def callers_of(self, name: str, path: str, cls: str | None, *, max_untyped: int = 25) -> tuple[list[tuple[Any, str]], bool]:
+    def callers_of(
+        self, name: str, path: str, cls: str | None, *, max_untyped: int = 25
+    ) -> tuple[list[tuple[Any, str]], bool]:
         """Callers that can reach ``cls.name`` defined in ``path``.
 
         Returns ``(callers, open_world)``; ``open_world`` is True when untyped
@@ -171,16 +195,22 @@ class ProjectIndex:
 
     def class_of(self, path: str, method: Any) -> str | None:
         node = method.parent
-        while node is not None and node.type not in {"class_declaration", "enum_declaration", "record_declaration"}:
+        while node is not None and node.type not in {
+            "class_declaration",
+            "enum_declaration",
+            "record_declaration",
+        }:
             node = node.parent
         if node is None:
             return None
         name = node.child_by_field_name("name")
         src = self._by_path[path].src
-        return src[name.start_byte:name.end_byte].decode("utf-8", "replace")
+        return src[name.start_byte : name.end_byte].decode("utf-8", "replace")
 
     def all_methods(self) -> list[tuple[Any, str]]:
-        return [(m, info.file.path) for info in self._classes.values() for ms in info.methods.values() for m in ms]
+        return [
+            (m, info.file.path) for info in self._classes.values() for ms in info.methods.values() for m in ms
+        ]
 
     def has_file(self, path: str) -> bool:
         return path in self._by_path

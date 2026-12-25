@@ -16,6 +16,8 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from scanners.problems import scan_problem
+
 from . import java_model as m
 from .java_flow import JavaFlow
 from .project import ProjectIndex
@@ -24,9 +26,13 @@ from .values import Taint, Val
 logger = logging.getLogger(__name__)
 
 _NAMES = {
-    "injection.sql": "SQL injection", "injection.command": "OS command injection",
-    "injection.ldap": "LDAP injection", "injection.xpath": "XPath injection",
-    "path_traversal": "Path traversal", "open_redirect": "Open redirect", "xss": "Cross-site scripting",
+    "injection.sql": "SQL injection",
+    "injection.command": "OS command injection",
+    "injection.ldap": "LDAP injection",
+    "injection.xpath": "XPath injection",
+    "path_traversal": "Path traversal",
+    "open_redirect": "Open redirect",
+    "xss": "Cross-site scripting",
 }
 
 
@@ -76,23 +82,26 @@ class JavaDetector(JavaFlow):
             return
         line, end = node.start_point[0] + 1, node.end_point[0] + 1
         key = (self.path, line, family)
-        self.findings.setdefault(key, {
-            "file_path": self.path,
-            "line_start": line,
-            "line_end": end,
-            "cwe": cwe,
-            "cwe_family": family,
-            "severity": "high",
-            "confidence": "high",
-            "category": f"fortknoxx-dataflow-{family}",
-            "title": f"{_NAMES.get(family, family)}: remote input reaches {name}()",
-            "description": (
-                f"Interprocedural dataflow: attacker-controlled data reaches {name}() "
-                "unsanitized (possibly via calls across methods/files)."
-            ),
-            "detected_by": "FortKnoxx Dataflow",
-            "dataflow": {"status": "confirmed", "engine": "fortknoxx-dataflow-java/1"},
-        })
+        self.findings.setdefault(
+            key,
+            {
+                "file_path": self.path,
+                "line_start": line,
+                "line_end": end,
+                "cwe": cwe,
+                "cwe_family": family,
+                "severity": "high",
+                "confidence": "high",
+                "category": f"fortknoxx-dataflow-{family}",
+                "title": f"{_NAMES.get(family, family)}: remote input reaches {name}()",
+                "description": (
+                    f"Interprocedural dataflow: attacker-controlled data reaches {name}() "
+                    "unsanitized (possibly via calls across methods/files)."
+                ),
+                "detected_by": "FortKnoxx Dataflow",
+                "dataflow": {"status": "confirmed", "engine": "fortknoxx-dataflow-java/1"},
+            },
+        )
 
 
 def _called_names(project: ProjectIndex) -> set[str]:
@@ -103,7 +112,7 @@ def _called_names(project: ProjectIndex) -> set[str]:
             n = stack.pop()
             if n.type == "method_invocation":
                 nm = n.child_by_field_name("name")
-                names.add(f.src[nm.start_byte:nm.end_byte].decode("utf-8", "replace"))
+                names.add(f.src[nm.start_byte : nm.end_byte].decode("utf-8", "replace"))
             stack.extend(n.named_children)
     return names
 
@@ -115,11 +124,24 @@ def _is_entry(det: JavaDetector, method: Any, called: set[str]) -> bool:
     return name not in called or any(t in params for t in m.REQUEST_TYPES)
 
 
+def _report_unchecked(unchecked: list[str], total: int) -> None:
+    """A file that crashed the detector was not checked, so the scan must not look clean."""
+    if not unchecked:
+        return
+    what = (
+        "Java dataflow detector failed on every one of"
+        if len(unchecked) == total
+        else f"Java dataflow detector could not check {len(unchecked)} of"
+    )
+    scan_problem("%s %d file(s), e.g. %s", what, total, min(unchecked))
+
+
 def scan_java(root: str | Path, files: list[Path] | None = None) -> list[dict[str, Any]]:
     """Detect interprocedural taint flows in all Java files under ``root``."""
     project = ProjectIndex.build(Path(root), files)
     called = _called_names(project)
     findings: dict[tuple, dict] = {}
+    unchecked: list[str] = []
     for parsed in project.files:
         try:
             det = JavaDetector(parsed, project, findings)
@@ -128,8 +150,11 @@ def scan_java(root: str | Path, files: list[Path] | None = None) -> list[dict[st
                     if _is_entry(det, method, called):
                         det.run_method(method)
         except RecursionError:
+            unchecked.append(parsed.path)
             logger.warning("dataflow detector: recursion limit in %s", parsed.path)
         except Exception:  # noqa: BLE001 - one bad file must not stop the scan
+            unchecked.append(parsed.path)
             logger.exception("dataflow detector failed on %s", parsed.path)
+    _report_unchecked(unchecked, len(project.files))
     logger.info("dataflow detector: %d files, %d findings", len(project.files), len(findings))
     return list(findings.values())

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .ground_truth import DATASET_SPECS
 from .metrics import compute_metrics, overall, render_summary
-from .runner import attach_case_ids
+from .measure import split_by_case
 
 
 def _gt(case_id, cwe, vuln=True):
@@ -70,8 +70,9 @@ def test_should_map_security_eval_paths_to_dataset_ids(tmp_path: Path):
     f.parent.mkdir()
     f.write_text("x = 1\n")
     preds = [{"file": str(f), "scanner": "s1", "cwe": "CWE-20"}, {"file": str(tmp_path / "other.py"), "scanner": "s1"}]
-    mapped = attach_case_ids(preds, tmp_path, "security_eval", {"CWE-020_author_1.py"})
+    mapped, rest = split_by_case(preds, tmp_path, "security_eval", {"CWE-020_author_1.py"})
     assert [p["case_id"] for p in mapped] == ["CWE-020_author_1.py"]
+    assert [p["file"] for p in rest] == [str(tmp_path / "other.py")]
 
 
 def test_should_map_owasp_paths_by_stem():

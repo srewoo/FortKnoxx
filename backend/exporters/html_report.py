@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 from typing import Any
 
+from services.scan_state import ignore_file_notes
 from services.wstg import map_finding_to_wstg
 
 
@@ -76,6 +77,7 @@ def render_html_report(
             f'</div></td></tr>'
         )
 
+    notes_block = "".join(f"<p>{html.escape(note)}</p>" for note in ignore_file_notes(scan))
     rows_block = "\n".join(rows_html) if rows_html else '<tr><td colspan="7">No findings.</td></tr>'
     return f"""<!doctype html>
 <html lang="en">
@@ -106,6 +108,7 @@ def render_html_report(
 <body>
   <h1>FortKnoxx Security Report</h1>
   <p>Scan: <code>{scan_id}</code> | Repo: <code>{repo_id}</code> | Status: <strong>{status}</strong> | Completeness: <strong>{completeness}</strong> | WSTG Coverage: <strong>{wstg_pct}%</strong></p>
+  {notes_block}
   <div class="cards">
     <div class="card" onclick="setSeverity('critical')">Critical: <strong>{counts['critical']}</strong></div>
     <div class="card" onclick="setSeverity('high')">High: <strong>{counts['high']}</strong></div>

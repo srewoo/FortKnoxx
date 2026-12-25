@@ -16,6 +16,7 @@ from services.audit_writer import record_audit
 from services.pull_requests import settings as checks
 from services.pull_requests.enqueue import enqueue_pull_request
 from services.pull_requests.events import PullRequestEvent, is_genuine, read_event
+from services.pull_requests.manual import WEBHOOK
 from services.scan_jobs import system_principal
 from services.scan_pipeline.repo_clone import CloneError
 from services.stored_secrets import CredentialStoreUnavailable, UnreadableSecretError
@@ -83,6 +84,7 @@ async def _start(db: Any, repo: dict[str, Any], event: Any) -> dict[str, Any]:
             head_ref=event.head_ref,
             head_sha=event.head_sha,
             number=event.number,
+            source=WEBHOOK,
         )
         return {"scan_id": scan_id, "result": "queued" if is_new else "already scanned"}
     if not repo[checks.FIELD].get("scan_on_push") or event.branch != repo.get("branch"):

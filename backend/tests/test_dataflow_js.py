@@ -25,6 +25,10 @@ def run(src: str, family: str, tag: str = "// SINK", path: str = "a.js", **kw) -
     return verify_js(src.encode(), line, family, path=path, **kw).status
 
 
+# ``path.basename("..")`` is "..", so neither safe variant is proven harmless.
+EXPECTED_UNKNOWN = {"path_readfile": "unknown", "path_join_stream": "unknown"}
+
+
 @pytest.mark.parametrize(("name", "family", "vuln", "safe"), CASES, ids=IDS)
 def test_should_confirm_vulnerable_variant(name: str, family: str, vuln: str, safe: str) -> None:
     assert run(build(vuln), family) == "confirmed"
@@ -32,7 +36,7 @@ def test_should_confirm_vulnerable_variant(name: str, family: str, vuln: str, sa
 
 @pytest.mark.parametrize(("name", "family", "vuln", "safe"), CASES, ids=IDS)
 def test_should_refute_safe_variant(name: str, family: str, vuln: str, safe: str) -> None:
-    assert run(build(safe), family) == "refuted"
+    assert run(build(safe), family) == EXPECTED_UNKNOWN.get(name, "refuted")
 
 
 @pytest.mark.parametrize("name", sorted(FAIL_OPEN))

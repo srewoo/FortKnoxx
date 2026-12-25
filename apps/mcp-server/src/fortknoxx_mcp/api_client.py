@@ -17,6 +17,20 @@ from .config import Settings
 
 logger = logging.getLogger(__name__)
 
+_AUTOFIX_TIMEOUT_S = 600.0
+
+
+def _raise_with_reason(response: httpx.Response) -> None:
+    """Like ``raise_for_status``, but keeps the reason the API gave: the agent can act on it."""
+    if not response.is_error:
+        return
+    try:
+        detail = response.json().get("detail")
+    except (ValueError, AttributeError):
+        detail = None
+    message = f"HTTP {response.status_code}: {str(detail or response.reason_phrase)[:500]}"
+    raise httpx.HTTPStatusError(message, request=response.request, response=response)
+
 
 class ApiClient:
     def __init__(self, settings: Settings) -> None:
@@ -50,11 +64,15 @@ class ApiClient:
             )
         client = self._ensure_client()
         resp = await client.get(path, params=params or None)
-        resp.raise_for_status()
+        _raise_with_reason(resp)
         return resp.json()
 
     async def _post(
-        self, path: str, json: dict[str, Any] | None = None, params: dict[str, Any] | None = None
+        self,
+        path: str,
+        json: dict[str, Any] | None = None,
+        params: dict[str, Any] | None = None,
+        timeout_s: float | None = None,
     ) -> Any:
         if not self._settings.pat:
             raise RuntimeError(
@@ -62,8 +80,9 @@ class ApiClient:
                 "in the IDE secret store before invoking FortKnoxx tools."
             )
         client = self._ensure_client()
-        resp = await client.post(path, json=json or {}, params=params or None)
-        resp.raise_for_status()
+        timeout = timeout_s or httpx.USE_CLIENT_DEFAULT
+        resp = await client.post(path, json=json or {}, params=params or None, timeout=timeout)
+        _raise_with_reason(resp)
         return resp.json()
 
     # ---- Public surface used by the tool layer ---------------------- #
@@ -113,18 +132,14 @@ class ApiClient:
     async def request_autofix(
         self,
         vulnerability_id: str,
-        repo_path: str | None = None,
         provider: str | None = None,
         model: str | None = None,
     ) -> dict[str, Any]:
         return await self._post(
             "/api/autofix",
-            json={
-                "vulnerability_id": vulnerability_id,
-                "repo_path": repo_path,
-                "provider": provider,
-                "model": model,
-            },
+            json={"vulnerability_id": vulnerability_id, "provider": provider, "model": model},
+            # It clones, asks a model and scans the file before and after the patch.
+            timeout_s=max(self._settings.request_timeout_s, _AUTOFIX_TIMEOUT_S),
         )
 
     async def trigger_diff_scan(
@@ -132,16 +147,10 @@ class ApiClient:
         repo_id: str,
         branch: str | None = None,
         commit_sha: str | None = None,
-        changed_files: list[str] | None = None,
     ) -> dict[str, Any]:
-        return await self._post(
-            f"/api/scans/{repo_id}/diff",
-            json={
-                "branch": branch,
-                "commit_sha": commit_sha,
-                "changed_files": changed_files or [],
-            },
-        )
+        # The API works out the changed files from Git itself and refuses unknown fields.
+        body = {"branch": branch, "commit_sha": commit_sha}
+        return await self._post(f"/api/scans/{repo_id}/diff", json={k: v for k, v in body.items() if v})
 
     async def trigger_api_scan(
         self,

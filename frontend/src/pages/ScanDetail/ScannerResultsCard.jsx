@@ -3,8 +3,10 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatScannerName } from "@/lib/format";
 import { Shield } from "lucide-react";
+import useNotRun from "./useNotRun";
 
 export default function ScannerResultsCard({ filterScanner, scan, setFilterScanner }) {
+  const notRun = useNotRun(scan?.id);
   return (
     <>
       {scan?.scan_results && Object.keys(scan.scan_results).length > 0 && (
@@ -14,16 +16,17 @@ export default function ScannerResultsCard({ filterScanner, scan, setFilterScann
               <Shield className="h-5 w-5" />
               Scanner Results
             </CardTitle>
-            <CardDescription>Issues found by each security scanner</CardDescription>
+            <CardDescription>Issues found by each scanner. A scanner that did not run is marked: it is not a zero.</CardDescription>
           </CardHeader>
           <CardContent>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
               {Object.entries(scan.scan_results).map(([scanner, count]) => {
                 const isSelected = filterScanner.includes(scanner);
+                const missing = notRun[scanner.toLowerCase()];
                 return (
                   <div
                     key={scanner}
-                    className={`flex items-center justify-between p-3 border-2 rounded-lg transition-all ${count > 0 ? 'cursor-pointer hover:border-primary hover:shadow-md' : 'opacity-50'
+                    className={`flex items-center justify-between p-3 border rounded-lg transition-colors ${count > 0 ? 'cursor-pointer hover:border-primary' : 'text-muted-foreground'
                       } ${isSelected ? 'border-primary bg-primary/10' : ''}`}
                     onClick={() => {
                       if (count > 0) {
@@ -36,7 +39,11 @@ export default function ScannerResultsCard({ filterScanner, scan, setFilterScann
                     }}
                   >
                     <div className="font-medium">{formatScannerName(scanner)}</div>
-                    <Badge variant={count > 0 ? "default" : "secondary"}>{count}</Badge>
+                    {missing && count === 0 ? (
+                      <Badge variant="outline" title={missing.reason} data-testid={`not-run-${scanner}`}>{missing.label}</Badge>
+                    ) : (
+                      <Badge variant={count > 0 ? "default" : "secondary"}>{count}</Badge>
+                    )}
                   </div>
                 );
               })}

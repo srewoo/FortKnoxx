@@ -103,14 +103,24 @@ rules:
     expires_at: 2026-07-12         # ISO date; expired rules emit a warning
 
   - cwe_family: xss
-    path_glob: "**/test/**"
+    path_glob: "src/legacy/**"
     justification: "XSS in tests is intentional fuzz input."
     expires_at: 2026-12-31
 ```
 
 Rules match either by exact fingerprint *or* by `(cwe_family + path_glob)`.
-Expired rules are not enforced but are reported in `triage.expired_rules`
-so CI can fail loudly.
+Every rule needs a reason (`justification` or `reason`). A `cwe_family` rule
+also needs an `expires_at` at most 365 days ahead and a `path_glob` that does
+not match every file. A rule that breaks this hides nothing and is named in the
+scan's status reasons. Expired rules are not enforced but are reported in
+`triage.expired_rules`.
+
+A pull request scan reads this file from the target branch, so a new or changed
+rule counts once it is merged. A link is never followed.
+
+Comments such as `nosec` or `nosemgrep` are honoured by repository scans (the
+finding is listed as suppressed, stage `inline_comment`). A pull request scan
+does not honour a comment the pull request adds.
 
 ## Tests
 

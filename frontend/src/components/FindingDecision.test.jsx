@@ -81,4 +81,60 @@ describe("FindingDecision", () => {
     await open({}, []);
     expect(container.textContent).toBe("");
   });
+
+  const pending = { id: "dis_1", state: "pending", status: "false_positive", previous_status: "open", reason: "The input is a constant" };
+
+  it("should say a dismissal is waiting, never that the finding is dismissed", async () => {
+    await open({ triage_status: "false_positive", dismissal: pending });
+    expect(container.textContent).toContain("Waiting for a second person. Still counts in the release gate.");
+    expect(container.textContent).toContain("The input is a constant");
+    expect(container.textContent).not.toContain("Marked as not an issue");
+    expect(button("Undo")).toBeUndefined();
+  });
+
+  it("should withdraw a waiting dismissal by reopening the finding", async () => {
+    await open({ triage_status: "false_positive", dismissal: pending });
+    await click("Withdraw");
+    expect(sent).toEqual([["/findings/f1", { status: "open" }]]);
+    expect(decided).toBe(1);
+  });
+
+  it("should show the server's refusal as it is", async () => {
+    global.mockPatch = () => Promise.reject({ response: { data: { detail: "A dismissal is waiting for review" } } });
+    await open({ triage_status: "false_positive", dismissal: pending });
+    await click("Withdraw");
+    expect(container.querySelector('[role="alert"]').textContent).toBe("A dismissal is waiting for review");
+  });
+
+  it("should say why a dismissal was rejected and offer the normal choices again", async () => {
+    await open({ triage_status: "open", dismissal: { ...pending, state: "rejected", decision_reason: "The input comes from the request" } });
+    expect(container.textContent).toContain("Dismissal rejected: The input comes from the request");
+    expect(button("Confirm issue")).toBeDefined();
+    expect(button("Not an issue")).toBeDefined();
+  });
+
+  it("should treat an approved dismissal as dismissed", async () => {
+    await open({ triage_status: "false_positive", dismissal: { ...pending, state: "approved" } });
+    expect(container.textContent).toContain("Marked as not an issue.");
+  });
+
+  it("should tell people who cannot dismiss blocking findings that a second person may be needed", async () => {
+    await open();
+    expect(container.textContent).toContain("a second person may have to approve");
+    await act(async () => root.unmount());
+    await open({}, ["vuln:update", "vuln:dismiss_blocking"]);
+    expect(container.textContent).not.toContain("second person");
+  });
+
+  it("should leave room for the review controls of a waiting dismissal", async () => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => root.render(
+      <AuthContext.Provider value={{ permissions: ["vuln:update"] }}>
+        <FindingDecision finding={{ id: "f1", dismissal: pending }} reviewActions={(f) => <span>review {f.dismissal.id}</span>} />
+      </AuthContext.Provider>
+    ));
+    expect(container.textContent).toContain("review dis_1");
+  });
 });

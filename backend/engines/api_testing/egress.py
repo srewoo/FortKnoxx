@@ -20,7 +20,9 @@ Decides, per outgoing request, whether it may leave and where it connects:
   each waiting for a timeout; one is let through every ``recheck_s`` seconds
   to see whether it is back. ``lost`` stays set, so the scan is reported as
   incomplete, not clean. A slow or reset answer is not a lost target.
-* **Kill switch** — ``stop()`` blocks every further request of the scan.
+* **Kill switch** — ``stop()`` blocks every further request of the scan,
+  except those sent inside ``cleanup_window``: deleting and restoring what the
+  scan itself changed. Every other rule still applies to them.
 
 Every allow/block decision is logged as one JSON line.
 """
@@ -34,10 +36,13 @@ import logging
 import socket
 import time
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
+from engines.api_testing.login_state import cleanup_allowed
 from services.target_guard import _is_blocked_ip
 
 logger = logging.getLogger("fortknoxx.egress")
@@ -49,6 +54,20 @@ METADATA_IPS = {"169.254.169.254", "fd00:ec2::254", "100.100.100.200"}
 
 class EgressBlocked(RuntimeError):
     """The egress policy refused a request; nothing was sent."""
+
+
+_cleaning: ContextVar[bool] = ContextVar("fortknoxx_cleaning", default=False)
+
+
+@contextmanager
+def cleanup_window() -> Iterator[None]:
+    """For requests that undo what the scan did: a stopped scan must still be able to send them."""
+    token = _cleaning.set(True)
+    try:
+        with cleanup_allowed():  # and a doubtful session may sign in again for it
+            yield
+    finally:
+        _cleaning.reset(token)
 
 
 def system_resolver(host: str, port: int) -> list[str]:
@@ -142,7 +161,7 @@ class EgressPolicy:
     def resolve_pinned(self, host: str, port: int) -> str:
         """Address to connect to for ``host``; raises ``EgressBlocked``."""
         host = host.lower().rstrip(".")
-        if self.stopped:
+        if self.stopped and not _cleaning.get():
             raise self._block(host, "scan stopped")
         if host not in self.allowed_hosts:
             raise self._block(host, "host not in scan allowlist")

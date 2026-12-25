@@ -72,7 +72,7 @@ def test_legacy_dedup_keeps_distinct_rules_sharing_a_cwe():
     a = _create_fingerprint({**base, "category": "express-cookie-session-no-secure"})
     b = _create_fingerprint({**base, "category": "express-cookie-session-default-name"})
     c = _create_fingerprint({**base, "line_start": 79, "category": "express-cookie-session-no-secure"})
-    assert a != b and a == c
+    assert a != b and a != c  # the next line is another place
 
 
 def test_should_keep_dast_findings_located_by_url_and_hold_back_info_alerts():

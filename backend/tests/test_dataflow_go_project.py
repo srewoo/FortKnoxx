@@ -111,7 +111,7 @@ SAFE = {
     "constant_map_helper": (f"db.Query(pick({Q}))", SQL),
     "literal_table": (f'db.Query("SELECT " + columns[{Q}])', SQL),
     "helper_returns_constant": (f"a, _ := fixed({Q}); db.Query(a)", SQL),
-    "in_module_package": (f"os.Open(util.Clean({Q}))", PATH),
+    "in_module_package": (f"os.ReadFile(util.Clean({Q}))", PATH),
 }
 
 

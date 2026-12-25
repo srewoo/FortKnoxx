@@ -1,7 +1,7 @@
-.PHONY: up down logs build rebuild ps shell-backend shell-frontend benchmark clean broker-token
+.PHONY: up down logs build rebuild ps shell-backend shell-frontend benchmark benchmark-fetch benchmark-go benchmark-floors benchmark-test clean broker-token
 
 up:
-	docker compose up -d
+	docker compose up -d --remove-orphans
 
 down:
 	docker compose down
@@ -24,19 +24,33 @@ shell-backend:
 shell-frontend:
 	docker compose exec frontend /bin/sh
 
-# OWASP Benchmark + Juliet + SecurityEval + BigVul harness.
+# SAST benchmark harness (benchmarks/README.md). Fails if any engine could not run.
 # Override with: make benchmark DATASETS=owasp_benchmark SCANNERS=semgrep
 DATASETS  ?= owasp_benchmark,juliet_java,security_eval
 SCANNERS  ?= fortknoxx,semgrep,bandit
+# The harness runs from the repository root (that is where its package is) and
+# needs the backend's dependencies, so the backend venv is preferred.
+BENCH_PYTHON ?= $(if $(wildcard backend/venv/bin/python),backend/venv/bin/python,python3)
+BENCH_ARGS ?=
 
 benchmark-fetch:
 	./benchmarks/datasets/fetch.sh
 
 benchmark: benchmark-fetch
-	cd backend && venv/bin/python -m benchmarks.harness.runner \
-	    --datasets="$(DATASETS)" --scanners="$(SCANNERS)" \
-	|| python3 -m benchmarks.harness.runner \
-	    --datasets="$(DATASETS)" --scanners="$(SCANNERS)"
+	$(BENCH_PYTHON) -m benchmarks.harness.runner \
+	    --datasets="$(DATASETS)" --scanners="$(SCANNERS)" $(BENCH_ARGS)
+
+# The quick suite: needs no download.
+benchmark-go:
+	$(BENCH_PYTHON) -m benchmarks.harness.runner --datasets=go_suite \
+	    --scanners=fortknoxx,semgrep,gosec --no-latest $(BENCH_ARGS)
+
+# Compare result files with benchmarks/floors.yaml: make benchmark-floors RESULTS="path/*.json"
+benchmark-floors:
+	$(BENCH_PYTHON) -m benchmarks.harness.floors $(RESULTS)
+
+benchmark-test:
+	$(BENCH_PYTHON) -m pytest -q -p no:cacheprovider benchmarks/harness backend/tests/accuracy
 
 clean:
 	docker compose down -v

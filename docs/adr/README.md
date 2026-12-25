@@ -28,6 +28,14 @@ and the reasoning behind it. We follow the framework in CLAUDE.md §17:
 | 014 | Accepted | Product focus and feature tiers                            |
 | 015 | Proposed | One datastore (MongoDB) until Postgres has a real job      |
 | 016 | Accepted | Tenancy and access control enforced centrally              |
+| 017 | Proposed | Scan queue in MongoDB                                      |
+| 018 | Proposed | Agent-driven live testing: the model proposes, proofs decide |
+| 019 | Proposed | One launcher isolates every scanner process                |
+| 020 | Proposed | A dismissal that would open the gate needs a second person  |
+| 021 | Proposed | What a live scan may be pointed at, and by whom             |
+| 023 | Proposed | Request builder: accepted requests before verdicts         |
+| 026 | Proposed | Injection proof checks and the callback listener            |
+| 031 | Proposed | Notifications and tickets through an outbox in MongoDB    |
 
 ## How to add a new ADR
 

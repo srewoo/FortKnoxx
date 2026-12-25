@@ -12,7 +12,9 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from scanners.problems import start_collecting
+from scanners.problems import ScannerNotRun, start_collecting, start_notes
+from services.scan_state import NOT_INSTALLED
+from utils.scanner_lifecycle import scanner_scope
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +32,16 @@ class ScanContext:
     custom_llm: Any = None  # EndpointConfig when a custom LLM API is saved
     categories: tuple[str, ...] = ()
     cyclonedx: bytes | None = None  # filled in by Syft
+    # Pull request scans only: was the comment muting a finding added by it, and
+    # which file names it chose (those prove nothing about being test code).
+    comment_added: Callable[[dict], bool] | None = None
+    unproven_paths: frozenset[str] = frozenset()
+    # Set by a pull request scan, which reads the large files it changed in a run of their own.
+    semgrep_large_files: tuple[str, ...] | None = None
+    required: tuple[str, ...] = ()  # what this scan cannot be complete without
+    restored: dict[str, Any] = field(default_factory=dict)  # finished by an earlier attempt
+    changes: list[dict] = field(default_factory=list)  # a pull request's changed files, one row each
+    ended_early: bool = False  # timed out, cancelled or crashed: keep, don't spend
 
 
 async def run_scanner_with_tracking(
@@ -40,6 +52,7 @@ async def run_scanner_with_tracking(
     available: bool = True,
     timeout_seconds: int = 300,
     skip_reason: str | None = None,
+    broken: str | None = None,
 ) -> list:
     """Run one scanner, record its outcome, and return its findings (``[]`` on any failure)."""
     if not enabled:
@@ -53,51 +66,87 @@ async def run_scanner_with_tracking(
         )
         logger.info("%s: skipped (%s)", scanner_name, skip_reason)
         return []
-    if not available:
-        execution_report.record_scanner_result(
-            scanner_name, success=False, error_message="Scanner not available/installed"
-        )
-        logger.warning("%s: scanner not available", scanner_name)
+    if broken or not available:
+        _record_cannot_run(execution_report, scanner_name, broken)
         return []
+    run = await _run_stoppable(scanner_func, timeout_seconds)
+    if run.not_run:
+        _record_not_run(scanner_name, execution_report, run)
+        return []
+    results = [] if run.error else _as_list(scanner_name, run.results)
+    error = run.error
+    if not error and run.problems:
+        # Something was not checked. Keep what was found, but never call it a clean run.
+        error = "; ".join(dict.fromkeys(run.problems))[:1000]
+    execution_report.record_scanner_result(
+        scanner_name,
+        success=not error,
+        error_message=error or None,
+        findings_count=len(results),
+        duration_ms=run.duration_ms,
+    )
+    _annotate(execution_report, scanner_name, run)
+    if error:
+        logger.error("%s failed: %s (%d findings kept)", scanner_name, error, len(results))
+    else:
+        logger.info("%s completed: %d findings", scanner_name, len(results))
+    return results
+
+
+def _record_cannot_run(report: Any, name: str, broken: str | None) -> None:
+    """``broken``: the tool is there but cannot work, which is a failure and not an absence."""
+    report.record_scanner_result(name, success=False, error_message=broken or NOT_INSTALLED)
+    if not broken:
+        report.scanner_details[name]["unavailable"] = True
+    logger.warning("%s: %s", name, broken or "scanner not available")
+
+
+@dataclass
+class _Run:
+    results: Any
+    error: str
+    problems: list[str]
+    duration_ms: int
+    isolation: str | None
+    notes: list[str]
+    not_run: str
+
+
+def _annotate(execution_report: Any, scanner_name: str, run: _Run) -> None:
+    detail = execution_report.scanner_details[scanner_name]
+    if run.notes:
+        detail["warnings"] = run.notes
+    if run.isolation:  # None: the scanner started no process
+        detail["isolation"] = run.isolation
+
+
+def _record_not_run(scanner_name: str, execution_report: Any, run: _Run) -> None:
+    execution_report.record_scanner_result(
+        scanner_name, success=True, skipped=True, skip_reason=run.not_run, duration_ms=run.duration_ms
+    )
+    detail = execution_report.scanner_details[scanner_name]
+    detail["status"] = "not_run"  # not "skipped": nobody switched it off
+    _annotate(execution_report, scanner_name, run)
+    logger.warning("%s did not run: %s", scanner_name, run.not_run)
+
+
+async def _run_stoppable(scanner_func: Callable[[], Awaitable[Any]], timeout_seconds: int) -> _Run:
+    """Run one scanner; whatever it started is stopped when it ends, times out or is cancelled."""
     loop = asyncio.get_running_loop()
     started = loop.time()
-
-    def elapsed_ms() -> int:
-        return int((loop.time() - started) * 1000)
-
-    problems = start_collecting()
-    try:
-        results = await asyncio.wait_for(scanner_func(), timeout=timeout_seconds)
-    except TimeoutError:
-        message = f"Timed out after {timeout_seconds}s"
-        execution_report.record_scanner_result(
-            scanner_name, success=False, error_message=message, duration_ms=elapsed_ms()
-        )
-        logger.error("%s: %s", scanner_name, message)
-        return []
-    except Exception as exc:  # noqa: BLE001 - recorded as a failed scanner, never fails the scan
-        execution_report.record_scanner_result(
-            scanner_name, success=False, error_message=str(exc), duration_ms=elapsed_ms()
-        )
-        logger.error("%s failed: %s", scanner_name, exc)
-        return []
-    results = _as_list(scanner_name, results)
-    if problems:
-        # Something was not checked. Keep what was found, but never call it a clean run.
-        execution_report.record_scanner_result(
-            scanner_name,
-            success=False,
-            error_message="; ".join(dict.fromkeys(problems))[:1000],
-            findings_count=len(results),
-            duration_ms=elapsed_ms(),
-        )
-        logger.error("%s: incomplete, %d findings kept", scanner_name, len(results))
-        return results
-    execution_report.record_scanner_result(
-        scanner_name, success=True, findings_count=len(results), duration_ms=elapsed_ms()
-    )
-    logger.info("%s completed: %d findings", scanner_name, len(results))
-    return results
+    problems, notes = start_collecting(), start_notes()
+    results, error, not_run = None, "", ""
+    async with scanner_scope() as scope:
+        try:
+            results = await asyncio.wait_for(scanner_func(), timeout=timeout_seconds)
+        except TimeoutError:
+            error = f"Timed out after {timeout_seconds}s"
+        except ScannerNotRun as exc:
+            not_run = str(exc)
+        except Exception as exc:  # noqa: BLE001 - recorded as a failed scanner, never fails the scan
+            error = str(exc) or type(exc).__name__
+    duration = int((loop.time() - started) * 1000)
+    return _Run(results, error, problems, duration, scope.isolation, notes, not_run)
 
 
 def _as_list(scanner_name: str, results: Any) -> list:

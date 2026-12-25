@@ -27,12 +27,16 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from .auth import context_login, replacer_job, zap_user
 from .config import (
+    SCAN_TYPES,
     AuthConfig,
     OpenApiConfig,
     SpiderConfig,
     ZapScanConfig,
 )
+from .scope import encoded_url, outside_pattern, target_pattern
+from .yaml_render import render_yaml as render_yaml
 
 logger = logging.getLogger(__name__)
 
@@ -42,88 +46,19 @@ logger = logging.getLogger(__name__)
 
 # Requesting these ends the injected session and silently turns the rest
 # of an authenticated scan into an anonymous one.
-_SESSION_KILLERS = [".*/(logout|signout|sign-out|log-out)([/?#].*)?$"]
+SESSION_KILLERS = [".*/(logout|signout|sign-out|log-out)([/?#].*)?$"]
 
 
 def _context_dict(target_url: str, auth: AuthConfig | None, spider: SpiderConfig) -> dict[str, Any]:
     """Build the AF ``contexts[0]`` block — scope + auth + users."""
-    ctx: dict[str, Any] = {
+    includes = list(spider.scope_includes) or [target_pattern(target_url)]
+    return {
         "name": "fortknoxx",
-        "urls": [target_url],
-        "includePaths": list(spider.scope_includes) or [f"{target_url}.*"],
-        "excludePaths": list(spider.scope_excludes) + _SESSION_KILLERS,
+        "urls": [encoded_url(target_url)],
+        "includePaths": includes,
+        "excludePaths": list(spider.scope_excludes) + SESSION_KILLERS + [outside_pattern(includes)],
+        **context_login(auth),
     }
-
-    if not auth or not auth.is_set:
-        return ctx
-
-    if auth.form:
-        ctx["authentication"] = {
-            "method": "form",
-            "parameters": {
-                "loginPageUrl": auth.form.login_url,
-                "loginRequestUrl": auth.form.login_url,
-                "loginRequestBody": auth.form.login_request_body,
-            },
-            "verification": _verification_block(
-                auth.form.logged_in_indicator_regex,
-                auth.form.logged_out_indicator_regex,
-            ),
-        }
-        ctx["users"] = [{
-            "name": "primary",
-            "credentials": {
-                "username": auth.form.username,
-                "password": auth.form.password,
-            },
-        }]
-        return ctx
-
-    # JWT / static bearer tokens are injected by a ``replacer`` job (see
-    # ``_replacer_job``), not by context authentication: ZAP's stable image
-    # ships no Nashorn engine, so the old header script never ran.
-    if auth.oauth_client_credentials:
-        cc = auth.oauth_client_credentials
-        ctx["authentication"] = {
-            "method": "script",
-            "parameters": {
-                "scriptName": "fortknoxx-oauth-cc.js",
-                "scriptEngine": "Oracle Nashorn",
-            },
-            "verification": _verification_block(None, None),
-        }
-        ctx["users"] = [{
-            "name": "primary",
-            "credentials": {
-                "tokenEndpoint": cc.token_endpoint,
-                "clientId": cc.client_id,
-                "clientSecret": cc.client_secret,
-                "scope": cc.scope,
-            },
-        }]
-        return ctx
-
-    return ctx
-
-
-def _verification_block(logged_in_regex: str | None, logged_out_regex: str | None) -> dict:
-    block = {"method": "poll", "pollFrequency": 60, "pollUnits": "requests"}
-    if logged_in_regex:
-        block["loggedInRegex"] = logged_in_regex
-    if logged_out_regex:
-        block["loggedOutRegex"] = logged_out_regex
-    return block
-
-
-def _zap_user(auth: AuthConfig | None) -> str | None:
-    """ZAP user name for jobs, only when the context actually defines one.
-
-    Referencing an undefined user makes every AF job fail, which is what
-    unauthenticated and JWT scans used to do.
-    """
-    if auth and (auth.form or auth.oauth_client_credentials):
-        return "primary"
-    return None
 
 
 def _with_user(params: dict[str, Any], user: str | None) -> dict[str, Any]:
@@ -132,26 +67,12 @@ def _with_user(params: dict[str, Any], user: str | None) -> dict[str, Any]:
     return params
 
 
-def _replacer_job(auth: AuthConfig | None) -> dict[str, Any] | None:
-    if not auth or not auth.jwt:
-        return None
-    return {
-        "type": "replacer",
-        "parameters": {"deleteAllRules": True},
-        "rules": [{
-            "description": "fortknoxx-auth-header",
-            "matchType": "req_header",
-            "matchString": auth.jwt.header,
-            "matchRegex": False,
-            "replacementString": f"{auth.jwt.scheme} {auth.jwt.token}".strip(),
-        }],
-    }
-
-
 def _spider_job(spider: SpiderConfig, user: str | None = None) -> dict[str, Any]:
+    # ZAP submits POST forms unless told not to, in its passive mode too.
+    forms = {"postForm": False} if spider.read_only else {}
     return {
         "type": "spider",
-        "parameters": _with_user({
+        "parameters": _with_user({**forms,
             "context": "fortknoxx",
             "url": "",  # use context's urls
             "maxDuration": spider.max_duration_minutes,
@@ -298,9 +219,11 @@ def build_automation_plan(
     The caller serialises it to YAML — kept as a pure function so tests
     can assert on the structure without parsing YAML.
     """
-    user = _zap_user(config.auth)
+    if config.scan_type not in SCAN_TYPES:
+        raise ValueError(f"unknown ZAP scan type {config.scan_type!r}")
+    user = zap_user(config.auth)
     jobs: list[dict] = [_passive_scan_config_job()]
-    if (replacer := _replacer_job(config.auth)):
+    if (replacer := replacer_job(config.auth, config.target_url)):
         jobs.append(replacer)
 
     # OpenAPI runs *before* the spider so spec-derived URLs seed the
@@ -311,7 +234,8 @@ def build_automation_plan(
     if config.scan_type in ("baseline", "full", "combined"):
         jobs.append(_spider_job(config.spider, user))
         # The DOM XSS rule needs rendered DOM state, so the AJAX spider must run.
-        if config.spider.enable_ajax_spider or spa_detected or config.enable_dom_xss:
+        wants_ajax = config.spider.enable_ajax_spider or spa_detected or config.enable_dom_xss
+        if wants_ajax and not config.spider.read_only:  # it clicks through the application
             jobs.append(_ajax_spider_job(config.spider, user))
 
     if config.seed_urls or config.seed_requests:
@@ -348,59 +272,3 @@ def build_automation_plan(
         plan["env"]["parameters"]["session"] = "/zap/wrk/session/fortknoxx.session"
 
     return plan
-
-
-def render_yaml(plan: dict[str, Any]) -> str:
-    """Serialise the plan to YAML.
-
-    Inlined to avoid a hard PyYAML dep in the scanner module — falls
-    back to a hand-rolled emitter if PyYAML is missing. The dict shape
-    we produce is small and predictable enough that the fallback is
-    trustworthy.
-    """
-    try:
-        import yaml
-    except ImportError:
-        return _hand_render(plan)
-    return yaml.safe_dump(plan, sort_keys=False, default_flow_style=False)
-
-
-def _hand_render(value: Any, indent: int = 0) -> str:
-    pad = "  " * indent
-    if isinstance(value, dict):
-        out = []
-        for k, v in value.items():
-            if isinstance(v, (dict, list)):
-                out.append(f"{pad}{k}:\n{_hand_render(v, indent + 1)}")
-            else:
-                out.append(f"{pad}{k}: {_scalar(v)}")
-        return "\n".join(out)
-    if isinstance(value, list):
-        if not value:
-            return f"{pad}[]"
-        out = []
-        for item in value:
-            if isinstance(item, (dict, list)):
-                rendered = _hand_render(item, indent + 1)
-                # First key under "- " inline; rest indented.
-                first_line, _, rest = rendered.partition("\n")
-                out.append(f"{pad}- {first_line.lstrip()}")
-                if rest:
-                    out.append(rest)
-            else:
-                out.append(f"{pad}- {_scalar(item)}")
-        return "\n".join(out)
-    return f"{pad}{_scalar(value)}"
-
-
-def _scalar(value: Any) -> str:
-    if value is None:
-        return '""'
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, (int, float)):
-        return str(value)
-    s = str(value)
-    if any(ch in s for ch in ":#\n") or s.strip() != s:
-        return '"' + s.replace('"', '\\"') + '"'
-    return s

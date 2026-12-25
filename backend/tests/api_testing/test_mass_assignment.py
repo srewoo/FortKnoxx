@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import json
-
 import httpx
 import pytest
 
 from engines.api_testing.access_runner import AccessRunConfig, run_access_tests
 from engines.api_testing.checks.mass_assignment import privilege_mass_assignment_proof
 from engines.api_testing.identities import Identity, IdentitySession
+from tests.api_testing.listing_app import listing_app
 
 
 def _session(transport):
@@ -19,16 +18,11 @@ def _session(transport):
 def _users_app(*, honour_role: bool, always_admin: bool = False):
     """A sign-up endpoint. honour_role copies a client role; always_admin returns admin for everyone."""
 
-    def handle(request: httpx.Request) -> httpx.Response:
-        if request.method == "DELETE":
-            return httpx.Response(204)
-        body = json.loads(request.content or b"{}")
+    def create(body: dict, rid: str) -> dict:
         role = "admin" if always_admin else (body.get("role") if honour_role else None)
-        return httpx.Response(
-            201, json={"data": {"id": "u1", "email": body.get("email"), "role": role or "customer"}}
-        )
+        return {"id": rid, "email": body.get("email"), "role": role or "customer"}
 
-    return httpx.MockTransport(handle)
+    return httpx.MockTransport(listing_app(create))
 
 
 @pytest.mark.asyncio
@@ -55,11 +49,12 @@ async def test_privilege_mass_assignment(app, outcome):
 
 @pytest.mark.asyncio
 async def test_it_runs_inside_the_access_suite_for_a_writable_collection():
+    listing = listing_app(lambda body, rid: {"id": rid, "role": body.get("role", "customer")})
+
     def handle(request: httpx.Request) -> httpx.Response:
-        if request.method == "POST" and request.url.path == "/api/Users":
-            body = json.loads(request.content or b"{}")
-            return httpx.Response(201, json={"id": "1", "role": body.get("role", "customer")})
-        return httpx.Response(200, json=[])
+        if request.url.path == "/api/me":  # what shows the test users are signed in
+            return httpx.Response(200 if "Authorization" in request.headers else 401, json={})
+        return listing(request)
 
     config = AccessRunConfig(
         base_url="http://app.test",
@@ -99,15 +94,14 @@ async def test_not_attempted_on_a_production_target():
 async def test_accounts_that_cannot_be_deleted_are_named():
     from engines.api_testing.proof import run_proof
 
-    def handle(request: httpx.Request) -> httpx.Response:
-        if request.method == "DELETE":
-            return httpx.Response(401)
-        body = json.loads(request.content)
-        return httpx.Response(201, json={"id": "u7", "role": body.get("role", "customer")})
+    handle = listing_app(
+        lambda body, rid: {"id": rid, "role": body.get("role", "customer")}, delete_status=401
+    )
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
         session = IdentitySession(Identity("primary"), client)
         finding = (
             await run_proof(privilege_mass_assignment_proof("http://app.test/api/Users", creator=session))
         ).to_finding()
-    assert "Please remove: u7 (fkx-" in finding["description"] and finding["evidence_bundle"]
+    text = finding["description"]
+    assert "Please remove: " in text and "http://app.test/api/Users/r1" in text and finding["evidence_bundle"]

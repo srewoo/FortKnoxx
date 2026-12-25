@@ -15,10 +15,14 @@ from typing import Any
 
 import httpx
 
+from engines.api_testing import login_gate
 from engines.api_testing.access_runner import AccessRunConfig, run_access_tests
 from engines.api_testing.data_exposure import DataExposureObserver
 from engines.api_testing.http import add_observer
+from engines.api_testing.identities import Identity, IdentitySession, identity_from_auth_config
 from engines.api_testing.ledger import attack_context
+from engines.api_testing.proof import ProofResult
+from engines.api_testing.verify_login import VerifyContext
 from services.access_matrix import build_cells, store_matrix
 from services.api_catalog import known_routes, normalise
 
@@ -91,14 +95,16 @@ async def run_access_suite(
     secondary_auth: dict[str, Any] | None,
     admin_auth: dict[str, Any] | None = None,
     is_production: bool = False,
+    production_writes: bool = False,
 ) -> dict[str, Any]:
     """Returns ``{"findings": [...], "summary": {...}}`` or an empty result when it cannot run."""
     if not (primary_auth and secondary_auth):
-        return {"findings": [], "summary": {"skipped": "needs two identities"}}
+        return _not_run("needs two identities")
     scan = await db.scans.find_one({"id": scan_id}, {"_id": 0}) or {}
     routes = await _routes_in_scope(db, repo_id, scan)
     if not routes:
-        return {"findings": [], "summary": {"skipped": "no known routes"}}
+        users = _users(http_client, primary_auth, secondary_auth, admin_auth)
+        return await _nothing_to_test(users, VerifyContext(base_url, [], is_production))
 
     exposure = _ExposureAdapter()
     add_observer(http_client, exposure)
@@ -109,6 +115,7 @@ async def run_access_suite(
         secondary_auth=secondary_auth,
         admin_auth=admin_auth,
         is_production=is_production,
+        production_writes=production_writes,
     )
     with attack_context("authz_read"):
         result = await run_access_tests(cfg, http_client)
@@ -120,13 +127,33 @@ async def run_access_suite(
         commit_sha=scan.get("commit_sha"),
         partial=bool(scan.get("changed_files")),
     )
-
     findings = result["findings"] + _not_already_proven(exposure.findings(), result["findings"])
     findings += _policy_findings(repo_path, findings)
+    summary = result["summary"]
     return {
+        **{k: summary[k] for k in ("status", "reason", "warnings") if k in summary},
         "findings": findings,
-        "summary": result["summary"],
+        "summary": summary,
         "context_facts": result.get("context_facts", []),
+    }
+
+
+async def _nothing_to_test(sessions: dict[str, IdentitySession], context: VerifyContext) -> dict[str, Any]:
+    """No routes to test, but how each login turned out is still reported."""
+    await login_gate.verify_all(sessions, context)
+    out = _not_run("no known routes")
+    out["summary"].update(login_gate.report(sessions, []))
+    return out
+
+
+def _not_run(why: str) -> dict[str, Any]:
+    reason = f"The access tests were not run: {why}."
+    return {
+        "status": "not_run",
+        "reason": reason,
+        "warnings": [reason],
+        "findings": [],
+        "summary": {"skipped": why},
     }
 
 
@@ -162,6 +189,36 @@ def _policy_findings(repo_path: str | None, live_findings: list[dict[str, Any]])
         return []
 
 
+def _users(
+    client: httpx.AsyncClient, primary: dict[str, Any], secondary: dict[str, Any] | None,
+    admin: dict[str, Any] | None = None,
+) -> dict[str, IdentitySession]:  # fmt: skip
+    configs = {"primary": primary, "secondary": secondary, "admin": admin}
+    return {name: IdentitySession(identity_from_auth_config(name, cfg), client)
+            for name, cfg in configs.items() if cfg}  # fmt: skip
+
+
+def _graphql_report(
+    sessions: dict[str, IdentitySession], urls: list[str], results: list[ProofResult]
+) -> dict[str, Any]:
+    out = login_gate.report(sessions, [r.test for r in results])
+    blocked = [s for s in sessions.values() if s.login_record.state != "verified"]
+    out["skipped_tests"] += [
+        {"test": f"GraphQL access tests of {s.display_name} on {url}",
+         "reason": s.login_record.skip_reason(s.display_name)}
+        for s in blocked for url in urls]  # fmt: skip
+    return out
+
+
+def graphql_run_fields(report: dict[str, Any]) -> dict[str, Any]:
+    """The scanner run's ending when the access tests behind it did not all run."""
+    if "status" not in report:
+        return {}
+    # "partial" even when none ran: the unauthenticated GraphQL checks of the same run did.
+    reason = report["reason"]
+    return {"status": "partial", "reason": reason, "error": reason, "warnings": report["warnings"]}
+
+
 async def run_graphql_suite(
     db: Any,
     repo_id: str,
@@ -169,21 +226,30 @@ async def run_graphql_suite(
     http_client: httpx.AsyncClient,
     primary_auth: dict[str, Any],
     secondary_auth: dict[str, Any] | None,
+    *,
+    report: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """The FK-GQL proof tests against every GraphQL endpoint found. The burst test is left out on production."""
+    """The FK-GQL proof tests against every GraphQL endpoint found. The burst test is left out on production.
+
+    Only verified users are used. ``report`` receives their login states, the skipped tests and,
+    when something did not run, ``status`` / ``reason`` / ``warnings``.
+    """
     from engines.api_testing.checks.graphql_tests import run_graphql_tests
-    from engines.api_testing.identities import Identity, IdentitySession, identity_from_auth_config
 
     repo = await db.repositories.find_one({"id": repo_id}, {"_id": 0}) or {}
     is_production = str(repo.get("target_environment") or "").lower() == "production"
-    a = IdentitySession(identity_from_auth_config("primary", primary_auth), http_client)
-    b = (
-        IdentitySession(identity_from_auth_config("secondary", secondary_auth), http_client)
-        if secondary_auth
-        else None
-    )
+    sessions = _users(http_client, primary_auth, secondary_auth)
+    origin = str(httpx.URL(urls[0]).copy_with(path="/", query=None))
+    routes = await known_routes(db, repo_id)
+    context = VerifyContext(origin, routes, is_production, graphql_urls=tuple(urls))
+    await login_gate.verify_all(sessions, context)
+    signed_in = login_gate.usable(sessions)
     anon = IdentitySession(Identity("anonymous", role="anonymous"), http_client)
-    results = []
-    for url in urls:
-        results += await run_graphql_tests(url, a=a, b=b, anon=anon, is_production=is_production)
+    results: list[ProofResult] = []
+    for url in urls if "primary" in signed_in else []:
+        results += await run_graphql_tests(
+            url, a=signed_in["primary"], b=signed_in.get("secondary"), anon=anon, is_production=is_production
+        )
+    if report is not None:
+        report.update(_graphql_report(sessions, urls, results))
     return [finding for result in results if (finding := result.to_finding())]

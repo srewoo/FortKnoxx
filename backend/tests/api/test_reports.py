@@ -76,3 +76,32 @@ def test_generate_unknown_format_returns_message(client, fake_db):
     )
     assert resp.status_code == 200
     assert "Unsupported format" in resp.json()["message"]
+
+
+def test_a_report_never_contains_the_stored_git_token(client, fake_db):
+    fake_db.repositories.insert({"id": "r1", "name": "x", "access_token": "enc-secret-value"})
+    fake_db.scans.insert({"id": "s1", "repo_id": "r1", "status": "completed"})
+    body = client.post("/api/reports/generate", json={"repo_id": "r1", "scan_id": "s1", "format": "json"})
+    assert body.status_code == 200
+    assert "enc-secret-value" not in body.text
+
+
+def test_a_report_is_refused_for_a_scan_of_another_repository(client, fake_db):
+    fake_db.repositories.insert({"id": "r1", "name": "x"})
+    fake_db.scans.insert({"id": "s2", "repo_id": "r2", "status": "completed"})
+    res = client.post("/api/reports/generate", json={"repo_id": "r1", "scan_id": "s2", "format": "json"})
+    assert res.status_code == 404
+
+
+def test_a_failed_report_does_not_leak_the_error_text(client, fake_db, monkeypatch):
+    from reporting import pdf_report
+
+    def boom(self, *args, **kwargs):
+        raise ValueError("internal /srv/path detail")
+
+    monkeypatch.setattr(pdf_report.PDFSecurityReport, "generate_report", boom)
+    fake_db.repositories.insert({"id": "r1", "name": "x"})
+    fake_db.scans.insert({"id": "s1", "repo_id": "r1", "status": "completed"})
+    res = client.post("/api/reports/generate", json={"repo_id": "r1", "scan_id": "s1", "format": "pdf"})
+    assert res.status_code == 500
+    assert "/srv/path" not in res.text

@@ -7,30 +7,69 @@ interpreter. Families use ``engines.triage.cwe_map`` names.
 from __future__ import annotations
 
 # Methods on an HttpServletRequest-like receiver that return attacker data.
-REQUEST_SOURCE_METHODS = frozenset({
-    "getParameter", "getParameterValues", "getParameterMap", "getParameterNames",
-    "getHeader", "getHeaders", "getHeaderNames", "getCookies", "getQueryString",
-    "getInputStream", "getReader", "getRequestURI", "getRequestURL", "getPathInfo",
-    "getPart", "getParts", "getRemoteUser",
-})
+REQUEST_SOURCE_METHODS = frozenset(
+    {
+        "getParameter",
+        "getParameterValues",
+        "getParameterMap",
+        "getParameterNames",
+        "getHeader",
+        "getHeaders",
+        "getHeaderNames",
+        "getCookies",
+        "getQueryString",
+        "getInputStream",
+        "getReader",
+        "getRequestURI",
+        "getRequestURL",
+        "getPathInfo",
+        "getPart",
+        "getParts",
+        "getRemoteUser",
+    }
+)
 
 # Request methods that return no attacker-controlled data. Every OTHER
 # method on the request is treated as a source (fail toward reporting).
-REQUEST_SAFE_METHODS = frozenset({
-    "getSession", "getMethod", "getServletContext", "getContentLength", "isSecure",
-    "getProtocol", "getScheme", "getServerPort", "getLocalPort", "getRemotePort",
-    "getCharacterEncoding", "setCharacterEncoding", "getRequestDispatcher",
-    "getAuthType", "isUserInRole", "getDispatcherType", "setAttribute", "removeAttribute",
-})
+REQUEST_SAFE_METHODS = frozenset(
+    {
+        "getSession",
+        "getMethod",
+        "getServletContext",
+        "getContentLength",
+        "isSecure",
+        "getProtocol",
+        "getScheme",
+        "getServerPort",
+        "getLocalPort",
+        "getRemotePort",
+        "getCharacterEncoding",
+        "setCharacterEncoding",
+        "getRequestDispatcher",
+        "getAuthType",
+        "isUserInRole",
+        "getDispatcherType",
+        "setAttribute",
+        "removeAttribute",
+    }
+)
 
 # Receiver-independent sources (console, network, persisted data).
 # Read-style calls: TAINTED when the receiver is (a socket/URL stream),
 # otherwise UNKNOWN (console/file/DB reads are local; never refuted, never
 # reported). Remote streams are recognised by object kind, see REMOTE_KINDS.
-GLOBAL_SOURCE_METHODS = frozenset({
-    "readLine", "nextLine", "next", "getString",
-    "getText", "getQueryString", "readAllBytes", "readObject",
-})
+GLOBAL_SOURCE_METHODS = frozenset(
+    {
+        "readLine",
+        "nextLine",
+        "next",
+        "getString",
+        "getText",
+        "getQueryString",
+        "readAllBytes",
+        "readObject",
+    }
+)
 
 # Object kinds created from network endpoints, and the calls that yield data.
 REMOTE_CTORS = {"Socket": "socket", "ServerSocket": "server_socket", "URL": "url"}
@@ -39,7 +78,9 @@ REMOTE_TRANSITIONS = {
     ("url", "openConnection"): "urlconn",
 }
 REMOTE_DATA_METHODS = {
-    ("socket", "getInputStream"), ("urlconn", "getInputStream"), ("url", "openStream"),
+    ("socket", "getInputStream"),
+    ("urlconn", "getInputStream"),
+    ("url", "openStream"),
 }
 
 # Operator-controlled inputs (env vars, JVM/system properties). Remote-only
@@ -56,17 +97,35 @@ RESPONSE_TYPES = ("HttpServletResponse", "ServletResponse")
 
 # Framework-supplied parameter types that carry no attacker data themselves.
 CLEAN_PARAM_TYPES = (
-    "ServletConfig", "ServletContext",
-    "FilterChain", "HttpSession", "Model", "ModelMap", "Locale", "Principal",
+    "ServletConfig",
+    "ServletContext",
+    "FilterChain",
+    "HttpSession",
+    "Model",
+    "ModelMap",
+    "Locale",
+    "Principal",
 )
 
 # family -> method names that neutralise data for that family only.
 SANITIZERS: dict[str, frozenset[str]] = {
-    "xss": frozenset({
-        "encodeForHTML", "encodeForHTMLAttribute", "encodeForJavaScript", "encodeForCSS",
-        "encodeForURL", "htmlEscape", "escapeHtml", "escapeHtml4", "escapeEcmaScript",
-        "forHtml", "forHtmlContent", "forHtmlAttribute", "forJavaScript",
-    }),
+    "xss": frozenset(
+        {
+            "encodeForHTML",
+            "encodeForHTMLAttribute",
+            "encodeForJavaScript",
+            "encodeForCSS",
+            "encodeForURL",
+            "htmlEscape",
+            "escapeHtml",
+            "escapeHtml4",
+            "escapeEcmaScript",
+            "forHtml",
+            "forHtmlContent",
+            "forHtmlAttribute",
+            "forJavaScript",
+        }
+    ),
     "injection.sql": frozenset({"encodeForSQL"}),
     "injection.command": frozenset({"encodeForOS"}),
     "injection.ldap": frozenset({"encodeForLDAP", "encodeForDN"}),
@@ -76,35 +135,99 @@ SANITIZERS: dict[str, frozenset[str]] = {
 }
 
 # Calls whose result is safe for every family (type-narrowing conversions).
-UNIVERSAL_SANITIZERS = frozenset({
-    "parseInt", "parseLong", "parseDouble", "parseFloat", "parseBoolean",
-    "intValue", "longValue", "hashCode", "length", "size", "isEmpty",
-    "equals", "equalsIgnoreCase", "contains", "startsWith", "endsWith",
-    "matches", "compareTo", "indexOf", "lastIndexOf", "getClass",
-    "nanoTime", "currentTimeMillis", "randomUUID",
-})
+UNIVERSAL_SANITIZERS = frozenset(
+    {
+        "parseInt",
+        "parseLong",
+        "parseDouble",
+        "parseFloat",
+        "parseBoolean",
+        "intValue",
+        "longValue",
+        "hashCode",
+        "length",
+        "size",
+        "isEmpty",
+        "equals",
+        "equalsIgnoreCase",
+        "contains",
+        "startsWith",
+        "endsWith",
+        "matches",
+        "compareTo",
+        "indexOf",
+        "lastIndexOf",
+        "getClass",
+        "nanoTime",
+        "currentTimeMillis",
+        "randomUUID",
+    }
+)
 
 # String methods we constant-fold when receiver/args are constants.
-FOLDABLE_STRING_METHODS = frozenset({
-    "charAt", "substring", "toUpperCase", "toLowerCase", "trim", "length",
-    "equals", "toString", "concat", "valueOf",
-})
+FOLDABLE_STRING_METHODS = frozenset(
+    {
+        "charAt",
+        "substring",
+        "toUpperCase",
+        "toLowerCase",
+        "trim",
+        "length",
+        "equals",
+        "toString",
+        "concat",
+        "valueOf",
+    }
+)
 
 # Mutating calls whose argument taint flows into the receiver variable.
-RECEIVER_MUTATORS = frozenset({
-    "append", "insert", "add", "addAll", "put", "putAll", "push", "offer",
-    "write", "print", "println", "set", "setString", "command", "addHeader",
-    "setHeader", "setAttribute", "putValue", "replace",
-})
+RECEIVER_MUTATORS = frozenset(
+    {
+        "append",
+        "insert",
+        "add",
+        "addAll",
+        "put",
+        "putAll",
+        "push",
+        "offer",
+        "write",
+        "print",
+        "println",
+        "set",
+        "setString",
+        "command",
+        "addHeader",
+        "setHeader",
+        "setAttribute",
+        "putValue",
+        "replace",
+    }
+)
 
 # Of those, the ones that can cut into text that was already escaped.
 EDITING_MUTATORS = frozenset({"replace", "insert"})
 # Calls that keep escaped text intact. After any other call (substring, replace,
 # a decoder, an unknown helper) an earlier sanitizer no longer counts.
-PRESERVING_METHODS = (RECEIVER_MUTATORS - EDITING_MUTATORS) | frozenset({
-    "toString", "concat", "valueOf", "format", "printf", "join", "intern", "toCharArray",
-    "getBytes", "copyValueOf", "get", "asList", "of", "toArray", "requireNonNull",
-})
+PRESERVING_METHODS = (RECEIVER_MUTATORS - EDITING_MUTATORS) | frozenset(
+    {
+        "toString",
+        "concat",
+        "valueOf",
+        "format",
+        "printf",
+        "join",
+        "intern",
+        "toCharArray",
+        "getBytes",
+        "copyValueOf",
+        "get",
+        "asList",
+        "of",
+        "toArray",
+        "requireNonNull",
+    }
+)
 PRESERVING_CTORS = frozenset({"String", "StringBuilder", "StringBuffer", "ProcessBuilder"})
 
 # Container constructors we model with per-slot precision.
@@ -112,10 +235,19 @@ MAP_TYPES = frozenset({"HashMap", "LinkedHashMap", "TreeMap", "Hashtable", "Conc
 LIST_TYPES = frozenset({"ArrayList", "LinkedList", "Vector", "CopyOnWriteArrayList"})
 
 # Families the verifier is allowed to judge. Anything else passes through.
-VERIFIABLE_FAMILIES = frozenset({
-    "injection.sql", "injection.command", "injection.ldap", "injection.xpath",
-    "path_traversal", "xss", "trust_boundary", "open_redirect", "ssrf",
-})
+VERIFIABLE_FAMILIES = frozenset(
+    {
+        "injection.sql",
+        "injection.command",
+        "injection.ldap",
+        "injection.xpath",
+        "path_traversal",
+        "xss",
+        "trust_boundary",
+        "open_redirect",
+        "ssrf",
+    }
+)
 
 
 def sanitizes(method: str, family: str) -> bool:

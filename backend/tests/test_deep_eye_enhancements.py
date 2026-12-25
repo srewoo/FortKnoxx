@@ -12,14 +12,13 @@ import pytest
 
 from engines.payloads.contextual_selector import detect_tech_stack, select_contextual_payloads
 from engines.plugins import PluginRegistry
-from engines.specialized.graphql_ws_scanner import GraphQLScanner, WebSocketScanner
+from engines.specialized.graphql_ws_scanner import GraphQLScanner
 from exporters.html_report import render_html_report
-from llm.provider_router import MultiProviderRouter, ProviderSpec
 from services.target_guard import TargetGuardError
 
 
 @pytest.mark.asyncio
-async def test_graphql_and_websocket_scanners(monkeypatch):
+async def test_graphql_scanner(monkeypatch):
     def _public_dns(host, port, *args, **kwargs):
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
 
@@ -41,32 +40,6 @@ async def test_graphql_and_websocket_scanners(monkeypatch):
 
     with pytest.raises(TargetGuardError):
         await gql.scan("http://169.254.169.254/graphql")
-
-    def ws_handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(101)
-
-    ws = WebSocketScanner()
-    async with httpx.AsyncClient(transport=httpx.MockTransport(ws_handler)) as client:
-        ws_findings = await ws.scan("ws://stream.example.com/ws", http_client=client)
-    assert {f["category"] for f in ws_findings} == {"insecure-transport", "cswsh"}
-
-
-@pytest.mark.asyncio
-async def test_multi_provider_router_failover():
-    def handler(request: httpx.Request) -> httpx.Response:
-        if "openrouter.ai" in str(request.url):
-            return httpx.Response(503, json={"error": "unavailable"})
-        return httpx.Response(200, json={"choices": [{"message": {"content": "ok-from-litellm"}}]})
-
-    router = MultiProviderRouter(
-        providers=[
-            ProviderSpec(name="openrouter", model="anthropic/claude-3.5-sonnet", api_key="or-key"),
-            ProviderSpec(name="litellm", model="gpt-4o-mini", api_key="lt-key"),
-        ]
-    )
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        out = await router.generate(prompt="hello", provider="openrouter", http_client=client)
-    assert out == "ok-from-litellm"
 
 
 def test_contextual_payload_selector():

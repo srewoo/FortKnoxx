@@ -64,7 +64,7 @@ async def get_repository_stats(
 
         return {
             "security_score": latest_scan.get("security_score", 0),
-            "total_vulnerabilities": latest_scan.get("vulnerabilities_count", 0),
+            "total_vulnerabilities": latest_scan.get("vulnerabilities_count") or 0,
             "severity_distribution": severity_dist,
             "owasp_distribution": owasp_distribution,
             "scan_history": scan_history,

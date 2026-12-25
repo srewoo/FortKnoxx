@@ -15,7 +15,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from utils.scanner_env import scanner_env
+from utils import scanner_proc
 
 logger = logging.getLogger(__name__)
 
@@ -33,16 +33,19 @@ def attribute(repo_path: str, file_path: str, line: int) -> dict | None:
     if not full.is_file():
         return None
     try:
-        out = subprocess.check_output(
+        out = scanner_proc.run(
             [
                 "git", "-C", repo_path, "blame",
                 "--porcelain", "-L", f"{line},{line}", "--", file_path.lstrip("/"),
             ],
             stderr=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
             text=True,
+            check=True,
             timeout=10,
-            env=scanner_env(),
-        )
+            needs_network=False,
+            checkout=repo_path,
+        ).stdout
     except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
         return None
 

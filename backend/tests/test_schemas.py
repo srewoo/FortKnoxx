@@ -94,8 +94,12 @@ class TestScan:
     def test_defaults(self):
         s = Scan(repo_id="r")
         assert s.status == "queued"  # canonical SIE state; legacy "pending" maps to it
-        assert s.security_score == 0
+        assert s.security_score is None  # not recorded until a scan writes it
         assert s.scan_results == {}
+
+    def test_a_new_code_scan_starts_its_counts_at_zero(self):
+        s = Scan.new_code_scan(repo_id="r", profile=None)
+        assert (s.critical_count, s.security_score, s.quality_score) == (0, 0, 100)
 
 
 class TestAIFixRequest:

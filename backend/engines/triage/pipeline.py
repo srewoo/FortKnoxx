@@ -27,6 +27,17 @@ def _annotate_cwe_family(findings: list[dict]) -> None:
         f.setdefault("cwe_family", canonical_cwe_family(str(cwe) if cwe else None))
 
 
+def _calls_made(findings: list[dict]) -> int:
+    """Model calls of both passes; cached answers and ones never asked for cost nothing."""
+    return sum(
+        1
+        for f in findings
+        for stage in ("triage", "adversarial_triage")
+        if (f.get(stage) or {}).get("cached") is False
+        and f[stage].get("reason") != "adversarial verifier unavailable"
+    )
+
+
 async def run_triage(
     findings: list[dict],
     *,
@@ -77,9 +88,7 @@ async def run_triage(
         evidence_downgrades += enforce_llm_evidence(kept, repo_path)
 
     cache_hits = sum(1 for f in kept if (f.get("triage") or {}).get("cached"))
-    llm_calls = sum(
-        1 for f in kept if f.get("triage") and not (f.get("triage") or {}).get("cached")
-    )
+    llm_calls = _calls_made(kept)
     adv_verified = sum(
         1 for f in kept if (f.get("adversarial_triage") or {}).get("verdict") == "verified"
     )

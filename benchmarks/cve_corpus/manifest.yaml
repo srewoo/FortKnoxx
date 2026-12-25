@@ -1,0 +1,621 @@
+# Real vulnerabilities fixed in public projects. How entries were chosen and how to add one: README.md.
+# `lines` are at the vulnerable commit. `accept_cwes` names other ids that describe the same flaw.
+entries:
+- id: GHSA-4c65-9gqf-4w8h
+  cve: CVE-2025-67511
+  language: python
+  repository: https://github.com/aliasrobotics/cai
+  vulnerable_commit: d37584f4571bb97b904aa51a0c925ac89114c05a
+  fix_commit: 09ccb6e0baccf56c40e6cb429c698750843a999c
+  cwe: CWE-77
+  file: src/cai/tools/command_and_control/sshpass.py
+  lines: [[43, 49]]
+  licence: "MIT and research-only (mixed)"
+  verified: "Read the file at the vulnerable commit and the fix diff: user, host, port and command are formatted into a shell string that run_command executes"
+- id: GHSA-793v-gxfp-9q9h
+  cve: CVE-2025-25362
+  language: python
+  repository: https://github.com/explosion/spacy-llm
+  vulnerable_commit: 117f68963870fd2a4af4c706c40cf223c6ae6fde
+  fix_commit: 8bde0490cc1e9de9dd2e84480b7b5cd18a94d739
+  cwe: CWE-1336
+  file: spacy_llm/tasks/builtin_task.py
+  lines: [[67, 68]]
+  licence: "MIT"
+  verified: "Read the file at the vulnerable commit and the fix diff: caller's template is compiled by an unsandboxed jinja2.Environment"
+- id: GHSA-8xwf-cr4r-856r
+  cve: CVE-2026-28370
+  language: python
+  repository: https://github.com/openstack/vitrage
+  vulnerable_commit: a0ca4f8a553e4f0200aac410feb982b0811714a1
+  fix_commit: 89df4bd2ffda1a5ddea66cd828438a6a171a3b11
+  cwe: CWE-95
+  file: vitrage/graph/query.py
+  lines: [[67, 70]]
+  licence: "Apache-2.0"
+  verified: "Read the file at the vulnerable commit and the fix diff: query keys and values are concatenated into a lambda string and passed to eval"
+- id: GHSA-8278-88vv-x98r
+  cve: CVE-2021-21371
+  language: python
+  repository: https://github.com/tenable/integration-jira-cloud
+  vulnerable_commit: fa838db45f1ae5581a47e1965f74919c12488cf5
+  fix_commit: f8c2095fd529e664e7fa25403a0a4a85bb3907d0
+  cwe: CWE-502
+  file: tenable_jira/cli.py
+  lines: [[65, 65]]
+  licence: "MIT"
+  verified: "Read the file at the vulnerable commit and the fix diff: yaml.load with yaml.Loader reads the config file"
+- id: GHSA-pgp9-g5q8-j3wp
+  cve: CVE-2025-5148
+  language: python
+  repository: https://github.com/FunAudioLLM/InspireMusic
+  vulnerable_commit: bf32364bcb0d136497ca69f9db622e9216b029dd
+  fix_commit: 784cbf8dde2cf1456ff808aeba23177e1810e7a9
+  cwe: CWE-502
+  file: inspiremusic/cli/model.py
+  lines: [[84, 84], [89, 89]]
+  licence: "Apache-2.0"
+  verified: "Read the file at the vulnerable commit and the fix diff: torch.load unpickles model files without weights_only"
+- id: GHSA-pwh4-6r3m-j2rf
+  cve: CVE-2025-55156
+  language: python
+  repository: https://github.com/pyload/pyload
+  vulnerable_commit: a123accec0618798db77f9f5bc66838b741d9f58
+  fix_commit: 134edcdf6e2a10c393743c254da3d9d90b74258f
+  cwe: CWE-89
+  file: src/pyload/core/database/file_database.py
+  lines: [[270, 271]]
+  licence: "AGPL-3.0"
+  verified: "Read the file at the vulnerable commit and the fix diff: link URLs are joined into the IN (...) clause"
+- id: GHSA-rh5m-2482-966c
+  cve: CVE-2026-32714
+  language: python
+  repository: https://github.com/scitokens/scitokens
+  vulnerable_commit: 66b075c35da18f8364276553513a53c596b4b8e3
+  fix_commit: 3dba108853f2f4a6c0f2325c03779bf083c41cf2
+  cwe: CWE-89
+  file: src/scitokens/utils/keycache.py
+  lines: [[83, 83], [97, 104]]
+  licence: "Apache-2.0"
+  verified: "Read the file at the vulnerable commit and the fix diff: issuer and key id are str.format-ed into SQL"
+- id: GHSA-mwc7-64wg-pgvj
+  cve: CVE-2024-32005
+  language: python
+  repository: https://github.com/zauberzeug/nicegui
+  vulnerable_commit: 7c3e01af16dc5166814410c4a609db3ddc1a4cc5
+  fix_commit: ed12eb14f2a6c48b388a05c04b3c5a107ea9d330
+  cwe: CWE-22
+  file: nicegui/nicegui.py
+  lines: [[98, 102]]
+  licence: "MIT"
+  verified: "Read the file at the vulnerable commit and the fix diff: the requested path is joined to the resource folder and served without a containment check"
+- id: GHSA-5h86-8mv2-jq9f
+  cve: CVE-2024-23334
+  language: python
+  repository: https://github.com/aio-libs/aiohttp
+  vulnerable_commit: 33ccdfb0a12690af5bb49bda2319ec0907fa7827
+  fix_commit: 1c335944d6a8b1298baf179b7c0b3069f10c514b
+  cwe: CWE-22
+  file: aiohttp/web_urldispatcher.py
+  lines: [[643, 645]]
+  licence: "Apache-2.0"
+  verified: "Read the file at the vulnerable commit and the fix diff: with follow_symlinks the resolved path is never checked to be inside the static root"
+- id: GHSA-vv7q-7jx5-f767
+  cve: CVE-2026-32871
+  language: python
+  repository: https://github.com/PrefectHQ/fastmcp
+  vulnerable_commit: c861862aededc7294cea5634d77e6926444ca101
+  fix_commit: 40bdfb6b1de0ce30609ee9ba5bb95ecd04a9fb71
+  cwe: CWE-918
+  file: src/fastmcp/utilities/openapi/director.py
+  lines: [[210, 216]]
+  licence: "Apache-2.0"
+  verified: "Read the file at the vulnerable commit and the fix diff: path parameters are substituted unencoded into the URL given to urljoin"
+- id: GHSA-wpff-wm84-x5cx
+  cve: CVE-2024-31215
+  language: python
+  repository: https://github.com/MobSF/Mobile-Security-Framework-MobSF
+  vulnerable_commit: 6bce5a25b43d8297f24f761abd3b383a9301dcc5
+  fix_commit: 43bb71d115d78c03faa82d75445dd908e9b32716
+  cwe: CWE-918
+  file: mobsf/StaticAnalyzer/views/common/shared_func.py
+  lines: [[261, 269]]
+  licence: "GPL-3.0"
+  verified: "Read the file at the vulnerable commit and the fix diff: any host that passes valid_host is requested, redirects followed"
+- id: GHSA-hvq6-2r72-p2x7
+  cve: CVE-2026-75526
+  language: python
+  repository: https://github.com/django-cms/django-cms
+  vulnerable_commit: 27b1f6313232ea7806b25dc8a207dabf3a8f6d29
+  fix_commit: b56a568844ff3702495945f73a31d0868285bf88
+  cwe: CWE-79
+  file: cms/plugin_rendering.py
+  lines: [[601, 601]]
+  licence: "BSD-3-Clause"
+  verified: "Read the file at the vulnerable commit and the fix diff: the exception message is interpolated into an HTML heading returned as safe markup"
+- id: GHSA-gg9x-qcx2-xmrh
+  cve: CVE-2026-49852
+  language: python
+  repository: https://github.com/authlib/joserfc
+  vulnerable_commit: 1e5b94da589c695f54abd9f1a0ad822dcffe0305
+  fix_commit: 86d00910b2b2d2d07503fee9b572906daefab7f1
+  cwe: CWE-326
+  accept_cwes: [CWE-347]
+  file: src/joserfc/_rfc7518/jws_algs.py
+  lines: [[64, 70]]
+  licence: "BSD-3-Clause"
+  verified: "Read the file at the vulnerable commit and the fix diff: HMAC sign and verify accept an empty key"
+- id: GHSA-6p2h-rjj7-2j63
+  cve: CVE-2022-23452
+  language: python
+  repository: https://github.com/openstack/barbican
+  vulnerable_commit: 46f695ccadacf45481aceb1df3a28cb121f3f57c
+  fix_commit: 6c841b23afa8ed6fa4cd01ba1a6bebfb60f06ae5
+  cwe: CWE-863
+  file: barbican/common/policies/containers.py
+  lines: [[83, 85], [97, 99]]
+  licence: "Apache-2.0"
+  verified: "Read the file at the vulnerable commit and the fix diff: the policy lets an admin of any project change another project's container"
+- id: GHSA-4wcm-7hjf-6xw5
+  cve: CVE-2025-59046
+  language: javascript
+  repository: https://github.com/ninofiliu/interactive-git-checkout
+  vulnerable_commit: 4909d93947bb182a236d6efc5e4451feedf14d24
+  fix_commit: 8dd832dd302af287a61611f4f85e157cd1c6bb41
+  cwe: CWE-77
+  file: src/checkout.js
+  lines: [[7, 7]]
+  licence: "none declared (package.json names ISC under \"licence\")"
+  verified: "Read the file at the vulnerable commit and the fix diff: the branch name is interpolated into an exec command"
+- id: GHSA-5q88-cjfq-g2mh
+  cve: CVE-2020-7597
+  language: javascript
+  repository: https://github.com/codecov/codecov-node
+  vulnerable_commit: bac0787351100cb430a72cfe58e46f0cdb069da5
+  fix_commit: 02cf13d8b93ac547b5b4c2cfe186b7d874fd234f
+  cwe: CWE-78
+  file: lib/codecov.js
+  lines: [[395, 419]]
+  licence: "MIT"
+  verified: "Read the file at the vulnerable commit and the fix diff: gcov options from the arguments are concatenated into execSync"
+- id: GHSA-27m7-ffhq-jqrm
+  cve: CVE-2025-66401
+  language: javascript
+  repository: https://github.com/kapilduraphe/mcp-watch
+  vulnerable_commit: 0fca7228bd313ae5aa938d61311377e88ce6e682
+  fix_commit: e7da78c5b4b960f8b66c254059ad9ebc544a91a6
+  cwe: CWE-78
+  file: src/scanner/McpScanner.ts
+  lines: [[181, 181]]
+  licence: "MIT"
+  verified: "Read the file at the vulnerable commit and the fix diff: the repository URL is interpolated into execSync"
+- id: GHSA-vwhc-pww7-72x6
+  cve: CVE-2021-32831
+  language: javascript
+  repository: https://github.com/totaljs/framework
+  vulnerable_commit: 2fe92a62d0c7e3158f79b6a7bbf29a5aa08a1612
+  fix_commit: 887b0fa9e162ef7a2dd9cec20a5ca122726373b3
+  cwe: CWE-94
+  file: utils.js
+  lines: [[6637, 6644]]
+  licence: "MIT"
+  verified: "Read the file at the vulnerable commit and the fix diff: the property path is compiled with new Function behind a blocklist"
+- id: GHSA-c4gh-rv8h-q9vw
+  cve: CVE-2026-53597
+  language: javascript
+  repository: https://github.com/microsoft/prompty
+  vulnerable_commit: b4fd3608116d8b1c42319d060d49eb6da85f25e7
+  fix_commit: c27402da2487075be577f06aa79df627fb9d6853
+  cwe: CWE-94
+  file: runtime/typescript/packages/core/src/core/loader.ts
+  lines: [[82, 82]]
+  licence: "MIT"
+  verified: "Read the file at the vulnerable commit and the fix diff: gray-matter parses JavaScript frontmatter, which evaluates it"
+- id: GHSA-6x93-h9g3-9phr
+  cve: CVE-2021-23451
+  language: javascript
+  repository: https://github.com/Maheshkumar-Kakade/otp-generator
+  vulnerable_commit: d4a4f5b2b4cf0a270f9e4d8333cafc195ec9fcf8
+  fix_commit: b27de1ce439ae7f533cec26677e9698671275b70
+  cwe: CWE-330
+  file: index.js
+  lines: [[9, 12], [39, 39]]
+  licence: "MIT"
+  verified: "Read the file at the vulnerable commit and the fix diff: one-time passwords are drawn from Math.random"
+- id: GHSA-fjxv-7rqg-78g4
+  cve: CVE-2025-7783
+  language: javascript
+  repository: https://github.com/form-data/form-data
+  vulnerable_commit: d8d67dc8ac79285154edf7d3f57dbab593b9a146
+  fix_commit: 3d1723080e6577a66f17f163ecd345a21d8d0fd0
+  cwe: CWE-330
+  file: lib/form_data.js
+  lines: [[348, 353]]
+  licence: "MIT"
+  verified: "Read the file at the vulnerable commit and the fix diff: the multipart boundary is drawn from Math.random"
+- id: GHSA-6jrj-vc65-c983
+  language: javascript
+  repository: https://github.com/mhr3/unzip-stream
+  vulnerable_commit: 4a4be03d5e13ce5408b8be3dee970d15212ca532
+  fix_commit: ab67989719abb4dcc774d02de266151905b8d45a
+  cwe: CWE-22
+  file: lib/unzip-stream.js
+  lines: [[290, 291]]
+  licence: "MIT"
+  verified: "Read the file at the vulnerable commit and the fix diff: the entry-path filter only strips leading ../ so inner ones escape the target"
+- id: GHSA-g239-q96q-x4qm
+  cve: CVE-2025-68155
+  language: javascript
+  repository: https://github.com/vitejs/vite-plugin-react
+  vulnerable_commit: 329c40a600dedc790fca36f2d460dc3d40186f7c
+  fix_commit: 582fba0b9a52b13fcff6beaaa3bfbd532bc5359d
+  cwe: CWE-22
+  file: packages/plugin-rsc/src/plugins/find-source-map-url.ts
+  lines: [[49, 59]]
+  licence: "MIT"
+  verified: "Read the file at the vulnerable commit and the fix diff: a file:// name from the request is read without an allow check"
+- id: GHSA-v273-448j-v4qj
+  cve: CVE-2026-39859
+  language: javascript
+  repository: https://github.com/harttle/liquidjs
+  vulnerable_commit: db4348507e6aa205ab2ba5e3fa273c40767e6764
+  fix_commit: f41c1fc02fe901598f3328118b42b13bc6bc9b04
+  cwe: CWE-22
+  file: src/fs/loader.ts
+  lines: [[47, 55]]
+  licence: "MIT"
+  verified: "Read the file at the vulnerable commit and the fix diff: the root containment check is skipped for root lookups"
+- id: GHSA-8ph8-9q2j-c3rq
+  cve: CVE-2018-25066
+  language: javascript
+  repository: https://github.com/PeterMu/nodebatis
+  vulnerable_commit: 1e3328af31056540cde8c3cdcbd5a37ac42b5c5f
+  fix_commit: 6629ff5b7e3d62ad8319007a54589ec1f62c7c35
+  cwe: CWE-89
+  file: src/lib/sqlBuilder.js
+  lines: [[5, 33]]
+  licence: "ISC (package.json)"
+  verified: "Read the file at the vulnerable commit and the fix diff: table and column names are concatenated into SQL"
+- id: GHSA-x2jc-pwfj-h9p3
+  cve: CVE-2016-10554
+  language: javascript
+  repository: https://github.com/sequelize/sequelize
+  vulnerable_commit: 7dc35e3889e3fa0859b96be41092717444cc2a38
+  fix_commit: c876192aa6ce1f67e22b26a4d175b8478615f42d
+  cwe: CWE-89
+  file: lib/sql-string.js
+  lines: [[40, 54]]
+  licence: "MIT"
+  verified: "Read the file at the vulnerable commit and the fix diff: sqlite strings are backslash-escaped, which sqlite does not honour"
+- id: GHSA-j8r4-32c5-33rc
+  cve: CVE-2026-61784
+  language: javascript
+  repository: https://github.com/cstigler/node-xhtml-purifier
+  vulnerable_commit: 9370430332aa1398cc3f5abae5f335d1d8da032b
+  fix_commit: 21d461ad23e7bc9b3073693d5b51b9b8662044d3
+  cwe: CWE-79
+  file: XHTMLPurifier.js
+  lines: [[148, 148]]
+  licence: "MIT"
+  verified: "Read the file at the vulnerable commit and the fix diff: attribute values are written into HTML unencoded"
+- id: GHSA-vh3f-qppr-j97f
+  cve: CVE-2025-59430
+  language: javascript
+  repository: https://github.com/FrontFin/mesh-web-sdk
+  vulnerable_commit: cf013b85ab95d64c63cbe46d6cb14695474924e7
+  fix_commit: 7f22148516d58e21a8b7670dde927d614c0d15c2
+  cwe: CWE-79
+  file: packages/link/src/Link.ts
+  lines: [[448, 450]]
+  licence: "MIT"
+  verified: "Read the file at the vulnerable commit and the fix diff: a decoded link token is loaded as a URL with no protocol check"
+- id: GHSA-p72p-rjr2-r439
+  language: javascript
+  repository: https://github.com/TerriaJS/terriajs-server
+  vulnerable_commit: 80444d3fda6559b93492b6058c666d4e7f39b7a1
+  fix_commit: 3cbc48475f50a53962f605491d0e60648a29bdf0
+  cwe: CWE-918
+  file: lib/controllers/proxy.js
+  lines: [[187, 194]]
+  licence: "Apache-2.0"
+  verified: "Read the file at the vulnerable commit and the fix diff: the proxy requests any URL it is given, private addresses included"
+- id: GHSA-6jcc-xgcr-q3h4
+  cve: CVE-2025-54888
+  language: javascript
+  repository: https://github.com/fedify-dev/fedify
+  vulnerable_commit: 78a10fcc5c22bbc51e50d19f0fe30d9b0aa36005
+  fix_commit: 14a2f8c6d2c3cbc00c3170a86ad3b7b8555c6847
+  cwe: CWE-863
+  file: src/federation/handler.ts
+  lines: [[652, 667]]
+  licence: "MIT"
+  verified: "Read the file at the vulnerable commit and the fix diff: the activity is routed before the signer is checked against the actor"
+- id: GHSA-3f3p-qhfv-7p8h
+  cve: CVE-2019-1003099
+  language: java
+  repository: https://github.com/jenkinsci/openid-plugin
+  vulnerable_commit: c86cbb4dd57d40749a9ba398b8fbb9bf657af9e0
+  fix_commit: 5a91a74a94e44d87cd61afc2441aab42b7542bf0
+  cwe: CWE-862
+  file: src/main/java/hudson/plugins/openid/OpenIdSsoSecurityRealm.java
+  lines: [[222, 228]]
+  licence: "MIT"
+  verified: "Read the file at the vulnerable commit and the fix diff: doValidate connects to a given URL with no permission check"
+- id: GHSA-6jv7-28mv-qp9c
+  cve: CVE-2022-25195
+  language: java
+  repository: https://github.com/jenkinsci/autonomiq-plugin
+  vulnerable_commit: abfbe8a84d54ec7708c8ef073d56b128baffb1f5
+  fix_commit: e06b1ff67664a90819c9561bbc12f4c6e593d1dc
+  cwe: CWE-862
+  file: src/main/java/io/jenkins/plugins/autonomiq/AutonomiqBuilder.java
+  lines: [[656, 681]]
+  licence: "Apache-2.0"
+  verified: "Read the file at the vulnerable commit and the fix diff: doFillProjectItems connects with supplied credentials with no permission check"
+- id: GHSA-29q4-gxjq-rx5c
+  cve: CVE-2021-21479
+  language: java
+  repository: https://github.com/SAP/scimono
+  vulnerable_commit: 8a09b8cfbb4cb797efac745c7ec3924569513844
+  fix_commit: 413b5d75fa94e77876af0e47be76475a23745b80
+  cwe: CWE-917
+  accept_cwes: [CWE-94]
+  file: scimono-server/src/main/java/com/sap/scimono/entity/schema/validation/ValidationUtil.java
+  lines: [[10, 10]]
+  licence: "Apache-2.0"
+  verified: "Read the file at the vulnerable commit and the fix diff: an attacker-influenced message is used as a Bean Validation template, which evaluates EL"
+- id: GHSA-53jx-vvf9-4x38
+  cve: CVE-2023-24815
+  language: java
+  repository: https://github.com/vert-x3/vertx-web
+  vulnerable_commit: 1c3a0b16ab6721a4cb87194a1dfabbf6c6cdbcc2
+  fix_commit: 9e3a783b1d1a731055e9049078b1b1494ece9c15
+  cwe: CWE-22
+  file: vertx-web/src/main/java/io/vertx/ext/web/impl/Utils.java
+  lines: [[76, 85]]
+  licence: "Apache-2.0"
+  verified: "Read the file at the vulnerable commit and the fix diff: the wildcard remainder is returned without removing dot segments or backslashes"
+- id: GHSA-vph5-2q33-7r9h
+  cve: CVE-2024-23899
+  language: java
+  repository: https://github.com/jenkinsci/git-server-plugin
+  vulnerable_commit: 263f2649153f76e3e36c665e26663f0a09f071df
+  fix_commit: 068ac7cc2574882ef9f5a486e001228a71d881ad
+  cwe: CWE-22
+  file: src/main/java/org/jenkinsci/plugins/gitserver/ssh/AbstractGitCommand.java
+  lines: [[27, 27]]
+  licence: "MIT"
+  verified: "Read the file at the vulnerable commit and the fix diff: args4j expands @file arguments, reading files on the controller"
+- id: GHSA-2chv-87wj-pjv2
+  cve: CVE-2019-15563
+  language: java
+  repository: https://github.com/OHDSI/WebAPI
+  vulnerable_commit: 382fe407b629cf4212b53975e9c2e47deaea1a6a
+  fix_commit: d7b12b2f5234e425e5bc76545e75de0d6eb3f8fd
+  cwe: CWE-89
+  file: src/main/java/org/ohdsi/webapi/service/FeatureExtractionService.java
+  lines: [[113, 115]]
+  licence: "Apache-2.0"
+  verified: "Read the file at the vulnerable commit and the fix diff: the search term is formatted into a LIKE clause"
+- id: GHSA-r38f-c4h4-hqq2
+  cve: CVE-2022-31197
+  language: java
+  repository: https://github.com/pgjdbc/pgjdbc
+  vulnerable_commit: 736f9598c5b32a19c645ad33f118d2c9c266e90e
+  fix_commit: 739e599d52ad80f8dcd6efedc6157859b1a9d637
+  cwe: CWE-89
+  file: pgjdbc/src/main/java/org/postgresql/jdbc/PgResultSet.java
+  lines: [[1421, 1421], [1431, 1431]]
+  licence: "BSD-2-Clause"
+  verified: "Read the file at the vulnerable commit and the fix diff: column names from the database are appended to SQL unquoted"
+- id: GHSA-fmj2-7wx8-qj4v
+  cve: CVE-2020-11988
+  language: java
+  repository: https://github.com/apache/xmlgraphics-commons
+  vulnerable_commit: 2429ace84a6da8137122e7c323f4c5c8112d4d78
+  fix_commit: 57393912eb87b994c7fed39ddf30fb778a275183
+  cwe: CWE-918
+  accept_cwes: [CWE-611]
+  file: src/main/java/org/apache/xmlgraphics/xmp/XMPParser.java
+  lines: [[56, 60]]
+  licence: "Apache-2.0"
+  verified: "Read the file at the vulnerable commit and the fix diff: the transformer parses XMP with external entities allowed"
+- id: GHSA-f8r7-7hv9-7f43
+  cve: CVE-2018-1000188
+  language: java
+  repository: https://github.com/jenkinsci/cas-plugin
+  vulnerable_commit: 8c79249ef87d56c9e66651c6e6e7873ffa85045d
+  fix_commit: 25d952151d61dec3627e875f03ac4f648d5e883d
+  cwe: CWE-918
+  file: src/main/java/org/jenkinsci/plugins/cas/CasSecurityRealm.java
+  lines: [[296, 297]]
+  licence: "MIT"
+  verified: "Read the file at the vulnerable commit and the fix diff: the form check requests any URL with no permission check"
+- id: GHSA-hw26-fw67-qxm9
+  cve: CVE-2020-2112
+  language: java
+  repository: https://github.com/jenkinsci/git-parameter-plugin
+  vulnerable_commit: f1daa529bef163c9b678b537b1d4ff98c2bbc39e
+  fix_commit: 6fd933c5b1af4ec5dc27edfe2c74931dbff69012
+  cwe: CWE-79
+  file: src/main/java/net/uaznia/lukanus/hudson/plugins/gitparameter/GitParameterDefinition.java
+  lines: [[563, 566]]
+  licence: "MIT"
+  verified: "Read the file at the vulnerable commit and the fix diff: the parameter name is put into an HTML id unescaped"
+- id: GHSA-gc2r-ccfh-62v9
+  cve: CVE-2021-22510
+  language: java
+  repository: https://github.com/jenkinsci/hpe-application-automation-tools-plugin
+  vulnerable_commit: 497a143d9a95e9c937501ca329fe0dae22a0d9cd
+  fix_commit: 9fbd698401048644c325751e290f6d901128c1c7
+  cwe: CWE-79
+  file: src/main/java/com/microfocus/application/automation/tools/octane/testrunner/TestsToRunConverterBuilder.java
+  lines: [[222, 222]]
+  licence: "MIT"
+  verified: "Read the file at the vulnerable commit and the fix diff: the conversion result is concatenated into an HTML form response"
+- id: GHSA-fv42-mx39-6fpw
+  cve: CVE-2022-45379
+  language: java
+  repository: https://github.com/jenkinsci/script-security-plugin
+  vulnerable_commit: bab7c8fd5fded0d1ae4ab3745759920fd974a8bd
+  fix_commit: 65867aa471265a16198b92fb439782ba3554da66
+  cwe: CWE-328
+  accept_cwes: [CWE-327]
+  file: src/main/java/org/jenkinsci/plugins/scriptsecurity/scripts/ScriptApproval.java
+  lines: [[392, 396], [411, 412]]
+  licence: "MIT"
+  verified: "Read the file at the vulnerable commit and the fix diff: script approvals are identified by SHA-1"
+- id: GHSA-8vhq-qq4p-grq3
+  cve: CVE-2017-1000487
+  language: java
+  repository: https://github.com/codehaus-plexus/plexus-utils
+  vulnerable_commit: 86c37983bb2bd92b1df43fe73f321ffbfa155070
+  fix_commit: b38a1b3a4352303e4312b2bb601a0d7ec6e28f41
+  cwe: CWE-78
+  file: src/main/java/org/codehaus/plexus/util/cli/shell/BourneShell.java
+  lines: [[164, 169]]
+  licence: "Apache-2.0 (file header)"
+  verified: "Read the file at the vulnerable commit and the fix diff: unifyQuotes leaves quoted shell metacharacters active"
+- id: GHSA-57v5-wqx3-cgj4
+  cve: CVE-2026-72791
+  language: go
+  repository: https://github.com/siyuan-note/siyuan
+  vulnerable_commit: 4515fa257cfae2db0a43844c61de8ef1ac853796
+  fix_commit: 64c26e74bb82c24a73513107684b91cc01335fab
+  cwe: CWE-862
+  file: kernel/api/router.go
+  lines: [[530, 530]]
+  licence: "AGPL-3.0"
+  verified: "Read the file at the vulnerable commit and the fix diff: the route lacks the read-only check its neighbours have"
+- id: GHSA-pxmr-q2x3-9x9m
+  cve: CVE-2024-22197
+  language: go
+  repository: https://github.com/0xJacky/nginx-ui
+  vulnerable_commit: 0a9e23daf4068f5559785e8ae80c098824855325
+  fix_commit: 827e76c46e63c52114a62a899f61313039c754e3
+  cwe: CWE-77
+  file: api/system/settings.go
+  lines: [[29, 35]]
+  licence: "AGPL-3.0"
+  verified: "Read the file at the vulnerable commit and the fix diff: settings holding shell commands are replaced from the request body"
+- id: GHSA-74hp-mggr-hv58
+  cve: CVE-2026-55582
+  language: go
+  repository: https://github.com/sonirico/mcp-shell
+  vulnerable_commit: ae3ed10e6f580ae6a3ae997b7d78bba75552110d
+  fix_commit: f31377fce6ec31114e5a4398c0e5270552bce09f
+  cwe: CWE-78
+  file: security.go
+  lines: [[135, 143]]
+  licence: "MIT"
+  verified: "Read the file at the vulnerable commit and the fix diff: the metacharacter filter omits !, so git aliases run commands"
+- id: GHSA-3gv2-v3jx-r9fh
+  cve: CVE-2025-53632
+  language: go
+  repository: https://github.com/ctfer-io/chall-manager
+  vulnerable_commit: 33d71763f4b8401d6cd6fca30afc8afc8a3837d5
+  fix_commit: 47d188fda5e3f86285e820f12ad9fb6f9930662c
+  cwe: CWE-22
+  file: pkg/scenario/io.go
+  lines: [[53, 53], [77, 77]]
+  licence: "Apache-2.0"
+  verified: "Read the file at the vulnerable commit and the fix diff: zip entry names are joined to the output folder and written"
+- id: GHSA-h4h6-vccr-44h2
+  cve: CVE-2024-44906
+  language: go
+  repository: https://github.com/uptrace/bun
+  vulnerable_commit: b25423b6e08ed0befc92b7bf0fe95934ac589f41
+  fix_commit: 8067a8f13f8d22fb57b76d6800f7aefc12b044cd
+  cwe: CWE-89
+  file: driver/pgdriver/format.go
+  lines: [[68, 79]]
+  licence: "BSD-2-Clause"
+  verified: "Read the file at the vulnerable commit and the fix diff: a negative number after a minus sign forms an SQL comment"
+- id: GHSA-pcwc-3fw3-8cqv
+  cve: CVE-2026-22687
+  language: go
+  repository: https://github.com/Tencent/WeKnora
+  vulnerable_commit: 8ba3be7b01624d298f288e5ba62701df0a4414b0
+  fix_commit: da55707022c252dd2c20f8e18145b2d899ee06a1
+  cwe: CWE-89
+  file: internal/agent/tools/database_query.go
+  lines: [[158, 158], [254, 290]]
+  licence: "MIT"
+  verified: "Read the file at the vulnerable commit and the fix diff: SQL checked only by keyword and regexp is executed raw"
+- id: GHSA-8v65-47jx-7mfr
+  cve: CVE-2026-21859
+  language: go
+  repository: https://github.com/axllent/mailpit
+  vulnerable_commit: dd99a4bcf005955da041659056068f88839daba9
+  fix_commit: 3b9b470c093b3d20b7d751722c1c24f3eed2e19d
+  cwe: CWE-918
+  file: server/handlers/proxy.go
+  lines: [[46, 56]]
+  licence: "MIT"
+  verified: "Read the file at the vulnerable commit and the fix diff: the proxy fetches any http URL from the query string"
+- id: GHSA-v9mp-j8g7-2q6m
+  cve: CVE-2023-24623
+  language: go
+  repository: https://github.com/hakobe/paranoidhttp
+  vulnerable_commit: a5a8577d76f0b1a4f76f7e1bfef66c876eefb15e
+  fix_commit: 07f671da14ce63a80f4e52432b32e8d178d75fd3
+  cwe: CWE-918
+  file: client.go
+  lines: [[124, 126]]
+  licence: "MIT"
+  verified: "Read the file at the vulnerable commit and the fix diff: the unspecified address passes the forbidden-address check"
+- id: GHSA-59jp-pj84-45mr
+  cve: CVE-2026-22772
+  language: go
+  repository: https://github.com/sigstore/fulcio
+  vulnerable_commit: 9325775f9646bf8f9e1d592b70d437469665e5ee
+  fix_commit: eaae2f2be56df9dea5f9b439ec81bedae4c0978d
+  cwe: CWE-918
+  file: pkg/config/config.go
+  lines: [[147, 155]]
+  licence: "Apache-2.0"
+  verified: "Read the file at the vulnerable commit and the fix diff: the issuer pattern is compiled without anchors, so any URL containing it matches"
+- id: GHSA-jvh5-97xg-v99f
+  cve: CVE-2026-79913
+  language: go
+  repository: https://github.com/cloudreve/cloudreve
+  vulnerable_commit: bce08f88e9d8f881e78fd18e7a6598b31922c492
+  fix_commit: 1c5cad6dec7ec3037c6479e3a26a3909995d16a2
+  cwe: CWE-918
+  file: pkg/request/ssrf.go
+  lines: [[189, 195]]
+  licence: "GPL-3.0"
+  verified: "Read the file at the vulnerable commit and the fix diff: addresses in IPv6 transition form bypass the private-address check"
+- id: GHSA-44r7-7p62-q3fr
+  cve: CVE-2019-19794
+  language: go
+  repository: https://github.com/miekg/dns
+  vulnerable_commit: 6d0449f98180253901e9551a10ce679f35ff05be
+  fix_commit: 8ebf2e419df7857ac8919baa05248789a8ffbf33
+  cwe: CWE-338
+  file: msg.go
+  lines: [[99, 119]]
+  licence: "BSD-3-Clause"
+  verified: "Read the file at the vulnerable commit and the fix diff: DNS message ids come from math/rand"
+- id: GHSA-68rr-p4fp-j59v
+  cve: CVE-2025-66630
+  language: go
+  repository: https://github.com/gofiber/fiber
+  vulnerable_commit: 4ff945a6d70c6bb3acb6803d05100e1c7b19ab63
+  fix_commit: eb874b6f6c5896b968d9b0ab2b56ac7052cb0ee1
+  cwe: CWE-338
+  file: utils/common.go
+  lines: [[49, 56], [87, 87]]
+  licence: "MIT"
+  verified: "Read the file at the vulnerable commit and the fix diff: UUIDv4 falls back to a predictable or zero value when crypto/rand fails"
+- id: GHSA-9pr4-rf97-79qh
+  cve: CVE-2026-40262
+  language: go
+  repository: https://github.com/enchant97/note-mark
+  vulnerable_commit: a42a33cec5cfa115d6beaf2a0ea66fceade34d90
+  fix_commit: 6bb62842ccb956870b9bf183629eba95e326e5e3
+  cwe: CWE-79
+  file: backend/handlers/assets.go
+  lines: [[147, 153]]
+  licence: "AGPL-3.0"
+  verified: "Read the file at the vulnerable commit and the fix diff: uploaded assets are served inline with their own content type"

@@ -1,13 +1,12 @@
-"""GraphQL & WebSocket security probes (inspired by zakirkun/deep-eye)."""
+"""GraphQL security probes (inspired by zakirkun/deep-eye)."""
 
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import urlparse
 
 import httpx
 
-from services.target_guard import TargetGuardError, validate_target_url
+from services.target_guard import validate_target_url
 
 _INTROSPECTION_QUERY = {"query": "{ __schema { types { name } } }"}
 _DEEP_BATCH_QUERY = [
@@ -80,71 +79,5 @@ class GraphQLScanner:
         finally:
             if owns:
                 await client.aclose()
-
-        return findings
-
-
-class WebSocketScanner:
-    """Checks WebSocket endpoint configuration for cleartext ws:// and missing Origin validation."""
-
-    def __init__(self, *, allow_private: bool = False) -> None:
-        self.allow_private = allow_private
-
-    async def scan(
-        self,
-        ws_url: str,
-        *,
-        http_client: httpx.AsyncClient | None = None,
-    ) -> list[dict[str, Any]]:
-        parsed = urlparse(ws_url.strip())
-        if parsed.scheme.lower() not in {"ws", "wss"}:
-            raise TargetGuardError(f"Unsupported WebSocket scheme: {parsed.scheme!r}")
-
-        http_equiv = ("https://" if parsed.scheme.lower() == "wss" else "http://") + parsed.netloc + (parsed.path or "/")
-        validate_target_url(http_equiv, allow_private=self.allow_private)
-
-        findings: list[dict[str, Any]] = []
-        if parsed.scheme.lower() == "ws":
-            findings.append(
-                {
-                    "title": "Cleartext WebSocket Transport (ws://)",
-                    "severity": "high",
-                    "category": "insecure-transport",
-                    "owasp_category": "A02",
-                    "cwe": "CWE-319",
-                    "description": f"WebSocket endpoint {ws_url} uses unencrypted ws:// instead of wss://.",
-                    "file_path": ws_url,
-                    "line_start": 1,
-                    "line_end": 1,
-                    "detected_by": "WebSocketScanner",
-                }
-            )
-
-        if http_client is not None:
-            resp = await http_client.get(
-                http_equiv,
-                headers={
-                    "Connection": "Upgrade",
-                    "Upgrade": "websocket",
-                    "Origin": "https://evil-attacker.example",
-                    "Sec-WebSocket-Version": "13",
-                    "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
-                },
-            )
-            if resp.status_code == 101:
-                findings.append(
-                    {
-                        "title": "Cross-Site WebSocket Hijacking (Missing Origin Check)",
-                        "severity": "high",
-                        "category": "cswsh",
-                        "owasp_category": "A01",
-                        "cwe": "CWE-346",
-                        "description": f"WebSocket handshake at {ws_url} accepted untrusted Origin header.",
-                        "file_path": ws_url,
-                        "line_start": 1,
-                        "line_end": 1,
-                        "detected_by": "WebSocketScanner",
-                    }
-                )
 
         return findings

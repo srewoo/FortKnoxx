@@ -1,4 +1,4 @@
-"""Tests for Decepticon-inspired features: repo attack graph, specialist containers, onboard CLI, agent planner."""
+"""Tests for Decepticon-inspired features: repo attack graph, specialist containers, onboard CLI."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from typing import Any
 import pytest
 
 from cli.onboard import main as onboard_main
-from engines.triage.agent_planner import MultiStepAttackPlanner
 from services.attack_chain import correlate_repo_attack_graph
 from services.specialist_containers import SpecialistContainerManager
 
@@ -92,38 +91,3 @@ def test_onboard_cli_writes_0600_env(tmp_path: Path):
     assert "ENCRYPTION_MASTER_KEY=" in text
     mode = stat.S_IMODE(env_path.stat().st_mode)
     assert mode == 0o600
-
-
-@pytest.mark.asyncio
-async def test_multi_step_agent_planner_executes_with_adversarial_verifier():
-    async def fake_generate(**kwargs):
-        return '{"verdict": "verified", "confidence": 0.94, "reason": "Confirmed unauth path"}'
-
-    orch = SimpleNamespace(generate_completion=fake_generate)
-    planner = MultiStepAttackPlanner()
-    findings = [
-        {
-            "id": "v1",
-            "severity": "high",
-            "category": "cors-reflection",
-            "title": "CORS reflection",
-            "cwe": "CWE-942",
-            "triage": {"verdict": "true_positive"},
-        },
-        {
-            "id": "v2",
-            "severity": "high",
-            "category": "unauthenticated-access",
-            "title": "Unauth endpoint",
-            "cwe": "CWE-306",
-            "triage": {"verdict": "true_positive"},
-        },
-    ]
-    out = await planner.execute_plan(
-        findings=findings,
-        discovered_endpoints={"graphql_urls": ["https://app.example/graphql"]},
-        orchestrator=orch,
-    )
-    assert len(out["chains"]) >= 1
-    assert len(out["planned_steps"]) >= 2
-    assert out["verified_candidates"] == 2

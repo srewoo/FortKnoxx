@@ -1,60 +1,89 @@
 # FortKnoxx Benchmark Harness
 
-Run the FortKnoxx scanner stack against published vulnerability datasets
-and produce precision / recall / F1 numbers — per scanner, per CWE.
+Runs the SAST scanners against labelled datasets and reports recall, precision
+and false-positive rate per scanner and weakness family. Live-scan benchmarks
+are separate: see [`dast/README.md`](dast/README.md).
 
-The point: turn AI-scanner claims into measurable evidence.
+The datasets below are synthetic or close to it. For recall on real, publicly
+fixed vulnerabilities see [`cve_corpus/`](cve_corpus/README.md).
 
 ## Datasets
 
-| Dataset | Language | Cases | License | Use |
-| --- | --- | --- | --- | --- |
-| OWASP Benchmark v1.2 | Java | ~3 000 | Apache-2.0 | SAST primary |
-| Juliet Test Suite (NIST) | Java, C, C++ | ~64 000 | NIST PD | Cross-language |
-| SecurityEval | Python | ~130 | MIT | LLM-vuln targeted |
-| BigVul | C/C++ | ~3 700 real CVEs | MIT | Real-world |
+| Dataset | Language | Labelled cases | Source |
+| --- | --- | --- | --- |
+| `owasp_benchmark` | Java | vulnerable and benign | pinned git commit |
+| `juliet_java` | Java | vulnerable and benign, per testcase | archive with a pinned SHA-256 |
+| `security_eval` | Python | vulnerable only | pinned git commit |
+| `go_suite` | Go | vulnerable and benign | tracked in `datasets_local/` |
 
-Datasets are **not** vendored. `benchmarks/datasets/fetch.sh` clones each
-into `benchmarks/datasets/<name>/` on demand.
+Fetched datasets live in `benchmarks/datasets/<name>/` and are not committed.
 
-## Layout
+## Running
 
-```
-benchmarks/
-├── harness/        # runner code (Python)
-│   ├── runner.py
-│   ├── ground_truth.py
-│   ├── metrics.py
-│   └── adapters/   # one adapter per dataset
-├── datasets/       # gitignored, populated by fetch.sh
-│   └── fetch.sh
-├── results/        # gitignored; per-run JSON + Markdown
-└── README.md
-```
-
-## Quick start
+The harness needs Python 3.11, the backend's dependencies
+(`backend/requirements-base.txt`; `backend/venv` is used when present), Semgrep,
+and gosec with a Go toolchain for Go code. Run from the repository root.
 
 ```bash
-make benchmark                                # all datasets, all scanners
-make benchmark DATASET=owasp_benchmark        # just one dataset
-make benchmark SCANNERS=semgrep,bandit        # scanner subset
+make benchmark                                   # fetch the Java and Python datasets and run them
+make benchmark DATASETS=owasp_benchmark          # one dataset
+make benchmark SCANNERS=fortknoxx,semgrep        # scanner subset
+make benchmark-go                                # the quick Go suite, no download
+make benchmark-floors RESULTS="benchmarks/results/<run>/*.json"
+make benchmark-test                              # the harness's own tests
 ```
 
-The harness emits two artifacts under `benchmarks/results/<timestamp>/`:
+Options for `python -m benchmarks.harness.runner` (or `BENCH_ARGS=` with make):
 
-* `raw.json`     — every prediction vs ground-truth pair.
-* `summary.md`   — precision / recall / F1 / FP-rate per scanner per CWE.
+| Option | Effect |
+| --- | --- |
+| `--repeat N` | run each dataset N times and report min, median and max |
+| `--publish-date YYYY-MM-DD` | also write `docs/benchmarks/history/<date>-<dataset>.json` |
+| `--output-dir DIR` | where result files go (default `benchmarks/results`) |
+| `--no-latest` | leave `docs/benchmarks/latest.md` alone |
 
-`docs/benchmarks/latest.md` is updated symlink-style on every run so the
-top of the doc tree always shows current numbers.
+## A run either measures everything or fails
 
-## Reproducibility
+If a requested engine is missing, times out, errors or writes output that cannot
+be read, if a dataset is not fetched, or a scanner name is unknown, then that
+dataset's files say `FAILED`, carry no table and give the reason, the exit code
+is 1 and `latest.md` is not touched. The same applies to Semgrep ending with an
+exit code other than 0 or 1 (unless every error names a single file) and to any
+engine that reports it checked no files.
 
-The runner pins:
+A successful run replaces only the sections of `latest.md` for the datasets it
+measured. A section that lists a scanner the new run left out is kept.
 
-* Scanner versions (recorded into `summary.md`).
-* Dataset commit SHAs (`benchmarks/datasets/.shas`).
-* Python version + key package versions.
+An engine that does not apply (gosec without Go files, bandit without Python
+files) is listed as `not_run`. One that skipped single files is `partial`, with
+the files listed.
 
-So `make benchmark` from a fresh clone produces matching numbers — that's
-the whole point of publishing them.
+## What is in a result file
+
+`benchmarks/results/<timestamp>/<dataset>.json` and `.md`:
+
+* `overall` and `metrics`: per scanner, and per weakness family.
+* **Precision (scorecard)**: a case counts only for its own weakness.
+  **Precision (strict)**: other-family, unclassified, unlabelled and
+  needs-review findings count against the scanner.
+* `soundness`: vulnerable cases a raw scanner reported and the FortKnoxx
+  pipeline then removed, with their ids.
+* `engines`: how each engine ended.
+* `provenance`: tool versions, a digest per Semgrep registry pack and local rule
+  file, a digest of the scanned files and answer key, and the source commit and
+  whether the tree had uncommitted changes.
+
+The `fortknoxx` scanner is Semgrep, Bandit and Gosec plus the Java dataflow
+detector, filtered by the dataflow verifier. The product's later triage stages
+are not part of it.
+
+## Floors
+
+[`floors.yaml`](floors.yaml) holds the minimum recall and precision, the maximum
+false-positive rate and the maximum number of soundness violations per dataset
+and scanner. CI runs the Go suite against it on every pull request
+(`.github/workflows/benchmark.yml`) and the large datasets nightly
+(`benchmark-nightly.yml`).
+
+Registry rules change upstream, so two runs of the same code can differ. Compare
+the pack digests in the two result files to tell that apart from a code change.

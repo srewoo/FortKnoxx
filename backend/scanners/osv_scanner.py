@@ -17,7 +17,7 @@ import os
 import shutil
 from typing import Dict, List
 
-from utils.scanner_env import scanner_env
+from utils import scanner_proc
 
 logger = logging.getLogger(__name__)
 
@@ -39,13 +39,15 @@ class OSVScanner:
             logger.warning("osv-scanner not installed; skipping. Install: brew install osv-scanner")
             return []
 
-        cmd = [self.binary, "--format", "json", "--recursive", repo_path]
+        # Go call analysis (on by default) builds the repository's code.
+        # --no-ignore: .gitignore hides tracked files.
+        cmd = [self.binary, "--format", "json", "--recursive", "--no-call-analysis=go", "--no-ignore", repo_path]
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await scanner_proc.create_subprocess_exec(
                 *cmd,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
-                env=scanner_env(),
+                needs_network=True, checkout=repo_path,
             )
             stdout, stderr = await proc.communicate()
         except OSError as exc:

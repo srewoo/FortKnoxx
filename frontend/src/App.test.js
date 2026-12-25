@@ -67,6 +67,8 @@ describe("App", () => {
     expect(container.querySelector('[data-testid="nav-dashboard"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="nav-add-repo"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="nav-settings"]')).not.toBeNull();
+    // An icon alone has no name for a screen reader, and no meaning for a newcomer.
+    expect(container.querySelector('[data-testid="nav-settings"]').textContent).toBe("Settings");
   });
 
   it("should render the dashboard route inside the layout", async () => {
@@ -77,13 +79,13 @@ describe("App", () => {
 
   it("should not ask for an API key on the dashboard when a custom LLM API is saved", async () => {
     await open("/", ADMIN);
-    expect(container.textContent).toContain("Needs API Key");
+    expect(container.textContent).toContain("Needs a model key");
     await act(async () => root.unmount());
     container.remove();
     global.mockLlmKeys = { custom_llm_endpoint: true };
     await open("/", ADMIN);
     delete global.mockLlmKeys;
-    expect(container.textContent).not.toContain("Needs API Key");
+    expect(container.textContent).not.toContain("Needs a model key");
     expect(container.textContent).not.toContain("Connect an LLM");
     expect(container.textContent).toContain("Custom API");
   });
@@ -104,5 +106,22 @@ describe("App", () => {
     await open("/settings", ["settings:view"]);
     expect(has("settings-title")).toBe(true);
     expect(has("tokens-card")).toBe(false);
+  });
+
+  it("should say a page does not exist instead of showing a blank one", async () => {
+    await open("/no/such/page", ADMIN);
+    expect(has("not-found")).toBe(true);
+    expect(has("nav-dashboard")).toBe(true);
+  });
+
+  it("should open one part of settings by its address", async () => {
+    await open("/settings/access", ADMIN);
+    expect(has("tokens-card")).toBe(true);
+    expect(has("settings-part-scanning")).toBe(false);
+    await act(async () => root.unmount());
+    container.remove();
+    await open("/settings/access", ["settings:view"]);
+    expect(has("tokens-card")).toBe(false);
+    expect(has("page-empty")).toBe(true);
   });
 });

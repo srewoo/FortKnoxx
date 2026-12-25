@@ -16,12 +16,12 @@ import asyncio
 import json
 import os
 import shutil
-import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any
 
-from utils.scanner_env import scanner_env
+from utils import scanner_proc
+from utils.checkout_view import checkout_view, without_names
 
 _SEVERITY = {"CRITICAL": "critical", "HIGH": "high", "MEDIUM": "medium", "LOW": "low", "INFO": "info", "TRACE": "info"}
 _TIMEOUT_S = 900
@@ -69,6 +69,11 @@ class KICSScanner:
     async def scan(self, repo_path: str) -> list[dict[str, Any]]:
         if not self.kics_path:
             raise RuntimeError("KICS not available")
+        # A kics.config in the scanned folder can point KICS at the repository's own queries.
+        with checkout_view(repo_path, without_names("kics.config")) as view:
+            return await self._scan_view(view)
+
+    async def _scan_view(self, repo_path: str) -> list[dict[str, Any]]:
         with tempfile.TemporaryDirectory(prefix="fk_kics_") as out_dir:
             cmd = [
                 self.kics_path,
@@ -85,7 +90,7 @@ class KICSScanner:
                 "--ignore-on-exit",
                 "results",
             ]
-            proc = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, text=True, timeout=_TIMEOUT_S, env=scanner_env())
+            proc = await asyncio.to_thread(scanner_proc.run, cmd, capture_output=True, text=True, timeout=_TIMEOUT_S, needs_network=False, checkout=repo_path, writable=[out_dir])
             report = Path(out_dir) / "results.json"
             if proc.returncode != 0 or not report.is_file():
                 raise RuntimeError(f"KICS exited {proc.returncode}: {proc.stderr[-300:]}")

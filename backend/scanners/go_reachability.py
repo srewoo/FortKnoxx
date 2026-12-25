@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from utils.scanner_env import scanner_env
+from utils import scanner_proc
 
 logger = logging.getLogger(__name__)
 
@@ -130,12 +130,15 @@ def _hidden_by_build_tags(stdout: str) -> bool:
 
 def _run(cmd: list[str], module: Path, overlay: str) -> subprocess.CompletedProcess[str]:
     env = {
-        **scanner_env(),
         "GOFLAGS": f"{os.environ.get('GOFLAGS', '')} -overlay={overlay}".strip(),
         "GOTOOLCHAIN": "local",
+        "CGO_ENABLED": "0",  # no C compiler on the repository's #cgo lines
         "GIT_TERMINAL_PROMPT": "0",
     }
-    return subprocess.run(cmd, cwd=module, env=env, capture_output=True, text=True, timeout=_TIMEOUT_S)  # noqa: S603
+    return scanner_proc.run(
+        cmd, cwd=str(module), extra_env=env, capture_output=True, text=True, timeout=_TIMEOUT_S,
+        needs_network=True, checkout=str(module), repo_writable=True, readable=[overlay],
+    )  # fmt: skip
 
 
 def _analyse_module(module: Path, result: GoReachability) -> None:

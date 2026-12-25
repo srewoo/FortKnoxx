@@ -6,7 +6,7 @@ import { configuredLlmProviders } from "@/lib/llmProviders";
 import axios from "axios";
 import { toast } from "sonner";
 import AiSetupPrompts from "./AiSetupPrompts";
-import AiStatusCards from "./AiStatusCards";
+import EngineStatus from "./EngineStatus";
 import GitIntegrationsStatus from "./GitIntegrationsStatus";
 import QuickSetupBanner from "./QuickSetupBanner";
 import RepositoriesHeader from "./RepositoriesHeader";
@@ -139,7 +139,7 @@ const Dashboard = () => {
         repositories={repositories}
       />
 
-      <AiStatusCards aiStatus={aiStatus} />
+      <EngineStatus aiStatus={aiStatus} />
 
       <AiSetupPrompts aiStatus={aiStatus} navigate={navigate} />
 

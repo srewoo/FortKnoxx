@@ -13,10 +13,13 @@ import os
 from dataclasses import dataclass, field
 from typing import Any
 
+from engines.triage.evidence_gate import NEEDS_REVIEW
+from engines.triage.hidden import record_merge, removed
 from services.finding_paths import normalise_paths
 from services.normalisation import normalize_severity
 from utils.false_positive_filter import filter_false_positives, get_filter_stats
 
+from .ignored import _ignore_rules
 from .tracking import ScanContext
 
 logger = logging.getLogger(__name__)
@@ -27,15 +30,21 @@ class Refined:
     vulnerabilities: list[dict]
     review_findings: list[dict] = field(default_factory=list)
     suppressed: list[dict] = field(default_factory=list)
+    merged: list[dict] = field(default_factory=list)  # reports folded into another finding
     dataflow_counts: dict = field(default_factory=dict)
     review_stats: dict = field(default_factory=dict)
+    # Suppression settings of the repository that could not be used, for the scan's status reasons.
+    config_problems: list[dict] = field(default_factory=list)
 
 
-def _filter(vulns: list[dict]) -> list[dict]:
+def _filter(vulns: list[dict], removed: list[dict], unproven: frozenset[str]) -> list[dict]:
     before = len(vulns)
-    vulns = filter_false_positives(
-        vulns, confidence_threshold="medium", enable_deduplication=True, enable_context_filtering=True
-    )
+    # Where a pull request chose a file's name, the name is no reason to drop what is in it.
+    chosen = [v for v in vulns if v.get("file_path") in unproven]
+    others = [v for v in vulns if v.get("file_path") not in unproven]
+    vulns = filter_false_positives(others, "medium", enable_context_filtering=True, dropped=removed)
+    if chosen:
+        vulns += filter_false_positives(chosen, "medium", enable_context_filtering=False, dropped=removed)
     stats = get_filter_stats(before, len(vulns))
     logger.info(
         "False positive filtering: %d -> %d (%s%% reduction)", before, len(vulns), stats["reduction_percent"]
@@ -77,32 +86,30 @@ async def _dataflow(vulns: list[dict], repo_path: str) -> tuple[list[dict], list
     return await asyncio.to_thread(dataflow_gate.apply_dataflow_verification, vulns, repo_path)
 
 
-def _ignore_rules(vulns: list[dict], repo_path: str) -> tuple[list[dict], list[dict]]:
-    """The repository's own .fortknoxx/ignore.yml; matches go to ``suppressed`` with the justification."""
-    from engines.triage.cwe_map import canonical_cwe_family
-    from engines.triage.ignore import apply_ignore_rules
+async def _rate_as_the_gate_will(vulns: list[dict], db: Any) -> None:
+    """Severity floors and known exploitation can make a finding blocking later in the pipeline."""
+    from engines.triage.severity_floors import apply_severity_floors
+    from services.contextual_risk import cve_of, load_kev_catalog
 
-    for vuln in vulns:
-        vuln.setdefault("cwe_family", canonical_cwe_family(str(vuln.get("cwe") or "") or None))
-    kept, meta = apply_ignore_rules(vulns, repo_path)
-    ignored = [
-        {
-            **m["finding"],
-            "suppressed_reason": f"ignore.yml: {m['rule'].get('justification') or 'no reason given'}",
-        }
-        for m in meta["suppressed"]
-    ]
-    return kept, ignored
+    apply_severity_floors(vulns)
+    with_cve = [(v, cve) for v in vulns if (cve := cve_of(v))]
+    listed = await load_kev_catalog(db) if with_cve else frozenset()
+    if listed:  # an empty catalogue means the feed is down: leave "kev" unknown
+        for vuln, cve in with_cve:
+            vuln["kev"] = cve in listed
 
 
-async def _remember_decisions(vulns: list[dict], repo_id: str, db: Any) -> int:
+async def _remember_decisions(vulns: list[dict], ctx: ScanContext, db: Any) -> int:
     """Earlier human decisions about the same findings. Rollback: FORTKNOXX_TRIAGE_MEMORY=0."""
     if db is None or os.environ.get("FORTKNOXX_TRIAGE_MEMORY", "1") == "0":
         return 0
+    from services.scan_verdict import policy_of
     from services.triage_memory import apply_decisions, load_decisions
 
     try:
-        return apply_decisions(vulns, await load_decisions(db, repo_id))
+        await _rate_as_the_gate_will(vulns, db)
+        policy = policy_of(await db.scans.find_one({"id": ctx.scan_id}, {"_id": 0, "profile": 1}) or {})
+        return apply_decisions(vulns, await load_decisions(db, ctx.repo_id), policy)
     except Exception:  # noqa: BLE001 - without the memory findings are shown again, which is the safe side
         logger.exception("Could not load earlier triage decisions")
         return 0
@@ -176,53 +183,106 @@ async def _enrich(vulns: list[dict], ctx: ScanContext) -> list[dict]:
 
 
 def _evidence_gate(vulns: list[dict]) -> tuple[list[dict], list[dict]]:
-    """CWE severity floors, then location-less/heuristic findings go to a "needs review" tier."""
+    """Location-less and heuristic findings go to a "needs review" tier."""
     from engines.triage import evidence_gate
-    from engines.triage.severity_floors import apply_severity_floors
 
-    apply_severity_floors(vulns)
     if not evidence_gate.enabled():
         return vulns, []
     return evidence_gate.apply_evidence_gate(vulns)
 
 
-def _identify(vulns: list[dict], repo_path: str) -> list[dict]:
+async def _score_and_split(vulns: list[dict], repo_id: str, db: Any) -> tuple[list[dict], list[dict]]:
+    """Both tiers are scored: the gate fails on a known-exploited flaw wherever it was filed."""
+    confirmed, review = _evidence_gate(vulns)
+    ranked = await _risk_scores(confirmed + review, repo_id, db)
+    return (
+        [v for v in ranked if v.get("triage_tier") != NEEDS_REVIEW],
+        [v for v in ranked if v.get("triage_tier") == NEEDS_REVIEW],
+    )
+
+
+def _unfold(vulns: list[dict], repo_path: str, merged: list[dict]) -> list[dict]:
+    """Copies a scanner already folded into one finding are recorded like any other merge."""
+    for vuln in vulns:
+        for copy in normalise_paths(vuln.pop("folded_copies", []), repo_path):
+            record_merge(vuln, copy, merged)
+    return vulns
+
+
+def _identify(vulns: list[dict], repo_path: str, merged: list[dict]) -> list[dict]:
     """Same file, same package, same defect: recognise them before anything is counted."""
     from engines.triage.advisories import SEVERITY_ORDER, fold_go_stdlib, merge_dependencies
 
     for vuln in vulns:
         severity = normalize_severity(vuln.get("severity"))
         vuln["severity"] = severity if severity in SEVERITY_ORDER else "medium"
-    return fold_go_stdlib(merge_dependencies(normalise_paths(vulns, repo_path)), repo_path)
+    packages = merge_dependencies(normalise_paths(vulns, repo_path), merged)
+    return fold_go_stdlib(packages, repo_path, merged)
 
 
-async def refine(vulns: list[dict], ctx: ScanContext, db: Any) -> Refined:
-    if not vulns:
-        return Refined(vulnerabilities=[])
-    from engines.triage.dev_dependencies import mark_dev_only
+async def _deterministic(vulns: list[dict], ctx: ScanContext) -> Refined:
+    """Everything that needs no history and no model. Removals are recorded, never discarded."""
     from engines.triage.identity import set_identities
+    from engines.triage.inline_suppression import split_inline_suppressed
     from engines.triage.merge import merge_same_line
     from engines.triage.secret_tier import grade_secrets
     from engines.triage.test_code import mark_test_code
 
     path = ctx.repo_path
-    vulns, dummies = await _placeholders(_identify(vulns, path), path)
+    removals: list[dict] = []
+    unproven: frozenset[str] = getattr(ctx, "unproven_paths", frozenset())
+    identified = _unfold(_identify(vulns, path, removals), path, removals)
+    vulns, dummies = await _placeholders(identified, path)
+    # Before anything is merged: a muted report must not take another scanner's finding with it.
+    vulns, muted = split_inline_suppressed(vulns, getattr(ctx, "comment_added", None))
     grade_secrets(vulns, path)
-    in_tests = mark_test_code(vulns)
-    vulns = _validation_gate(merge_same_line(_filter(vulns)))
-    out = Refined(vulnerabilities=vulns)
-    vulns, refuted, out.dataflow_counts = await _dataflow(vulns, path)
-    set_identities(vulns, path)
-    vulns, ignored = _ignore_rules(vulns, path)
-    out.suppressed = dummies + refuted + ignored
-    if vulns:
-        out.review_stats["in_test_code"] = in_tests
-        out.review_stats["dev_only"] = await asyncio.to_thread(mark_dev_only, vulns, path)
+    in_tests = mark_test_code(vulns, unproven)
+    vulns = _validation_gate(merge_same_line(_filter(vulns, removals, unproven), removals))
+    vulns, refuted, dataflow_counts = await _dataflow(vulns, path)
+    await asyncio.to_thread(set_identities, vulns, path)
+    await asyncio.to_thread(set_identities, muted, path)
+    vulns, ignored, config_problems = _ignore_rules(vulns, path)
+    suppressed = [removed(d, "placeholder", str(d.get("suppressed_reason"))) for d in dummies]
+    suppressed += [removed(m, "inline_comment", str(m.get("suppressed_reason"))) for m in muted]
+    suppressed += [removed(r, "dataflow", str(r.get("suppressed_reason"))) for r in refuted]
+    suppressed += ignored + [r for r in removals if r["suppressed_stage"] != "deduplication"]
+    return Refined(
+        vulnerabilities=vulns,
+        suppressed=suppressed,
+        merged=[r for r in removals if r["suppressed_stage"] == "deduplication"],
+        dataflow_counts=dataflow_counts,
+        review_stats={"in_test_code": in_tests} if vulns else {},
+        config_problems=config_problems,
+    )
+
+
+async def refine(vulns: list[dict], ctx: ScanContext, db: Any) -> Refined:
+    if not vulns:  # a broken ignore file is still worth saying
+        return Refined(vulnerabilities=[], config_problems=_ignore_rules([], ctx.repo_path)[2])
+    from engines.triage.dev_dependencies import mark_dev_only
+    from engines.triage.severity_floors import apply_severity_floors
+
+    path = ctx.repo_path
+    out = await _deterministic(vulns, ctx)
+    vulns = out.vulnerabilities
+    if not vulns:
+        return out
+    apply_severity_floors(vulns)  # before anything that treats a finding by its severity
+    out.review_stats["dev_only"] = await asyncio.to_thread(
+        mark_dev_only, vulns, path, getattr(ctx, "unproven_paths", frozenset())
+    )
+    spend = not getattr(ctx, "ended_early", False)  # minutes and money: not after a timeout or cancel
+    if spend:
         out.review_stats["reachability"] = await _reachability(vulns, path)
-        out.review_stats["remembered"] = await _remember_decisions(vulns, ctx.repo_id, db)
+    out.review_stats["remembered"] = await _remember_decisions(vulns, ctx, db)
+    if spend:
         out.review_stats["llm"] = await _llm_review(vulns, path, db)
-        vulns = await _enrich(vulns, ctx)
-        vulns, out.review_findings = _evidence_gate(vulns)
-        vulns = await _risk_scores(vulns, ctx.repo_id, db)
-    out.vulnerabilities = vulns
+    vulns = await _enrich(vulns, ctx)
+    out.vulnerabilities, out.review_findings = await _score_and_split(vulns, ctx.repo_id, db)
     return out
+
+
+def unrefined(vulns: list[dict], repo_path: str) -> Refined:
+    """For findings whose triage failed: comparable paths and severities, nothing removed."""
+    merged: list[dict] = []  # the same advisory reported twice is folded, and kept on record
+    return Refined(vulnerabilities=_identify(vulns, repo_path, merged), merged=merged)

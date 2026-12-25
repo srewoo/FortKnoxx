@@ -137,7 +137,7 @@ async def test_a_verdict_does_not_outlive_the_code_it_was_about(repo):
 
 @pytest.mark.parametrize(
     ("severity", "confidence", "demoted"),
-    [("critical", 1.0, False), ("high", 0.8, False), ("high", 0.95, True), ("medium", 0.8, True)],
+    [("critical", 1.0, False), ("high", 0.8, False), ("high", 0.95, False), ("medium", 0.8, True)],
 )
 def test_the_more_serious_the_surer_the_model_must_be(severity, confidence, demoted):
     finding = _finding(severity=severity, triage={"verdict": "likely_fp", "confidence": confidence})

@@ -25,7 +25,7 @@ NEW, RELATED = "new", "related"
 _NEAR = 3
 
 
-def _look(finding: dict[str, Any]) -> tuple[str, str, str] | None:
+def look(finding: dict[str, Any]) -> tuple[str, str, str] | None:
     """File, weakness and code: the same for an old finding whose surroundings changed.
 
     A fingerprint contains the neighbouring lines, so editing those gives an
@@ -48,11 +48,24 @@ class Known:
         rows = list(findings)
         return cls(
             frozenset(f["fingerprint"] for f in rows if f.get("fingerprint")),
-            frozenset(look for f in rows if (look := _look(f))),
+            frozenset(key for f in rows if (key := look(f))),
         )
 
     def __contains__(self, finding: dict[str, Any]) -> bool:
-        return finding.get("fingerprint") in self.fingerprints or _look(finding) in self.looks
+        identities = {finding.get("fingerprint"), finding.get("legacy_fingerprint")}
+        return bool(identities & self.fingerprints) or look(finding) in self.looks
+
+
+def _as_before_the_move(finding: dict[str, Any], old_path: str) -> dict[str, Any]:
+    named, earlier = finding.get("previous_fingerprints") or (None, None)
+    return {**finding, "file_path": old_path, "fingerprint": named, "legacy_fingerprint": earlier}
+
+
+def _is_known(finding: dict[str, Any], changes: Changes, known: Known | None) -> bool:
+    if not known:
+        return False
+    old_path = changes.renamed.get(str(finding.get("file_path")))
+    return finding in known or bool(old_path and _as_before_the_move(finding, old_path) in known)
 
 
 def in_changed_files(findings: Iterable[dict[str, Any]], changes: Changes) -> list[dict[str, Any]]:
@@ -81,19 +94,25 @@ def _role(finding: dict[str, Any], changes: Changes, known: Known | None) -> str
     path = str(finding.get("file_path"))
     if path not in changes.files:
         return None
+    # A file moved into place is new code, unless its finding was there under the old name. With no
+    # earlier scan to say so, a rename that changes nothing about how the file is used counts as that:
+    # ``ci.yml.disabled`` or ``notes.txt`` renamed into use does not.
+    moved = path in changes.renamed and (
+        _is_known(finding, changes, known) or (known is None and path not in changes.switched_on)
+    )
+    if path in changes.created and not moved:
+        return NEW
     if is_dependency(finding):
         if path in changes.unreadable or _mentions(changes.added_text.get(path, ""), package_of(finding)[0]):
             return NEW
-    elif (
-        path in changes.created
-        or (path in changes.unreadable and not (known and finding in known))
-        or _touches(finding, changes.added_lines.get(path, set()))
+    elif (path in changes.unreadable and not _is_known(finding, changes, known)) or _touches(
+        finding, changes.added_lines.get(path, set())
     ):
         return NEW
     is_near = _touches(finding, changes.edited_lines.get(path, set()), within=_NEAR)
     if known is None:  # nobody can tell whether it is new, so it is shown but doesn't block
         return RELATED if is_near else None
-    if finding in known:
+    if _is_known(finding, changes, known):
         return None
     return NEW if is_near and not is_dependency(finding) else RELATED
 

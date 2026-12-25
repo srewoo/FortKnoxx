@@ -16,3 +16,12 @@ async def locate(
         if finding := await db[name].find_one(query, projection or {"_id": 0}):
             return name, finding
     return None
+
+
+# Everything a scan wrote about its findings.
+_OF_A_SCAN = (*COLLECTIONS, "hidden_findings", "quality_issues", "compliance_issues")
+
+
+async def delete_scan_findings(db: Any, scan_id: str) -> None:
+    for name in _OF_A_SCAN:
+        await getattr(db, name).delete_many({"scan_id": scan_id})

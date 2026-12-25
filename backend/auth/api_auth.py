@@ -38,6 +38,7 @@ from fastapi import HTTPException, Request, status
 
 from .models import UserRole
 from .principal import DEFAULT_TENANT, Principal
+from .throttle import throttled
 
 logger = logging.getLogger(__name__)
 
@@ -173,7 +174,12 @@ async def require_api_auth(request: Request) -> Principal:
         principal = Principal(token_id="auth-disabled", kind="disabled", role=UserRole.ADMIN)  # noqa: S106
         request.state.principal = principal
         return principal
-    principal = await resolve_token(_extract_token(request))
+    principal = None
+    if token := _extract_token(request):
+        async with throttled(request, token) as attempt:
+            principal = await resolve_token(token)
+            if principal is None:
+                attempt.reject()
     if principal is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

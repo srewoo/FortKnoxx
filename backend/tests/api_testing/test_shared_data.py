@@ -5,7 +5,8 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from engines.api_testing.access_runner import AccessRunConfig, _merged, run_access_tests
+from engines.api_testing.access_report import merged as _merged
+from engines.api_testing.access_runner import AccessRunConfig, run_access_tests
 from engines.api_testing.checks.shared_data import exposed
 from engines.api_testing.scan_access import _distinct
 

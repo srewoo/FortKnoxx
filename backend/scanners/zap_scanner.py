@@ -6,7 +6,7 @@ Runs ZAP in baseline mode for quick security scans
 import json
 import logging
 import os
-import subprocess
+import shutil
 from typing import Dict, List
 
 from scanners.problems import scan_problem
@@ -253,26 +253,5 @@ def _check_web_configs(repo_path: str) -> List[Dict]:
 
 def _is_zap_installed() -> bool:
     """Check if OWASP ZAP is installed"""
-    try:
-        # Check for zap command
-        result = subprocess.run(
-            ["which", "zap-baseline.py"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-            env=scanner_env()
-        )
-        if result.returncode == 0:
-            return True
-
-        # Check for zaproxy
-        result = subprocess.run(
-            ["which", "zaproxy"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-            env=scanner_env()
-        )
-        return result.returncode == 0
-    except Exception:
-        return False
+    path = scanner_env().get("PATH")
+    return any(shutil.which(name, path=path) for name in ("zap-baseline.py", "zaproxy"))

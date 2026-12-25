@@ -17,10 +17,10 @@ See `docs/adr/ADR-002-migration-plan.md#phase-11`.
 | Tool                        | Purpose                                                |
 | --------------------------- | ------------------------------------------------------ |
 | `fortknoxx.scan_repo`       | Trigger a full scan against a repo URL or local path   |
-| `fortknoxx.scan_diff`       | Scan only the staged or HEAD diff                      |
+| `fortknoxx.scan_diff`       | Scan what a branch or commit changes                   |
 | `fortknoxx.get_findings`    | List findings for a scan, filterable by severity etc.  |
 | `fortknoxx.get_finding_detail` | Full detail for one finding                          |
-| `fortknoxx.suggest_fix`     | LLM-backed remediation patch proposal                  |
+| `fortknoxx.suggest_fix`     | Patch proposal, with what was checked about it         |
 | `fortknoxx.suppress_finding`| Mark false-positive (audit-logged)                     |
 | `fortknoxx.policy_check`    | "Would this PR pass our security gate?"                |
 

@@ -7,6 +7,7 @@ projections from Mongo. Score-summary endpoints delegate to
 Path conventions (preserved from server.py):
   /api/vulnerabilities/{scan_id}        — by scan
   /api/vulnerabilities/repo/{repo_id}   — across all scans of a repo
+  /api/vulnerabilities/{scan_id}/hidden — what the pipeline left out, and why
   /api/quality/{scan_id}                — by scan
   /api/quality/repo/{repo_id}           — across all scans
   /api/quality/summary/{scan_id}        — aggregated metrics
@@ -21,12 +22,14 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from api import deps
 from engines.triage.evidence_gate import CONFIRMED_QUERY, NEEDS_REVIEW
 from api.schemas import Vulnerability
-from services.finding_shape import complete_finding
+from engines.triage.hidden import Stage
+from services import hidden_findings
+from services.finding_shape import complete_finding, public_row
 from services.scan_verdict import findings_by_scan_id
 from services.scoring import calculate_compliance_score, calculate_quality_score
 
@@ -34,6 +37,7 @@ router = APIRouter(tags=["findings"])
 
 
 def _hydrate_created_at(records: list[dict]) -> list[dict]:
+    records = [public_row(record) for record in records]
     for record in records:
         if isinstance(record.get("created_at"), str):
             record["created_at"] = datetime.fromisoformat(record["created_at"])
@@ -75,6 +79,18 @@ async def list_vulnerabilities_for_scan(
 async def list_review_findings_for_scan(scan_id: str, db=Depends(deps.get_db)) -> list[dict]:
     """Heuristic / location-less leads held back by the evidence gate."""
     return _readable(await findings_by_scan_id(db, scan_id, {"triage_tier": NEEDS_REVIEW}))
+
+
+@router.get("/vulnerabilities/{scan_id}/hidden")
+async def list_hidden_findings_for_scan(
+    scan_id: str,
+    stage: Stage | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    db=Depends(deps.get_db),
+) -> dict[str, Any]:
+    """Everything left out between the scanners and the list, with the stage and the reason."""
+    return await hidden_findings.page(db, scan_id, stage, limit, offset)
 
 
 @router.get("/vulnerabilities/repo/{repo_id}", response_model=list[Vulnerability])

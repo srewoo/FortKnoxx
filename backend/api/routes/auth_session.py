@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from auth.api_auth import SESSION_COOKIE, Principal, require_api_auth, resolve_token
 from auth.permissions import permissions_of
+from auth.throttle import remember_device, throttled
 
 public_router = APIRouter(tags=["auth"])
 router = APIRouter(tags=["auth"])
@@ -36,7 +37,11 @@ def _cookie_secure(request: Request) -> bool:
 
 @public_router.post("/auth/session", status_code=status.HTTP_204_NO_CONTENT)
 async def create_session(payload: SessionRequest, request: Request, response: Response) -> Response:
-    if await resolve_token(payload.token) is None:
+    async with throttled(request, payload.token) as attempt:
+        principal = await resolve_token(payload.token)
+        if principal is None:
+            attempt.reject()
+    if principal is None:
         # Generic message: never reveal whether a token exists.
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
     response.set_cookie(
@@ -48,6 +53,7 @@ async def create_session(payload: SessionRequest, request: Request, response: Re
         samesite="strict",
         path="/api",
     )
+    remember_device(request, response, payload.token, secure=_cookie_secure(request))
     response.status_code = status.HTTP_204_NO_CONTENT
     return response
 

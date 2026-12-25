@@ -1,13 +1,12 @@
 """Finding search and human triage (SIE spec §7.1, §7.5, §9.2).
 
-``PATCH /findings/{id}`` is deliberately absent from the MCP tool surface:
-an AI agent can explain and prioritise findings but never dismiss them.
+``PATCH /findings/{id}`` is deliberately absent from the MCP tool surface, and
+a token that may not take a blocking finding out of the release gate alone only
+asks for it (services/dismissal_review.py).
 """
 
 from __future__ import annotations
 
-import logging
-import uuid
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -18,16 +17,15 @@ from api import deps
 from auth.api_auth import Principal, require_api_auth
 from auth.permissions import allowed
 from services.approvals import ApprovalError, require_approval
-from services.audit_writer import record_audit
+from services.dismissal_review import AwaitingReview, guard_pending, plan_dismissal
+from services.finding_shape import public_row
 from services.finding_store import PULL_REQUEST_FINDINGS, locate
 from services.finding_triage import TriageError, TriageStatus, effective_status, plan_transition
-from services.pull_requests.decision import after_decision
-from services.triage_effects import recount_scan, tier_for
+from services.review_events import dismissal_requested
+from services.triage_effects import record_event, refresh_scan, tier_for
 from services.triage_memory import load_decisions, rule_accuracy
 
 router = APIRouter(tags=["triage"])
-logger = logging.getLogger(__name__)
-
 _MAX_PAGE = 500
 
 
@@ -53,8 +51,7 @@ def _aware(value: datetime) -> datetime:
 
 
 def _with_effective_status(finding: dict[str, Any]) -> dict[str, Any]:
-    finding["triage_status"] = effective_status(finding).value
-    return finding
+    return {**public_row(finding), "triage_status": effective_status(finding).value}
 
 
 @router.get("/findings")
@@ -108,6 +105,37 @@ async def search_findings(
     return {"data": findings, "meta": {"limit": limit, "offset": offset, "returned": len(findings)}}
 
 
+async def _plan(
+    db: Any, finding: dict[str, Any], payload: TriageUpdateRequest, principal: Principal
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The validated change and its history event, including what waits for a reviewer."""
+    guard_pending(finding, payload.status)
+    update, event = plan_transition(
+        finding,
+        payload.status,
+        actor=principal.token_id,
+        reason=payload.reason,
+        owner=payload.owner,
+        due_date=payload.due_date.isoformat() if payload.due_date else None,
+        expires_at=payload.expires_at.isoformat() if payload.expires_at else None,
+        approval_id=payload.authorization_id,
+    )
+    if payload.status == TriageStatus.ACCEPTED_RISK:
+        await require_approval(
+            db,
+            payload.authorization_id,
+            repo_id=finding.get("repo_id", ""),
+            environment=payload.environment,
+            action="accept_risk",
+        )
+    update.update(await plan_dismissal(db, finding, payload.status, principal, event["reason"]))
+    record = update.get("dismissal")
+    if record and record["state"] == "pending":
+        event.update(dismissal="requested", dismissal_id=record["id"])
+    update.update(tier_for({**finding, **update}, payload.status))
+    return update, event
+
+
 @router.patch("/findings/{finding_id}")
 async def update_finding_triage(
     finding_id: str,
@@ -124,46 +152,22 @@ async def update_finding_triage(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Finding not found")
     collection, finding = located
     try:
-        update, event = plan_transition(
-            finding,
-            payload.status,
-            actor=principal.token_id,
-            reason=payload.reason,
-            owner=payload.owner,
-            due_date=payload.due_date.isoformat() if payload.due_date else None,
-            expires_at=payload.expires_at.isoformat() if payload.expires_at else None,
-            approval_id=payload.authorization_id,
-        )
-        if payload.status == TriageStatus.ACCEPTED_RISK:
-            await require_approval(
-                db,
-                payload.authorization_id,
-                repo_id=finding.get("repo_id", ""),
-                environment=payload.environment,
-                action="accept_risk",
-            )
+        update, event = await _plan(db, finding, payload, principal)
+    except AwaitingReview as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     except TriageError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
     except ApprovalError as exc:
         raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from exc
 
-    tier = tier_for({**finding, **update}, payload.status)
-    update.update(tier)
     await db[collection].update_one({"id": finding_id}, {"$set": update})
-    if collection == PULL_REQUEST_FINDINGS:
-        background_tasks.add_task(after_decision, db, git, finding["scan_id"])
-    elif tier:
-        await recount_scan(db, finding.get("scan_id"))
-    event["id"] = f"tev_{uuid.uuid4().hex}"
-    await db.finding_triage_events.insert_one(dict(event))
-    logger.info("triage %s %s->%s by %s", finding_id, event["from"], event["to"], principal.token_id)
-    await record_audit(
-        action="finding.triaged",
-        target_type="finding",
-        target_id=finding_id,
-        diff={"from": event["from"], "to": event["to"], "approval_id": event["approval_id"]},
-    )
+    if collection == PULL_REQUEST_FINDINGS or "triage_tier" in update:
+        await refresh_scan(db, git, collection, finding.get("scan_id"), background_tasks)
+    action = "finding.dismissal_requested" if "dismissal" in event else "finding.triaged"
+    diff = {k: event[k] for k in ("from", "to", "approval_id", "reason", "actor")}
+    await record_event(db, event, action, diff)
     finding.update(update)
+    await dismissal_requested(db, finding, update.get("dismissal"))
     return _with_effective_status(finding)
 
 
@@ -181,4 +185,5 @@ async def get_scanner_accuracy(repo_id: str, db=Depends(deps.get_db)) -> dict[st
 async def get_finding_triage_history(finding_id: str, db=Depends(deps.get_db)) -> list[dict[str, Any]]:
     if not await locate(db, {"id": finding_id}, {"_id": 0, "id": 1}):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Finding not found")
-    return await db.finding_triage_events.find({"finding_id": finding_id}, {"_id": 0}).sort("at", 1).to_list(1000)
+    events = await db.finding_triage_events.find({"finding_id": finding_id}, {"_id": 0}).sort("at", 1).to_list(1000)
+    return [public_row(event) for event in events]

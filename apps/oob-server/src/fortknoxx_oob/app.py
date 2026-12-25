@@ -15,6 +15,7 @@ from starlette.responses import Response
 
 from .capture import RESERVED_PREFIXES, build_capture_router, cid_from_host, fixed_response, new_cid, record
 from .config import Settings
+from .dns_listener import DNSListener
 from .logging_setup import get_logger
 from .models import (
     InteractionOut,
@@ -59,10 +60,15 @@ def create_app(
 
     @contextlib.asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        dns = DNSListener(cfg, state.storage, clock, state.log) if cfg.dns_enabled else None
+        if dns:
+            await dns.start()
         task = asyncio.create_task(_purge_loop(state))
         try:
             yield
         finally:
+            if dns:
+                await dns.close()
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
@@ -123,7 +129,9 @@ def _register_routes(app: FastAPI, state: AppState) -> None:
         except CapacityError as exc:
             raise HTTPException(status_code=503, detail="session capacity reached") from exc
         state.log.info("session_created", extra={"session_id": session.id, "ttl_s": ttl})
-        return SessionResponse(session_id=session.id, secret=secret, expires_at=session.expires_at)
+        return SessionResponse(
+            session_id=session.id, secret=secret, expires_at=session.expires_at, warnings=cfg.warnings
+        )
 
     @app.post("/v1/sessions/{session_id}/payloads", response_model=PayloadResponse)
     async def create_payload(session: Session = Depends(require_session)) -> PayloadResponse:
@@ -138,7 +146,10 @@ def _register_routes(app: FastAPI, state: AppState) -> None:
     @app.get("/v1/sessions/{session_id}/interactions", response_model=InteractionsResponse)
     async def list_interactions(cid: str | None = None, session: Session = Depends(require_session)) -> InteractionsResponse:
         items = await state.storage.list_interactions(session.id, cid)
-        return InteractionsResponse(interactions=[InteractionOut(**_public(i)) for i in items])
+        return InteractionsResponse(
+            interactions=[InteractionOut(**_public(i)) for i in items],
+            dropped=await state.storage.dropped(session.id, cid),
+        )
 
     @app.delete("/v1/sessions/{session_id}", status_code=204)
     async def delete_session(session: Session = Depends(require_session)) -> Response:

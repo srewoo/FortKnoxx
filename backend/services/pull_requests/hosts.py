@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
 
@@ -20,6 +21,12 @@ _PAGES = 5
 
 class HostError(RuntimeError):
     """The Git host refused. The message is safe to show to the user."""
+
+
+@dataclass(frozen=True)
+class PullRequestInfo:
+    base: str  # branch the pull request merges into
+    head_sha: str
 
 
 def full_name(repo: dict[str, Any]) -> str:
@@ -39,6 +46,8 @@ class Host(ABC):
     @property
     @abstractmethod
     def headers(self) -> dict[str, str]: ...
+    @abstractmethod
+    async def pull_request(self) -> PullRequestInfo: ...
     @abstractmethod
     async def set_status(self, state: str, text: str, url: str | None) -> None: ...
     @abstractmethod
@@ -89,6 +98,10 @@ class GitHub(Host):
     def headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.token}", "Accept": "application/vnd.github+json"}
 
+    async def pull_request(self) -> PullRequestInfo:
+        found = await self.call("GET", f"{self.root}/pulls/{self.number}")
+        return PullRequestInfo(found["base"]["ref"], found["head"]["sha"])
+
     async def set_status(self, state: str, text: str, url: str | None) -> None:
         body = {"state": state, "description": text[:140], "context": STATUS_NAME}
         await self.call(
@@ -127,6 +140,10 @@ class GitLab(Host):
     @property
     def headers(self) -> dict[str, str]:
         return {"PRIVATE-TOKEN": self.token}
+
+    async def pull_request(self) -> PullRequestInfo:
+        found = await self.call("GET", self.merge_request)
+        return PullRequestInfo(found["target_branch"], found["sha"])
 
     async def set_status(self, state: str, text: str, url: str | None) -> None:
         body = {"state": self._STATES[state], "description": text[:255], "name": STATUS_NAME}

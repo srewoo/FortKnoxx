@@ -18,7 +18,7 @@ import tempfile
 from pathlib import Path
 
 from scanners.problems import scan_problem
-from utils.scanner_env import scanner_env
+from utils import scanner_proc
 
 logger = logging.getLogger(__name__)
 
@@ -58,11 +58,11 @@ class GarakScanner:
                 "--report_prefix", str(report_path.with_suffix("")),
             ]
             try:
-                proc = await asyncio.create_subprocess_exec(
+                proc = await scanner_proc.create_subprocess_exec(
                     *cmd,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
-                    env={**scanner_env(), **(env or {})},
+                    extra_env=env, needs_network=True, writable=[tmp],
                 )
                 _, stderr = await proc.communicate()
             except Exception as exc:

@@ -568,6 +568,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/scans/{repo_id}/pentest:
+    post:
+      tags:
+      - pentest
+      summary: Start Pentest Scan
+      operationId: start_pentest_scan_api_scans__repo_id__pentest_post
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PentestScanRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Start Pentest Scan Api Scans  Repo Id  Pentest Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/scans/detail/{scan_id}:
     get:
       tags:
@@ -665,40 +699,6 @@ paths:
                 additionalProperties: true
                 type: object
                 title: Response Get Active Policies Api Policies Active Get
-  /api/scans/{repo_id}/dast:
-    post:
-      tags:
-      - scans
-      summary: Start Guarded Dast Scan
-      operationId: start_guarded_dast_scan_api_scans__repo_id__dast_post
-      parameters:
-      - name: repo_id
-        in: path
-        required: true
-        schema:
-          type: string
-          title: Repo Id
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/GuardedDastScanRequest'
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
-                title: Response Start Guarded Dast Scan Api Scans  Repo Id  Dast Post
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
   /api/scans/{scan_id}/cancel:
     post:
       tags:
@@ -761,40 +761,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-  /api/scans/{repo_id}/api-scan:
-    post:
-      tags:
-      - scans
-      summary: Start Api Scan
-      operationId: start_api_scan_api_scans__repo_id__api_scan_post
-      parameters:
-      - name: repo_id
-        in: path
-        required: true
-        schema:
-          type: string
-          title: Repo Id
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ApiScanRequest'
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
-                title: Response Start Api Scan Api Scans  Repo Id  Api Scan Post
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
   /api/repositories/{repo_id}/attack-surface:
     get:
       tags:
@@ -817,40 +783,6 @@ paths:
                 type: object
                 additionalProperties: true
                 title: Response Get Attack Surface Api Repositories  Repo Id  Attack Surface Get
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/scans/{repo_id}/recon:
-    post:
-      tags:
-      - scans
-      summary: Start Recon Scan
-      operationId: start_recon_scan_api_scans__repo_id__recon_post
-      parameters:
-      - name: repo_id
-        in: path
-        required: true
-        schema:
-          type: string
-          title: Repo Id
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ReconScanRequest'
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
-                title: Response Start Recon Scan Api Scans  Repo Id  Recon Post
         '422':
           description: Validation Error
           content:
@@ -907,6 +839,165 @@ paths:
                 type: object
                 additionalProperties: true
                 title: Response Get Repo Attack Graph Api Repositories  Repo Id  Attack Chains Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/scans/{repo_id}/dast:
+    post:
+      tags:
+      - scans
+      summary: Start Guarded Dast Scan
+      operationId: start_guarded_dast_scan_api_scans__repo_id__dast_post
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GuardedDastScanRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Start Guarded Dast Scan Api Scans  Repo Id  Dast Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/scans/{repo_id}/api-scan:
+    post:
+      tags:
+      - scans
+      summary: Start Api Scan
+      operationId: start_api_scan_api_scans__repo_id__api_scan_post
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApiScanRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Start Api Scan Api Scans  Repo Id  Api Scan Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/scans/{repo_id}/recon:
+    post:
+      tags:
+      - scans
+      summary: Start Recon Scan
+      operationId: start_recon_scan_api_scans__repo_id__recon_post
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReconScanRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Start Recon Scan Api Scans  Repo Id  Recon Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/repositories/{repo_id}/target-verification:
+    post:
+      tags:
+      - scans
+      summary: Issue Target Challenge
+      description: Issue a new challenge; any earlier proof for this repository is dropped.
+      operationId: issue_target_challenge_api_repositories__repo_id__target_verification_post
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Issue Target Challenge Api Repositories  Repo Id  Target Verification Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/repositories/{repo_id}/target-verification/check:
+    post:
+      tags:
+      - scans
+      summary: Check Target Challenge
+      operationId: check_target_challenge_api_repositories__repo_id__target_verification_check_post
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Check Target Challenge Api Repositories  Repo Id  Target Verification Check Post
         '422':
           description: Validation Error
           content:
@@ -1638,6 +1729,89 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/findings/pending-dismissals:
+    get:
+      tags:
+      - triage
+      summary: List Pending Dismissals
+      description: One finding per request, oldest first.
+      operationId: list_pending_dismissals_api_findings_pending_dismissals_get
+      parameters:
+      - name: repo_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Repo Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 500
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 100000
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response List Pending Dismissals Api Findings Pending Dismissals Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/findings/{finding_id}/dismissal-review:
+    post:
+      tags:
+      - triage
+      summary: Review Dismissal
+      operationId: review_dismissal_api_findings__finding_id__dismissal_review_post
+      parameters:
+      - name: finding_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Finding Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DismissalReviewRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Review Dismissal Api Findings  Finding Id  Dismissal Review Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/repositories/{repo_id}/risk-context:
     put:
       tags:
@@ -1927,6 +2101,73 @@ paths:
                 items:
                   $ref: '#/components/schemas/Vulnerability'
                 title: Response List Review Findings For Scan Api Vulnerabilities  Scan Id  Review Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/vulnerabilities/{scan_id}/hidden:
+    get:
+      tags:
+      - findings
+      summary: List Hidden Findings For Scan
+      description: Everything left out between the scanners and the list, with the stage and the reason.
+      operationId: list_hidden_findings_for_scan_api_vulnerabilities__scan_id__hidden_get
+      parameters:
+      - name: scan_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Scan Id
+      - name: stage
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - dataflow
+            - deduplication
+            - ignore_rule
+            - inline_comment
+            - placeholder
+            - path_filter
+            - low_confidence
+            - test_code
+            - memory
+            - model_review
+            - evidence_gate
+            - unreadable
+            type: string
+          - type: 'null'
+          title: Stage
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 500
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response List Hidden Findings For Scan Api Vulnerabilities  Scan Id  Hidden Get
         '422':
           description: Validation Error
           content:
@@ -2583,6 +2824,38 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/reports/evidence-pack:
+    get:
+      tags:
+      - reports
+      summary: Evidence Pack
+      description: 'A ZIP for auditors: the scan''s status, what ran, and every finding with its decision.'
+      operationId: evidence_pack_api_reports_evidence_pack_get
+      parameters:
+      - name: repo_id
+        in: query
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      - name: scan_id
+        in: query
+        required: true
+        schema:
+          type: string
+          title: Scan Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/autofix:
     post:
       tags:
@@ -2712,40 +2985,6 @@ paths:
                   type: object
                   additionalProperties: true
                 title: Response Owner Breakdown Api Trends Owners Get
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/reports/evidence-pack:
-    get:
-      tags:
-      - trends
-      summary: Evidence Pack
-      description: "Download a SOC2/PCI evidence ZIP for the given scan.\n\nContents:\n  manifest.json      \u2014 repo metadata,\
-        \ scan timestamp, scanner versions\n  findings.json      \u2014 full finding list with risk scores + owners\n  summary.md\
-        \         \u2014 human-readable summary for auditors\n  scanner_health.json \u2014 which scanners ran / didn't run"
-      operationId: evidence_pack_api_reports_evidence_pack_get
-      parameters:
-      - name: repo_id
-        in: query
-        required: true
-        schema:
-          type: string
-          title: Repo Id
-      - name: scan_id
-        in: query
-        required: true
-        schema:
-          type: string
-          title: Scan Id
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema: {}
         '422':
           description: Validation Error
           content:
@@ -2942,62 +3181,6 @@ paths:
                 type: object
                 additionalProperties: true
                 title: Response List Remote Repositories Api Integrations Git  Provider  Repositories Get
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/repositories/{repo_id}/unified-scan:
-    post:
-      tags:
-      - unified-scan
-      summary: Unified Scan Repository
-      operationId: unified_scan_repository_api_repositories__repo_id__unified_scan_post
-      parameters:
-      - name: repo_id
-        in: path
-        required: true
-        schema:
-          type: string
-          title: Repo Id
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UnifiedScanRequest'
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema: {}
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/repositories/{repo_id}/latest-scan:
-    get:
-      tags:
-      - unified-scan
-      summary: Get Latest Scan
-      operationId: get_latest_scan_api_repositories__repo_id__latest_scan_get
-      parameters:
-      - name: repo_id
-        in: path
-        required: true
-        schema:
-          type: string
-          title: Repo Id
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema: {}
         '422':
           description: Validation Error
           content:
@@ -3492,6 +3675,316 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/notifications/destinations:
+    get:
+      tags:
+      - notifications
+      summary: List Destinations
+      operationId: list_destinations_api_notifications_destinations_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DestinationList'
+    post:
+      tags:
+      - notifications
+      summary: Create Destination
+      operationId: create_destination_api_notifications_destinations_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DestinationInput'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DestinationOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/notifications/destinations/{destination_id}:
+    put:
+      tags:
+      - notifications
+      summary: Update Destination
+      operationId: update_destination_api_notifications_destinations__destination_id__put
+      parameters:
+      - name: destination_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Destination Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DestinationInput'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DestinationOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      tags:
+      - notifications
+      summary: Delete Destination
+      operationId: delete_destination_api_notifications_destinations__destination_id__delete
+      parameters:
+      - name: destination_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Destination Id
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/notifications/destinations/{destination_id}/test:
+    post:
+      tags:
+      - notifications
+      summary: Test Destination
+      operationId: test_destination_api_notifications_destinations__destination_id__test_post
+      parameters:
+      - name: destination_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Destination Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProbeOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/notifications/deliveries:
+    get:
+      tags:
+      - notifications
+      summary: List Deliveries
+      operationId: list_deliveries_api_notifications_deliveries_get
+      parameters:
+      - name: state
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: State
+      - name: destination_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Destination Id
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 500
+          - type: 'null'
+          title: Cursor
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 100
+          minimum: 1
+          default: 50
+          title: Limit
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryList'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/notifications/deliveries/{delivery_id}/retry:
+    post:
+      tags:
+      - notifications
+      summary: Retry Delivery
+      operationId: retry_delivery_api_notifications_deliveries__delivery_id__retry_post
+      parameters:
+      - name: delivery_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Delivery Id
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties:
+                  type: string
+                title: Response Retry Delivery Api Notifications Deliveries  Delivery Id  Retry Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/scans/detail/{scan_id}/notifications:
+    get:
+      tags:
+      - notifications
+      summary: Scan Notifications
+      operationId: scan_notifications_api_scans_detail__scan_id__notifications_get
+      parameters:
+      - name: scan_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Scan Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScanNotifications'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/scans/detail/{scan_id}/tickets:
+    get:
+      tags:
+      - tickets
+      summary: Scan Tickets
+      operationId: scan_tickets_api_scans_detail__scan_id__tickets_get
+      parameters:
+      - name: scan_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Scan Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScanTickets'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/findings/{finding_id}/ticket:
+    post:
+      tags:
+      - tickets
+      summary: Create Ticket
+      operationId: create_ticket_api_findings__finding_id__ticket_post
+      parameters:
+      - name: finding_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Finding Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TicketRequest'
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/findings/{finding_id}/ticket/{link_id}:
+    delete:
+      tags:
+      - tickets
+      summary: Unlink Ticket
+      operationId: unlink_ticket_api_findings__finding_id__ticket__link_id__delete
+      parameters:
+      - name: finding_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Finding Id
+      - name: link_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Link Id
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
 components:
   schemas:
     AIFixRequest:
@@ -3610,6 +4103,11 @@ components:
           type: boolean
           title: Enable Schemathesis
           default: true
+        authorization_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Authorization Id
       type: object
       title: ApiScanRequest
     ApprovalCreateRequest:
@@ -3630,7 +4128,7 @@ components:
           items:
             type: string
           type: array
-          maxItems: 3
+          maxItems: 6
           minItems: 1
           title: Actions
         reason:
@@ -3779,6 +4277,17 @@ components:
       required:
       - url
       title: CreateWebhookRequest
+    CursorMeta:
+      properties:
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - next_cursor
+      title: CursorMeta
     DastTargetRequest:
       properties:
         target_url:
@@ -3787,9 +4296,10 @@ components:
           minLength: 8
           title: Target Url
         allow_private:
-          type: boolean
+          anyOf:
+          - type: boolean
+          - type: 'null'
           title: Allow Private
-          default: false
         openapi_url:
           anyOf:
           - type: string
@@ -3797,13 +4307,14 @@ components:
           - type: 'null'
           title: Openapi Url
         environment:
-          type: string
-          enum:
-          - development
-          - staging
-          - production
+          anyOf:
+          - type: string
+            enum:
+            - development
+            - staging
+            - production
+          - type: 'null'
           title: Environment
-          default: staging
       type: object
       required:
       - target_url
@@ -3832,6 +4343,310 @@ components:
       - api_token
       - engagement_id
       title: DefectDojoRequest
+    DeliveryList:
+      properties:
+        data:
+          items:
+            $ref: '#/components/schemas/DeliveryOut'
+          type: array
+          title: Data
+        meta:
+          $ref: '#/components/schemas/CursorMeta'
+      type: object
+      required:
+      - data
+      - meta
+      title: DeliveryList
+    DeliveryOut:
+      properties:
+        id:
+          type: string
+          title: Id
+        destination_id:
+          type: string
+          title: Destination Id
+        repo_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Repo Id
+        scan_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Scan Id
+        op:
+          type: string
+          title: Op
+        events:
+          items:
+            type: string
+          type: array
+          title: Events
+        state:
+          type: string
+          title: State
+        attempts:
+          type: integer
+          title: Attempts
+        last_error:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Last Error
+        skipped_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Skipped Reason
+        created_at:
+          type: string
+          title: Created At
+        delivered_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Delivered At
+        next_attempt_at:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Next Attempt At
+      type: object
+      required:
+      - id
+      - destination_id
+      - repo_id
+      - scan_id
+      - op
+      - events
+      - state
+      - attempts
+      - last_error
+      - skipped_reason
+      - created_at
+      - delivered_at
+      - next_attempt_at
+      title: DeliveryOut
+    DestinationInput:
+      properties:
+        name:
+          type: string
+          maxLength: 80
+          minLength: 1
+          title: Name
+        kind:
+          $ref: '#/components/schemas/DestinationKind'
+        enabled:
+          type: boolean
+          title: Enabled
+          default: true
+        config:
+          additionalProperties: true
+          type: object
+          title: Config
+        secret:
+          anyOf:
+          - type: string
+            maxLength: 4000
+            minLength: 1
+            format: password
+            writeOnly: true
+          - type: 'null'
+          title: Secret
+        rules:
+          items:
+            $ref: '#/components/schemas/Rule'
+          type: array
+          maxItems: 200
+          title: Rules
+      additionalProperties: false
+      type: object
+      required:
+      - name
+      - kind
+      title: DestinationInput
+    DestinationKind:
+      type: string
+      enum:
+      - slack
+      - teams
+      - email
+      - webhook
+      - jira
+      title: DestinationKind
+    DestinationList:
+      properties:
+        data:
+          items:
+            $ref: '#/components/schemas/DestinationRow'
+          type: array
+          title: Data
+        meta:
+          $ref: '#/components/schemas/ListMeta'
+      type: object
+      required:
+      - data
+      - meta
+      title: DestinationList
+    DestinationOut:
+      properties:
+        id:
+          type: string
+          title: Id
+        name:
+          type: string
+          title: Name
+        kind:
+          $ref: '#/components/schemas/DestinationKind'
+        enabled:
+          type: boolean
+          title: Enabled
+        enabled_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Enabled At
+        config:
+          additionalProperties: true
+          type: object
+          title: Config
+        rules:
+          items:
+            $ref: '#/components/schemas/Rule'
+          type: array
+          title: Rules
+        state:
+          type: string
+          enum:
+          - ok
+          - broken
+          title: State
+        last_error:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Last Error
+        last_success_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Last Success At
+        has_secret:
+          type: boolean
+          title: Has Secret
+        created_by:
+          type: string
+          title: Created By
+        created_at:
+          type: string
+          title: Created At
+        updated_at:
+          type: string
+          title: Updated At
+      type: object
+      required:
+      - id
+      - name
+      - kind
+      - enabled
+      - enabled_at
+      - config
+      - rules
+      - state
+      - last_error
+      - last_success_at
+      - has_secret
+      - created_by
+      - created_at
+      - updated_at
+      title: DestinationOut
+    DestinationRow:
+      properties:
+        id:
+          type: string
+          title: Id
+        name:
+          type: string
+          title: Name
+        kind:
+          $ref: '#/components/schemas/DestinationKind'
+        enabled:
+          type: boolean
+          title: Enabled
+        enabled_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Enabled At
+        config:
+          additionalProperties: true
+          type: object
+          title: Config
+        rules:
+          items:
+            $ref: '#/components/schemas/Rule'
+          type: array
+          title: Rules
+        state:
+          type: string
+          enum:
+          - ok
+          - broken
+          title: State
+        last_error:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Last Error
+        last_success_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Last Success At
+        has_secret:
+          type: boolean
+          title: Has Secret
+        created_by:
+          type: string
+          title: Created By
+        created_at:
+          type: string
+          title: Created At
+        updated_at:
+          type: string
+          title: Updated At
+        dead_count:
+          type: integer
+          title: Dead Count
+      type: object
+      required:
+      - id
+      - name
+      - kind
+      - enabled
+      - enabled_at
+      - config
+      - rules
+      - state
+      - last_error
+      - last_success_at
+      - has_secret
+      - created_by
+      - created_at
+      - updated_at
+      - dead_count
+      title: DestinationRow
+    Detail:
+      type: string
+      enum:
+      - counts
+      - titles
+      - full
+      title: Detail
     DiffScanRequest:
       properties:
         base:
@@ -3871,6 +4686,31 @@ components:
       additionalProperties: false
       type: object
       title: DiffScanRequest
+    DismissalReviewRequest:
+      properties:
+        request_id:
+          type: string
+          maxLength: 64
+          minLength: 1
+          title: Request Id
+        decision:
+          type: string
+          enum:
+          - approve
+          - reject
+          title: Decision
+        reason:
+          anyOf:
+          - type: string
+            maxLength: 2000
+          - type: 'null'
+          title: Reason
+      additionalProperties: false
+      type: object
+      required:
+      - request_id
+      - decision
+      title: DismissalReviewRequest
     EndpointRequest:
       properties:
         base_url:
@@ -3891,6 +4731,19 @@ components:
       required:
       - base_url
       title: EndpointRequest
+    EventName:
+      type: string
+      enum:
+      - gate.failed
+      - finding.new_high
+      - scan.incomplete
+      - risk.expiring
+      - dismissal.review_requested
+      - dismissal.decided
+      - approval.requested
+      - approval.granted
+      - approval.revoked
+      title: EventName
     GitIntegrationStatus:
       properties:
         provider:
@@ -3944,6 +4797,10 @@ components:
           title: Target Url
         profile:
           type: string
+          enum:
+          - passive
+          - safe
+          - active
           title: Profile
           default: safe
         allow_private:
@@ -4083,6 +4940,186 @@ components:
       - name
       - recipe
       title: IdentityCreate
+    JiraRule:
+      properties:
+        project_key:
+          type: string
+          maxLength: 40
+          pattern: ^[A-Z][A-Z0-9_]+$
+          title: Project Key
+        issue_type:
+          type: string
+          maxLength: 60
+          minLength: 1
+          title: Issue Type
+          default: Task
+        group_by:
+          type: string
+          enum:
+          - finding
+          - package
+          title: Group By
+          default: finding
+        labels:
+          items:
+            type: string
+          type: array
+          maxItems: 10
+          title: Labels
+        extra_fields:
+          additionalProperties: true
+          type: object
+          title: Extra Fields
+        max_new_per_scan:
+          type: integer
+          maximum: 100.0
+          minimum: 0.0
+          title: Max New Per Scan
+          default: 20
+      additionalProperties: false
+      type: object
+      required:
+      - project_key
+      title: JiraRule
+    ListMeta:
+      properties:
+        worker_running:
+          type: boolean
+          title: Worker Running
+        public_url_set:
+          type: boolean
+          title: Public Url Set
+        events_available:
+          items:
+            type: string
+          type: array
+          title: Events Available
+      type: object
+      required:
+      - worker_running
+      - public_url_set
+      - events_available
+      title: ListMeta
+    PentestScanRequest:
+      properties:
+        target_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Target Url
+        allow_private:
+          type: boolean
+          title: Allow Private
+          default: false
+        use_saved_identities:
+          type: boolean
+          title: Use Saved Identities
+          default: false
+        auth_config:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Auth Config
+        secondary_auth_config:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Secondary Auth Config
+        admin_auth_config:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Admin Auth Config
+        authorization_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Authorization Id
+        provider:
+          type: string
+          enum:
+          - anthropic
+          - openai
+          title: Provider
+          default: anthropic
+        model:
+          anyOf:
+          - type: string
+            maxLength: 100
+          - type: 'null'
+          title: Model
+        include_paths:
+          items:
+            type: string
+          type: array
+          maxItems: 50
+          minItems: 1
+          title: Include Paths
+        exclude_paths:
+          items:
+            type: string
+          type: array
+          maxItems: 50
+          title: Exclude Paths
+        allow_writes:
+          type: boolean
+          title: Allow Writes
+          default: false
+        max_turns:
+          type: integer
+          maximum: 100.0
+          minimum: 2.0
+          title: Max Turns
+          default: 30
+        max_tokens:
+          type: integer
+          maximum: 5000000.0
+          minimum: 10000.0
+          title: Max Tokens
+          default: 400000
+        max_cost_usd:
+          type: number
+          maximum: 50.0
+          exclusiveMinimum: 0.0
+          title: Max Cost Usd
+          default: 2.0
+        max_tests:
+          type: integer
+          maximum: 200.0
+          minimum: 1.0
+          title: Max Tests
+          default: 40
+      additionalProperties: false
+      type: object
+      title: PentestScanRequest
+    ProbeOut:
+      properties:
+        ok:
+          type: boolean
+          title: Ok
+        code:
+          type: string
+          title: Code
+        http_status:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Http Status
+        problems:
+          items:
+            type: string
+          type: array
+          title: Problems
+      type: object
+      required:
+      - ok
+      - code
+      - http_status
+      - problems
+      title: ProbeOut
     ReconScanRequest:
       properties:
         target_url:
@@ -4101,6 +5138,11 @@ components:
           type: boolean
           title: Allow Private
           default: false
+        authorization_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Authorization Id
       type: object
       title: ReconScanRequest
     ReportRequest:
@@ -4236,6 +5278,42 @@ components:
       additionalProperties: false
       type: object
       title: RiskContextRequest
+    Rule:
+      properties:
+        repo_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Repo Id
+        events:
+          items:
+            $ref: '#/components/schemas/EventName'
+          type: array
+          title: Events
+        min_severity:
+          type: string
+          enum:
+          - critical
+          - high
+          - medium
+          - low
+          title: Min Severity
+          default: high
+        include_pull_requests:
+          type: boolean
+          title: Include Pull Requests
+          default: false
+        detail:
+          anyOf:
+          - $ref: '#/components/schemas/Detail'
+          - type: 'null'
+        jira:
+          anyOf:
+          - $ref: '#/components/schemas/JiraRule'
+          - type: 'null'
+      additionalProperties: false
+      type: object
+      title: Rule
     RunnerEnrollRequest:
       properties:
         runner_name:
@@ -4461,6 +5539,17 @@ components:
           - type: string
           - type: 'null'
           title: Error Message
+        warnings:
+          items:
+            type: string
+          type: array
+          title: Warnings
+        access_suite:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Access Suite
         scan_type:
           anyOf:
           - type: string
@@ -4497,9 +5586,10 @@ components:
           title: Total Files
           default: 0
         vulnerabilities_count:
-          type: integer
+          anyOf:
+          - type: integer
+          - type: 'null'
           title: Vulnerabilities Count
-          default: 0
         review_count:
           type: integer
           title: Review Count
@@ -4508,6 +5598,16 @@ components:
           type: integer
           title: Suppressed Count
           default: 0
+        hidden_total:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Hidden Total
+        hidden_counts:
+          additionalProperties:
+            type: integer
+          type: object
+          title: Hidden Counts
         quality_issues_count:
           type: integer
           title: Quality Issues Count
@@ -4517,35 +5617,40 @@ components:
           title: Compliance Issues Count
           default: 0
         critical_count:
-          type: integer
+          anyOf:
+          - type: integer
+          - type: 'null'
           title: Critical Count
-          default: 0
         high_count:
-          type: integer
+          anyOf:
+          - type: integer
+          - type: 'null'
           title: High Count
-          default: 0
         medium_count:
-          type: integer
+          anyOf:
+          - type: integer
+          - type: 'null'
           title: Medium Count
-          default: 0
         low_count:
-          type: integer
+          anyOf:
+          - type: integer
+          - type: 'null'
           title: Low Count
-          default: 0
         security_score:
-          type: integer
+          anyOf:
+          - type: integer
+          - type: 'null'
           title: Security Score
-          default: 0
         quality_score:
-          type: integer
+          anyOf:
+          - type: integer
+          - type: 'null'
           title: Quality Score
-          default: 100
         compliance_score:
           anyOf:
           - type: integer
           - type: 'null'
           title: Compliance Score
-          default: 100
         scan_results:
           additionalProperties: true
           type: object
@@ -4554,6 +5659,57 @@ components:
       required:
       - repo_id
       title: Scan
+    ScanNotifications:
+      properties:
+        accepted:
+          type: integer
+          title: Accepted
+        pending:
+          type: integer
+          title: Pending
+        dead:
+          type: integer
+          title: Dead
+        skipped:
+          items:
+            $ref: '#/components/schemas/SkippedCount'
+          type: array
+          title: Skipped
+        processed_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Processed At
+        error:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error
+      type: object
+      required:
+      - accepted
+      - pending
+      - dead
+      - skipped
+      - processed_at
+      - error
+      title: ScanNotifications
+    ScanTickets:
+      properties:
+        data:
+          additionalProperties:
+            items:
+              $ref: '#/components/schemas/TicketOut'
+            type: array
+          type: object
+          title: Data
+        meta:
+          $ref: '#/components/schemas/TicketMeta'
+      type: object
+      required:
+      - data
+      - meta
+      title: ScanTickets
     ScannerSettings:
       properties:
         enable_semgrep:
@@ -4564,7 +5720,7 @@ components:
         enable_bandit:
           type: boolean
           title: Enable Bandit
-          description: Bandit - Python security scanner
+          description: Bandit - Python security scanner (all severities, LOW included)
           default: true
         enable_gitleaks:
           type: boolean
@@ -4955,6 +6111,19 @@ components:
           snyk_token: false
         scanner_config: {}
         system: {}
+    SkippedCount:
+      properties:
+        reason:
+          type: string
+          title: Reason
+        count:
+          type: integer
+          title: Count
+      type: object
+      required:
+      - reason
+      - count
+      title: SkippedCount
     TenantCreateRequest:
       properties:
         id:
@@ -4982,6 +6151,132 @@ components:
       required:
       - active
       title: TenantUpdateRequest
+    TicketChoice:
+      properties:
+        id:
+          type: string
+          title: Id
+        name:
+          type: string
+          title: Name
+        project_key:
+          type: string
+          title: Project Key
+      type: object
+      required:
+      - id
+      - name
+      - project_key
+      title: TicketChoice
+    TicketMeta:
+      properties:
+        can_create:
+          type: boolean
+          title: Can Create
+        destinations:
+          items:
+            $ref: '#/components/schemas/TicketChoice'
+          type: array
+          title: Destinations
+        queued:
+          items:
+            type: string
+          type: array
+          title: Queued
+      type: object
+      required:
+      - can_create
+      - destinations
+      - queued
+      title: TicketMeta
+    TicketOut:
+      properties:
+        link_id:
+          type: string
+          title: Link Id
+        destination_id:
+          type: string
+          title: Destination Id
+        destination_name:
+          type: string
+          title: Destination Name
+        issue_key:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Issue Key
+        url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Url
+        state:
+          type: string
+          enum:
+          - creating
+          - open
+          - missing
+          - unlinked
+          - error
+          title: State
+        status_name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Status Name
+        status_category:
+          anyOf:
+          - type: string
+            enum:
+            - new
+            - indeterminate
+            - done
+          - type: 'null'
+          title: Status Category
+        resolution:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Resolution
+        synced_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Synced At
+        sync_error:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Sync Error
+        still_detected:
+          type: boolean
+          title: Still Detected
+      type: object
+      required:
+      - link_id
+      - destination_id
+      - destination_name
+      - issue_key
+      - url
+      - state
+      - status_name
+      - status_category
+      - resolution
+      - synced_at
+      - sync_error
+      - still_detected
+      title: TicketOut
+    TicketRequest:
+      properties:
+        destination_id:
+          anyOf:
+          - type: string
+            maxLength: 64
+          - type: 'null'
+          title: Destination Id
+      additionalProperties: false
+      type: object
+      title: TicketRequest
     TokenCreateRequest:
       properties:
         name:
@@ -5085,81 +6380,6 @@ components:
       required:
       - status
       title: TriageUpdateRequest
-    UnifiedScanRequest:
-      properties:
-        enable_business_logic:
-          type: boolean
-          title: Enable Business Logic
-          default: true
-        enable_llm_security:
-          type: boolean
-          title: Enable Llm Security
-          default: true
-        enable_auth_scanner:
-          type: boolean
-          title: Enable Auth Scanner
-          default: true
-        enable_codeql:
-          type: boolean
-          title: Enable Codeql
-          default: true
-        enable_docker:
-          type: boolean
-          title: Enable Docker
-          default: false
-        enable_iac:
-          type: boolean
-          title: Enable Iac
-          default: false
-        enable_runtime_testing:
-          type: boolean
-          title: Enable Runtime Testing
-          default: false
-        base_url:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Base Url
-        auth_token:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Auth Token
-        openai_api_key:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Openai Api Key
-        anthropic_api_key:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Anthropic Api Key
-        docker_images:
-          items:
-            type: string
-          type: array
-          title: Docker Images
-          default: []
-        terraform_dirs:
-          items:
-            type: string
-          type: array
-          title: Terraform Dirs
-          default: []
-        kubernetes_dirs:
-          items:
-            type: string
-          type: array
-          title: Kubernetes Dirs
-          default: []
-        language:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Language
-      type: object
-      title: UnifiedScanRequest
     UpdateAIScannerSettingsRequest:
       properties:
         enable_business_logic_scanner:
@@ -5692,11 +6912,40 @@ components:
             type: object
           - type: 'null'
           title: Risk Acceptance
+        dismissal:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Dismissal
         risk_score:
           anyOf:
           - type: number
           - type: 'null'
           title: Risk Score
+        merged_reports:
+          anyOf:
+          - items:
+              additionalProperties: true
+              type: object
+            type: array
+          - type: 'null'
+          title: Merged Reports
+        noise_hint:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Noise Hint
+        ai_review_hint:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Ai Review Hint
+        review_source:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Review Source
         fingerprint:
           anyOf:
           - type: string
@@ -5707,6 +6956,21 @@ components:
           - type: string
           - type: 'null'
           title: Rule Id
+        inline_suppressed:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Inline Suppressed
+        inline_suppression:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Inline Suppression
+        suppression_note:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Suppression Note
         detected_by_scanners:
           anyOf:
           - items:

@@ -14,6 +14,7 @@ from .python_call import CallMixin
 from .python_ctrl import CtrlMixin
 from .python_env import assigned_names
 from .python_expr import ExprMixin
+from .python_names import module_definitions
 from .python_stmt import StmtMixin
 from .values import TAINTED, UNKNOWN, Taint, Val
 
@@ -34,6 +35,7 @@ class PythonFlow(CtrlMixin, StmtMixin, CallMixin, ExprMixin):
         self.pinned: set[str] = set()
         self.imports: dict[str, str] = {}
         self.module_consts: dict[str, Val] = {}
+        self.defined = module_definitions(root)
         self.pinned_everywhere: set[str] = set()
         self._index()
 
@@ -55,7 +57,10 @@ class PythonFlow(CtrlMixin, StmtMixin, CallMixin, ExprMixin):
 
     def _index_import(self, node: Any) -> None:
         for child in node.named_children:
-            if child.type == "aliased_import":
+            if child.type == "dotted_name":
+                head = self.text(child).split(".")[0]
+                self.imports.setdefault(head, head)
+            elif child.type == "aliased_import":
                 alias = self.text(child.child_by_field_name("alias"))
                 self.imports[alias] = self.text(child.child_by_field_name("name"))
 

@@ -50,9 +50,8 @@ class TestSemgrep:
         )
         assert len(agg.vulnerabilities) == 1
         v = agg.vulnerabilities[0]
-        assert v["severity"] == "error"  # lowercased; mapped severity falls outside critical/high/medium/low
-        # severity_counts should still be sane (non-canonical sev -> medium bucket)
-        assert agg.severity_counts["medium"] == 1
+        assert v["severity"] == "high"  # Semgrep's highest rule level
+        assert agg.severity_counts["high"] == 1
         assert v["detected_by"] == "Semgrep"
         assert v["file_path"] == "app.py"
 
