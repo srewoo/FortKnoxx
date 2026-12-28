@@ -1,8 +1,7 @@
 """Live DAST / Recon / API scan orchestrator with endpoint auto-discovery.
 
-This module holds the scan's sequence and its stop handling. The checks are in
-``live_probes`` / ``live_external``, the findings and stage results are kept by
-``live_run`` as the scan goes, and ``live_finish`` writes the ending.
+This module holds the scan's sequence and its stop handling. The checks are in ``live_probes`` /
+``live_external``, ``live_run`` keeps findings and stage results, ``live_finish`` writes the ending.
 """
 
 from __future__ import annotations
@@ -79,6 +78,7 @@ async def run_dast_scan(
     enable_jwt_tampering: bool = False,
     enable_write_access: bool = False,
     enable_access_suite: bool = False,
+    injection_classes: Sequence[str] | None = None,
     repo_path: str | None = None,
     admin_auth_config: dict[str, Any] | None = None,
     zap_scanner: Any = None,
@@ -112,9 +112,8 @@ async def _claim_and_scan(db: Any, options: dict[str, Any], control: ScanControl
         logger.info("DAST scan %s was already %s before it started", scan_id, ended)
         return {"scan_id": scan_id, "status": ended, "reason": "the scan ended before it started"}
     ctx = LiveContext(db=db, auth_headers=_build_auth_headers(options["auth_config"]), **options)
-    # Task 2.6: every in-process probe request goes through one guarded client
-    # (allowlist, DNS pinning, rate limit, X-FortKnoxx-Scan marker). External
-    # tools (ZAP, Schemathesis, Nuclei) run as separate processes and are not covered.
+    # Task 2.6: every in-process probe request goes through one guarded client (allowlist, DNS pinning,
+    # rate limit, X-FortKnoxx-Scan marker). ZAP, Schemathesis and Nuclei are processes of their own.
     owns_client = ctx.http_client is None
     try:
         ctx.request_ledger = await new_request_ledger(db, repo_id)  # task 2.3
@@ -126,6 +125,7 @@ async def _claim_and_scan(db: Any, options: dict[str, Any], control: ScanControl
         return await _scan(ctx, control)
     finally:
         release_control(scan_id)
+        await ctx.end_callbacks()
         if owns_client and ctx.http_client is not None:
             await ctx.http_client.aclose()
 

@@ -45,7 +45,7 @@ describe("Help wording", () => {
     const root = createRoot(container);
     await act(async () => root.render(<Help />));
     const text = container.textContent;
-    for (const phrase of ["Left out", "Held for review", "Waiting for a second person", "Proof of control", "Send to DefectDojo", "Propose a fix", "Not recorded", "No blocking findings from the checks that ran"]) {
+    for (const phrase of ["Left out", "Held for review", "Waiting for a second person", "Proof of control", "Send to DefectDojo", "Notifications and tickets", "Scan a container image", "Propose a fix", "Not recorded", "No blocking findings from the checks that ran"]) {
       expect(text).toContain(phrase);
     }
     expect(text).not.toContain("Get AI Fix");

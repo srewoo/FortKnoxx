@@ -21,7 +21,7 @@ from datetime import UTC, datetime
 ATTACK_CLASSES = (
     "discovery", "authz_read", "authz_write", "bfla", "unauthenticated", "auth_bypass", "mass_assignment",
     "injection_sql", "injection_nosql", "injection_cmd", "xss", "ssrf", "path_traversal", "business_logic",
-    "info_exposure", "graphql",
+    "info_exposure", "graphql", "ssti", "xxe", "open_redirect",
 )
 
 _CONTEXT: contextvars.ContextVar[dict[str, str]] = contextvars.ContextVar("fkx_attack", default={})

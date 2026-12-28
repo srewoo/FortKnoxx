@@ -45,6 +45,7 @@ class LiveRun:
         self.findings: list[dict[str, Any]] = []
         self.warnings: list[str] = []
         self.access_suite: dict[str, Any] | None = None
+        self.injection: dict[str, Any] | None = None  # ADR-026: what the injection proofs did, class by class
         self.written: list[str] = []  # paths sent a write request, filled by TargetHealth
         self._decisions: list[dict[str, Any]] = []
         self._earlier = EarlierAttempt(db, scan_id, repo_id)
@@ -166,6 +167,8 @@ class LiveRun:
             counts["warnings"] = list(dict.fromkeys(self.warnings))
         if self.access_suite is not None:
             counts["access_suite"] = self.access_suite
+        if self.injection is not None:
+            counts["injection_proofs"] = self.injection
         return counts
 
     async def save_progress(self) -> None:

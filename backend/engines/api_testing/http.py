@@ -16,6 +16,7 @@ policy decision, and probes interpret 3xx themselves.
 
 from __future__ import annotations
 
+import time
 from typing import Any, Protocol
 
 import httpx
@@ -25,6 +26,7 @@ from engines.api_testing.ledger import RequestLedger, current_tags
 from services.audit_writer import record_audit
 
 SCAN_MARKER_HEADER = "X-FortKnoxx-Scan"
+ANSWERED_IN = "fkx_answered_in_s"  # response extension: seconds between sending and the answer
 _OBSERVE_MAX_BYTES = 2_000_000
 
 
@@ -63,6 +65,7 @@ class GuardedTransport(httpx.AsyncBaseTransport):
             if request.url.scheme == "https":
                 request.extensions = {**request.extensions, "sni_hostname": host}
             request.url = request.url.copy_with(host=address)
+        sent_at = time.perf_counter()
         try:
             response = await self.inner.handle_async_request(request)
         except (httpx.ConnectError, httpx.ConnectTimeout):  # not a slow or reset answer: those are not a lost target
@@ -70,6 +73,8 @@ class GuardedTransport(httpx.AsyncBaseTransport):
             if self.ledger is not None:
                 self.ledger.target_lost = self.policy.lost
             raise
+        # How long the target took, without this client's own pauses: what a timing proof must measure.
+        response.extensions[ANSWERED_IN] = time.perf_counter() - sent_at
         self.policy.after_response(host, response.status_code, f"{method} {path}")
         if self.ledger is not None:  # task 2.3: the ledger records what was actually sent
             self.ledger.record(method, path, response.status_code)

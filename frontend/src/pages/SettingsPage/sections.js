@@ -2,6 +2,7 @@ import AiScannersCard from "./AiScannersCard";
 import ApiKeysCard from "./ApiKeysCard";
 import DefectDojoCard from "./DefectDojoCard";
 import GitIntegrationsCard from "./GitIntegrationsCard";
+import NotificationsCard from "./integrations/NotificationsCard";
 import ScannersCard from "./ScannersCard";
 import TokensCard from "./TokensCard";
 import { Can } from "@/lib/auth";
@@ -68,6 +69,9 @@ function Connections({ s }) {
     />
     <Can permission="settings:view">
       <DefectDojoCard />
+    </Can>
+    <Can permission="settings:view">
+      <NotificationsCard />
     </Can>
     </>
   );

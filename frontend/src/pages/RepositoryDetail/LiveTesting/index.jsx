@@ -9,6 +9,8 @@ import { getErrorMessage } from "@/lib/errors";
 import { ENDED } from "../firstRun";
 import ControlProof from "./ControlProof";
 import LiveTarget from "./LiveTarget";
+import ExpectedAccess from "./policy/ExpectedAccess";
+import UserRoles from "./policy/UserRoles";
 import RunTab from "./RunTab";
 import { runRequest } from "./runRequest";
 import TestUsers from "./TestUsers";
@@ -110,6 +112,7 @@ export default function LiveTestingTab({ onLoaded, repoId, scans = [] }) {
   const isRunning = Boolean(started) && !ENDED.includes(started.status);
   const isReady = data?.target.target_url && data.users.filter((u) => u.role !== "admin").length >= 2;
   const usersShown = canManage && Boolean(data?.target.target_url);
+  const lastLiveTest = data?.matrix?.latest?.scan_id ?? null; // the last test that ran the access checks
   return (
     <TabsContent value="live-testing" className="space-y-4">
       {problem && <p role="alert" className="text-sm text-destructive">Could not load this page: {problem}</p>}
@@ -118,6 +121,7 @@ export default function LiveTestingTab({ onLoaded, repoId, scans = [] }) {
           <TabsList>
             <TabsTrigger value="target" data-testid="live-section-target">Target</TabsTrigger>
             {usersShown && <TabsTrigger value="users" data-testid="live-section-users">Test users</TabsTrigger>}
+            <TabsTrigger value="expected" data-testid="live-section-expected">Expected access</TabsTrigger>
             <TabsTrigger value="run" data-testid="live-section-run">Run</TabsTrigger>
           </TabsList>
           <TabsContent value="target" className="space-y-4">
@@ -139,6 +143,16 @@ export default function LiveTestingTab({ onLoaded, repoId, scans = [] }) {
               </Section>
             </TabsContent>
           )}
+          <TabsContent value="expected" className="space-y-4">
+            <Section title="Who should reach what">
+              <ExpectedAccess repoId={repoId} latestScanId={lastLiveTest} />
+            </Section>
+            {canManage && (
+              <Section title="Roles of the test users">
+                <UserRoles onChanged={load} url={`${base}/identities`} users={data.users} />
+              </Section>
+            )}
+          </TabsContent>
           <TabsContent value="run">
             <Section title="Who can reach what">
               <RunTab

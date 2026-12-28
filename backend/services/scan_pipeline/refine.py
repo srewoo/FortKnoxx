@@ -20,6 +20,7 @@ from services.normalisation import normalize_severity
 from utils.false_positive_filter import filter_false_positives, get_filter_stats
 
 from .ignored import _ignore_rules
+from .reach import reachability as _reachability
 from .tracking import ScanContext
 
 logger = logging.getLogger(__name__)
@@ -113,25 +114,6 @@ async def _remember_decisions(vulns: list[dict], ctx: ScanContext, db: Any) -> i
     except Exception:  # noqa: BLE001 - without the memory findings are shown again, which is the safe side
         logger.exception("Could not load earlier triage decisions")
         return 0
-
-
-async def _reachability(vulns: list[dict], repo_path: str) -> dict:
-    """govulncheck for vulnerable Go packages. Rollback: FORTKNOXX_REACHABILITY=0."""
-    if os.environ.get("FORTKNOXX_REACHABILITY", "1") == "0":
-        return {}
-    from engines.triage.advisories import is_dependency
-    from engines.triage.reachability import apply_go_reachability
-    from scanners import go_reachability
-
-    if not any(is_dependency(v) and str(v.get("file_path")).endswith(("go.mod", "go.sum")) for v in vulns):
-        return {}
-    result = await go_reachability.analyse(repo_path)
-    counts = apply_go_reachability(vulns, result)
-    status = "unavailable" if result is None else "complete" if result.complete else "partial"
-    if result is not None and result.error:
-        logger.warning("Go reachability is incomplete: %s", result.error)
-    logger.info("Go reachability (%s): %s", status, counts)
-    return {"go": {"status": status, **counts}}
 
 
 async def _llm_review(vulns: list[dict], repo_path: str, db: Any) -> dict:

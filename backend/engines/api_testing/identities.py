@@ -97,6 +97,8 @@ class Identity:
     user_id: str | None = None  # optional hint; ownership facts come from responses
     static_material: AuthMaterial | None = None  # pre-issued auth (per-scan auth_config)
     label: str = ""  # the saved test user's own name; ``name`` is its part in the scan
+    declared_role: str = ""  # the role the team gave this user (ADR-024); ``role`` is its part in the scan
+    app_tenant: str | None = None  # the tested application's tenant, never FortKnoxx's own
     login: LoginRecord = field(default_factory=LoginRecord)
 
 
@@ -237,7 +239,8 @@ def identity_from_auth_config(name: str, cfg: dict[str, Any] | None, role: str =
     if isinstance(cfg.get("identity"), Identity):  # a saved test user, who can log in again
         saved = cfg["identity"]  # an administrator stays one in whatever seat it is given
         role = "admin" if _is_admin_role(saved.role) else role
-        return replace(saved, name=name, role=role, label=saved.label or saved.name)
+        declared = saved.declared_role or saved.role
+        return replace(saved, name=name, role=role, label=saved.label or saved.name, declared_role=declared)
     headers: dict[str, str] = {}
     if cfg.get("bearer_token"):
         headers["Authorization"] = f"Bearer {cfg['bearer_token']}"

@@ -14,7 +14,8 @@ from engines.api_testing.builder.catalog import Catalog
 from engines.api_testing.builder.depends import Resolver
 from engines.api_testing.builder.factory import GENERIC
 from engines.api_testing.builder.inputs import Gathered
-from engines.api_testing.builder.model import Change, NotRun, PreparedRequest
+from engines.api_testing.builder.model import Change, NotRun, NotRunReason, PreparedRequest
+from engines.api_testing.builder.mutation import marker_names
 from engines.api_testing.builder.plan import Plan
 from engines.api_testing.builder.recipe import Recipe
 from engines.api_testing.builder.send import Accepted, Sender
@@ -38,6 +39,19 @@ class SchemaFactory(UpdateFactory):
     async def cleanup(self) -> list[str]:
         """Removes the objects created to fill dependencies; returns those that stay."""
         return await self.resolver.cleanup()
+
+    def marker_fields(self, collection: str, marker: str) -> tuple[str, ...] | NotRun:
+        """Where a create can carry ``marker``. ``NotRun``: nothing is built for this collection."""
+        plan = self._plan("POST", collection)
+        if isinstance(plan, NotRun):
+            return plan
+        reason = plan.generic_only
+        names = () if reason else marker_names(plan.shape, marker)
+        if names:
+            return names
+        why = NotRun(method="POST", template=plan.template, reason=reason or NotRunReason.NO_MUTABLE_FIELD)
+        self.sender.note(plan.shape, why)
+        return why
 
     def _build(
         self, plan: Plan, who: IdentitySession, gathered: Gathered, overlay: Mapping[str, Any] | None = None
@@ -113,7 +127,9 @@ class SchemaFactory(UpdateFactory):
         extra: Mapping[str, Any] | None = None,
         *,
         chain: tuple[str, ...] = (),
+        generic: Mapping[str, Any] | None = None,
     ) -> Accepted | NotRun:
+        """``generic``: the body the check would have sent without a builder, tried last."""
         plan = self._plan("POST", collection)
         if isinstance(plan, NotRun):
             return plan
@@ -123,9 +139,11 @@ class SchemaFactory(UpdateFactory):
         url = self._address(plan, gathered)
         if isinstance(url, NotRun):
             return url
-        generic = await GENERIC.create(url, who, extra)
+        last = await GENERIC.create(url, who, extra)
+        if generic is not None:
+            last = last.model_copy(update={"json_body": dict(generic)})
         result = await self.sender.establish(
-            plan.shape, who, gathered.inputs, fallbacks=plan.fallbacks, generic=generic, overlay=extra
+            plan.shape, who, gathered.inputs, fallbacks=plan.fallbacks, generic=last, overlay=extra
         )
         return self._explained(plan, result, gathered)
 

@@ -195,3 +195,21 @@ def test_should_use_the_registered_description_or_one_on_the_target(client, db, 
     assert _start(client, db, "api-scan", body).status_code == 200
 
     assert wire[-1]["openapi_url"] == used
+
+
+def test_should_record_who_asked_for_the_scan_and_on_what_authority(client, db, wire):
+    """ADR-028: a report prints these facts as they were at the start; they cannot be added later."""
+    register(db)
+    prove(db)
+
+    assert _start(client, db, "dast", {}).status_code == 200
+
+    record = db.scans.docs[-1]["engagement"]
+    assert record["kind"] == "live" and record["requested_by"]["principal_kind"] == "api_token"
+    assert record["target"] == {
+        "url": PUBLIC,
+        "environment": "staging",
+        "environment_source": "repository setting",
+    }
+    assert record["control_proof"]["status"] == "verified" and record["approvals"] == []
+    assert "auth_config" not in str(record) and "password" not in str(record)

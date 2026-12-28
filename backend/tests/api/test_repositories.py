@@ -158,3 +158,14 @@ def test_should_reject_loopback_dast_target_even_with_opt_in(client, fake_db):
 def test_should_404_dast_target_for_unknown_repo(client):
     resp = client.put("/api/repositories/nope/dast-target", json={"target_url": "https://app.example.com"})
     assert resp.status_code == 404
+
+
+def test_should_delete_the_expected_access_data_with_the_repository(client, fake_db):
+    names = ("access_policies", "access_policy_drafts", "access_results")
+    _seed_repo(fake_db)
+    for name in names:
+        fake_db[name].insert(*[{"repo_id": "repo-1"}, {"repo_id": "other"}])
+
+    assert client.delete("/api/repositories/repo-1").status_code == 200
+    for name in names:
+        assert [d["repo_id"] for d in fake_db[name]._docs] == ["other"]

@@ -178,6 +178,7 @@ export default function useScanDetail(scanId) {
     setSelectedModel,
     setSelectedProvider,
     totalIssues: vulnerabilities.length + qualityIssues.length + complianceIssues.length,
+    vulnerabilities,
     version,
   };
 }

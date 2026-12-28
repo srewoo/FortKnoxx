@@ -112,7 +112,28 @@ FEATURES: dict[str, Feature] = {
         X, note="npm-only (license-checker needs node_modules); not wired into scans"
     ),
     "feature:recording_proxy": Feature(X, note="listen-mode capture proxy (ADR-011)"),
-    "feature:oob_server": Feature(X, note="apps/oob-server"),
+    "feature:oob_server": Feature(
+        X, note="apps/oob-server; a live scan may ask it for callback addresses; the injection proofs do"
+    ),
+    "feature:injection_proofs": Feature(
+        X, note="ADR-026: proofs of SQL, command, template and XML injection, SSRF, traversal, redirect, XSS"
+    ),
+    "feature:request_builder": Feature(
+        X, note="ADR-023: creates and updates built from the API description; off unless switched on"
+    ),
+    "feature:agent_compose": Feature(
+        X,
+        note="ADR-027: an agent run composes read requests through a gate; proofs decide injection hypotheses",
+    ),
+    "feature:image_scan": Feature(
+        X, note="ADR-032: Trivy on a container image pulled from an allow-listed registry; public images only"
+    ),
+    "feature:test_report": Feature(
+        X, note="ADR-028: a record of one automated run with a draft and a signed state; HTML and JSON only"
+    ),
+    "feature:access_policy": Feature(
+        X, note="ADR-024: declared expected access; off: scans judge as before and say verdicts are inferred"
+    ),
     "feature:oauth_checks": Feature(X, note="engines/api_testing/checks/oauth_*; not wired into scans"),
     "feature:graphql_checks": Feature(
         X, note="gql_* checks; a scan runs them only with FORTKNOXX_EXPERIMENTAL=graphql_checks"

@@ -10,8 +10,8 @@ from collections import Counter
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-# Scans of a running application: they carry severity counts but no health score.
-UNSCORED_SCAN_TYPES = frozenset({"dast", "api_schemathesis", "recon_nuclei", "pentest"})
+# Scans of a running application or of an image: they carry severity counts but no health score.
+UNSCORED_SCAN_TYPES = frozenset({"dast", "api_schemathesis", "recon_nuclei", "pentest", "image"})
 
 _LEVELS = ("critical", "high", "medium", "low")
 _NEEDS_REVIEW = "needs_review"

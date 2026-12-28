@@ -20,7 +20,7 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
-from engines.api_testing import listed_before, listing, object_ids
+from engines.api_testing import built, listed_before, listing, object_ids
 from engines.api_testing.actions import act
 from engines.api_testing.created_object import (
     Creation,
@@ -66,6 +66,7 @@ class CreatedObjects:
         self.blocked: dict[str, str] = {}  # collection URL -> why nothing more is created there
         self.item_keys: dict[str, tuple[str, ...]] = {}  # collection path -> what its item route takes
         self.silent: set[str] = set()  # collections whose listing already failed to answer once
+        self.factory: Any = None  # ADR-023: set for a scan whose creates and updates are built
 
     def keys_for(self, collection_url: str) -> tuple[str, ...]:
         path = urlsplit(collection_url).path.rstrip("/")
@@ -90,6 +91,8 @@ class CreatedObjects:
         body = {k: tag if v == _PLACEHOLDER else v for k, v in body.items()}
         made = Made(session, url, tag, elevated=elevated, also=also, before=before)
         self.pending.append(made)
+        if self.factory is not None and (done := await built.create(self, made, body)) is not None:
+            return done
         try:
             resp, step = await act(label, session, "POST", url, body)
         except EgressBlocked:

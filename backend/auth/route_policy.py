@@ -58,6 +58,14 @@ ROUTE_POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/api/repositories/{repo_id}/access-matrix"): _r("scan:view", REPO),
     ("GET", "/api/repositories/{repo_id}/access-matrix/diff"): _r("scan:view", REPO),
     ("POST", "/api/repositories/{repo_id}/access-matrix/baseline"): _r("approval:create", REPO),
+    # Expected access (ADR-024): a draft is an edit; activation is an approval.
+    ("GET", "/api/repositories/{repo_id}/access-policy"): _r("scan:view", REPO),
+    ("PUT", "/api/repositories/{repo_id}/access-policy/draft"): _r("repo:update", REPO),
+    ("DELETE", "/api/repositories/{repo_id}/access-policy/draft"): _r("repo:update", REPO),
+    ("POST", "/api/repositories/{repo_id}/access-policy/draft/from-scan"): _r("repo:update", REPO),
+    ("POST", "/api/repositories/{repo_id}/access-policy/activate"): _r("approval:create", REPO),
+    ("GET", "/api/repositories/{repo_id}/access-policy/export"): _r("repo:view", REPO),
+    ("GET", "/api/repositories/{repo_id}/access-policy/results"): _r("scan:view", REPO),
     ("GET", "/api/repositories/{repo_id}/pull-request-checks"): _r("repo:view", REPO),
     ("POST", "/api/repositories/{repo_id}/pull-request-checks"): _r("webhook:manage", REPO),
     ("DELETE", "/api/repositories/{repo_id}/pull-request-checks"): _r("webhook:manage", REPO),
@@ -68,6 +76,7 @@ ROUTE_POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/api/repositories/{repo_id}/identities"): _r("identity:manage", REPO),
     ("POST", "/api/repositories/{repo_id}/identities"): _r("identity:manage", REPO),
     ("DELETE", "/api/repositories/{repo_id}/identities/{identity_id}"): _r("identity:manage", REPO),
+    ("PATCH", "/api/repositories/{repo_id}/identities/{identity_id}"): _r("identity:manage", REPO),
     ("POST", "/api/repositories/{repo_id}/identities/{identity_id}/test"): _r("identity:manage", REPO),
     ("POST", "/api/repositories/{repo_id}/imports/har"): _r("scan:start", REPO),
     ("POST", "/api/repositories/{repo_id}/imports/postman"): _r("scan:start", REPO),
@@ -82,6 +91,8 @@ ROUTE_POLICY: dict[tuple[str, str], Rule] = {
     ("POST", "/api/scans/{repo_id}/api-scan"): _r("scan:start", REPO),
     ("POST", "/api/scans/{repo_id}/recon"): _r("scan:start", REPO),
     ("POST", "/api/scans/{repo_id}/pentest"): _r("pentest:run", REPO),
+    # Reading what a finished run sent is a read of the scan, not a new run (ADR-027).
+    ("GET", "/api/scans/{scan_id}/pentest/requests"): _r("scan:view", SCAN),
     ("POST", "/api/scans/{repo_id}/runner-job"): _r("scan:start", REPO),
     ("GET", "/api/scans/detail/{scan_id}"): _r("scan:view", SCAN),
     ("GET", "/api/scans/detail/{scan_id}/coverage"): _r("scan:view", SCAN),
@@ -122,6 +133,14 @@ ROUTE_POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/api/trends/owners"): _r("vuln:view", REPO),
     # Reports
     ("POST", "/api/reports/generate"): _r("report:generate"),
+    # Test reports (ADR-028): under the repository, so a signed one outlives its scan.
+    ("POST", "/api/repositories/{repo_id}/test-reports"): _r("report:generate", REPO),
+    ("POST", "/api/repositories/{repo_id}/images/scans"): _r("scan:start", REPO),
+    ("GET", "/api/repositories/{repo_id}/images/scans"): _r("scan:view", REPO),
+    ("GET", "/api/repositories/{repo_id}/test-reports"): _r("report:view", REPO),
+    ("GET", "/api/repositories/{repo_id}/test-reports/{report_id}"): _r("report:view", REPO),
+    ("POST", "/api/repositories/{repo_id}/test-reports/{report_id}/sign-off"): _r("report:sign", REPO),
+    ("POST", "/api/repositories/{repo_id}/test-reports/{report_id}/void"): _r("report:sign", REPO),
     ("GET", "/api/reports/{scan_id}/html"): _r("report:view", SCAN),
     ("GET", "/api/reports/evidence-pack"): _r("report:export", REPO),
     # Approvals

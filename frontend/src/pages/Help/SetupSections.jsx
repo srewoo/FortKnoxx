@@ -103,6 +103,23 @@ export function Pipelines() {
           Nothing is sent on its own: someone chooses Send to DefectDojo in the Export menu of a scan.
         </p>
       </Sub>
+      <Sub title="Notifications and tickets">
+        <p>
+          Also under Connections: destinations for Slack, Teams, e-mail, webhooks and Jira, each with rules that say which
+          repositories and events reach it. A secret is stored encrypted and never shown again. Send test prints the answer
+          of the other side as it came. &ldquo;Accepted&rdquo; means the other side took the message, not that anyone read it. A
+          finding shows its Jira issue, and warns when the issue is done while the finding is still detected. Off unless an
+          operator adds <Code>notifications</Code> to <Code>FORTKNOXX_EXPERIMENTAL</Code>.
+        </p>
+      </Sub>
+      <Sub title="Scan a container image">
+        <p>
+          The Images button of a repository scans an image from its registry. Nothing in the image is run. The list shows
+          the digest the registry served beside the tag that was asked for: the digest is what was scanned. Only public
+          images on this server&apos;s registry list are read; a registry that asks for a login ends the scan as failed, which
+          says nothing about the image. Off unless an operator adds <Code>image_scan</Code> to <Code>FORTKNOXX_EXPERIMENTAL</Code>.
+        </p>
+      </Sub>
     </Section>
   );
 }

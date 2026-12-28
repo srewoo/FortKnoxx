@@ -112,6 +112,11 @@ def _merge(group: list[dict[str, Any]]) -> dict[str, Any]:
         ),
         "detected_by_scanners": scanners_of(group),
     }
+    for key in ("vulnerable_symbols", "vulnerable_modules"):  # only one scanner reports them
+        if named := sorted({str(n) for f in group for n in f.get(key) or []}):
+            merged[key] = named
+    if ecosystem := next((f["ecosystem"] for f in group if f.get("ecosystem")), None):
+        merged["ecosystem"] = ecosystem
     return merged
 
 

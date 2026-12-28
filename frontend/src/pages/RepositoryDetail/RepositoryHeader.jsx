@@ -2,7 +2,7 @@ import { Link } from "react-router-dom";
 import GateVerdict from "@/components/gate/GateVerdict";
 import { gateScan } from "@/components/gate/gateScan";
 import { Button } from "@/components/ui/button";
-import { Activity, Clock, Search } from "lucide-react";
+import { Activity, Clock, Container, Search } from "lucide-react";
 import { Can } from "@/lib/auth";
 
 const startedAt = (scan) => {
@@ -34,7 +34,7 @@ export default function RepositoryHeader({ navigate, repository, scanning, scans
           </div>
         )}
       </div>
-      <div className="flex gap-3">
+      <div className="flex flex-wrap justify-end gap-3">
         <Can permission="scan:start">
           <Button onClick={startScan} disabled={scanning || repository.scan_status === "scanning"} size="lg" data-testid="start-scan-btn">
             {scanning || repository.scan_status === "scanning" ? (
@@ -50,6 +50,12 @@ export default function RepositoryHeader({ navigate, repository, scanning, scans
             )}
           </Button>
         </Can>
+        <Link to={`/repository/${repository.repo_id || repository.id}/images`}>
+          <Button size="lg" variant="outline" data-testid="images-btn">
+            <Container className="mr-2 h-5 w-5" />
+            Images
+          </Button>
+        </Link>
         <Link to={`/repository/${repository.repo_id || repository.id}/triage`}>
           <Button size="lg" variant="outline" data-testid="triage-btn">
             <Activity className="mr-2 h-5 w-5" />

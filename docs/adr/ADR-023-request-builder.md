@@ -106,17 +106,29 @@ The package lands in steps. Present now: shapes from OpenAPI 3 and Swagger 2,
 imported traffic, handler source and observed objects; value generation,
 encoding and change selection; storage of shapes, encrypted overrides and
 attempt records; the sender; and `SchemaFactory`, which enforces the rules
-above. The checks do not call `SchemaFactory` yet, so scans send what they sent
-before. Importing traffic now also stores the field names and types (never the
+above. Importing traffic now also stores the field names and types (never the
 values) of accepted write requests.
+
+With `FORTKNOXX_EXPERIMENTAL=request_builder`, a live scan of a target labelled
+development or staging builds the access suite's creates (every check and the
+canary seeding go through one creation ledger) and its cross-user `PUT` and
+`PATCH` updates. Wherever the builder has nothing, or its request is turned
+down, the check's own request is sent as before. With the flag off no scan
+changes. The scan's summary says which write operations were built and which
+were not (`request_building`). Not built yet: the stricter verdict rule, nested
+collections, deletes with required parameters, the retest record, the agent,
+and the coverage and override API.
 
 ## Follow-ups
 
 - [x] Traffic, observed and source-code shapes; storage
-- [ ] Call `refresh_code_shapes` from the code scan
-- [ ] Proofs send requests through `RequestFactory`; mask bodies in evidence
+- [x] Call `refresh_code_shapes` from the code scan
+- [x] Creates and cross-user updates are built when the flag is on
+- [ ] Deletes with required parameters through `RequestFactory`; mask bodies in evidence
 - [x] Sender, rejection handling, dependency resolver, `SchemaFactory` with the
       production and side-effect rules
-- [ ] Verdict rule, per-method tests, retest, live-scan wiring and status
-- [ ] Coverage and override API, feature tier entry, UI table
+- [x] Live-scan wiring and a status block in the scan summary
+- [ ] Verdict rule, retest record, nested collections, agent
+- [x] Feature tier entry
+- [ ] Coverage and override API, UI table
 - [ ] Benchmark runs with the feature off and on

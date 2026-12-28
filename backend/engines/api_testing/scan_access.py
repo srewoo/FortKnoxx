@@ -106,9 +106,17 @@ async def run_access_suite(
         users = _users(http_client, primary_auth, secondary_auth, admin_auth)
         return await _nothing_to_test(users, VerifyContext(base_url, [], is_production))
 
+    from services import expected_access, request_factory  # the engine needs storage only when a scan runs
+
+    try:
+        declared, guards = await expected_access.for_scan(db, repo_id, routes)
+    except expected_access.BrokenPointer as exc:
+        return _failed(str(exc))
     exposure = _ExposureAdapter()
     add_observer(http_client, exposure)
     cfg = AccessRunConfig(
+        expected=declared,
+        guards=guards,
         base_url=base_url,
         routes=routes,
         primary_auth=primary_auth,
@@ -117,8 +125,16 @@ async def run_access_suite(
         is_production=is_production,
         production_writes=production_writes,
     )
-    with attack_context("authz_read"):
-        result = await run_access_tests(cfg, http_client)
+    building = await request_factory.attach(
+        db, http_client, repo_id=repo_id, base_url=base_url, routes=routes
+    )
+    try:
+        with attack_context("authz_read"):
+            result = await run_access_tests(cfg, http_client)
+    finally:
+        building = building or await request_factory.finish(db, http_client, repo_id=repo_id, scan_id=scan_id)
+    result["summary"]["request_building"] = building
+    result["summary"]["expected_access"] = await expected_access.finish(db, repo_id, scan_id, result)
     await store_matrix(
         db,
         repo_id=repo_id,
@@ -155,6 +171,13 @@ def _not_run(why: str) -> dict[str, Any]:
         "findings": [],
         "summary": {"skipped": why},
     }
+
+
+def _failed(why: str) -> dict[str, Any]:
+    """The declaration could not be applied. Never run as if nothing were declared."""
+    reason = f"The access tests failed: {why}."
+    return {"status": "failed", "reason": reason, "error": reason, "warnings": [reason], "findings": [],
+            "summary": {"status": "failed", "reason": reason}}  # fmt: skip
 
 
 # Proofs that someone read an object they shouldn't: a secret in it is the same finding.

@@ -32,6 +32,8 @@ _STEPS: dict[str, tuple[str, frozenset[str]]] = {
     "enable_schemathesis": ("Schemathesis", frozenset({DAST_WRITE, DAST_ACTIVE})),
     # The allowlisted templates include ones that send PUT and POST.
     "enable_nuclei": ("Nuclei", frozenset({DAST_ACTIVE})),
+    # ADR-026: attack payloads, though none that changes data.
+    "injection_classes": ("InjectionProofs", frozenset({DAST_ACTIVE})),
 }
 _ZAP = ("ZAP active scan", frozenset({DAST_ACTIVE}))
 _RECON = ("Nuclei", frozenset({DAST_ACTIVE}))

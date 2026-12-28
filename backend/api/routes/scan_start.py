@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from api import deps
 from api.schemas import Scan
+from services import engagement
 from services.git_tokens import clone_token
 from services.pull_requests.enqueue import enqueue_pull_request
 from services.pull_requests.manual import is_same_commit
@@ -93,9 +94,12 @@ async def start_scan(
     scanners, a time limit and the release-gate policy.
     """
     tier, required, timeout_override, scan_categories = _scan_plan(tier, profile, categories)
-    await _repo_with_readable_token(db, git, repo_id)
+    repo = await _repo_with_readable_token(db, git, repo_id)
     scan = Scan.new_code_scan(repo_id=repo_id, profile=profile)
     scan_doc = scan.model_dump()
+    scan_doc["engagement"] = engagement.for_repository(
+        repo, options={"tier": tier, "profile": profile, "categories": list(scan_categories)}
+    )
     scan_doc["started_at"] = scan_doc["started_at"].isoformat()
     scan_doc["job"] = new_job(
         "repository",

@@ -12,7 +12,8 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 
 from api import deps
 from api.schemas.live_scans import ApiScanRequest, GuardedDastScanRequest, ReconScanRequest
-from services import live_jobs
+from engines.api_testing.injection_common import CLASSES as INJECTION_CLASSES
+from services import engagement, live_jobs
 from services.dast_orchestrator import run_dast_scan
 from services.live_authorization import (
     LiveScanRefused,
@@ -81,7 +82,15 @@ def _dast_options(payload: GuardedDastScanRequest, repo: dict[str, Any], url: st
         "probe_paths": payload.probe_paths, "templates": payload.nuclei_templates,
         "openapi_url": api_description(repo, url, None), "allow_private": bool(repo.get("allow_private_dast")),
         **{flag: getattr(payload, flag) for flag in _DAST_FLAGS},
+        "injection_classes": _injection(payload),
     }  # fmt: skip
+
+
+def _injection(payload: GuardedDastScanRequest) -> list[str] | None:
+    """The injection proofs asked for (ADR-026); None when the scan did not ask for any."""
+    if not payload.enable_injection_proofs:
+        return None
+    return sorted(set(payload.injection_classes or INJECTION_CLASSES))
 
 
 def _inline_users(repo: dict[str, Any], url: str, **configs: dict[str, Any] | None) -> dict[str, Any]:
@@ -120,6 +129,8 @@ async def start_guarded_dast_scan(
     users = await _dast_users(db, repo, url, payload, inline)
     doc = _scan_doc(repo["id"], "dast", url, payload.authorization_id, profile=payload.profile,
                     changed_files=payload.changed_files, commit_sha=payload.commit_sha)  # fmt: skip
+    await engagement.record_live(db, doc, "live", repo, url, payload.authorization_id, options=options,
+                                 users=users, saved_identities=payload.use_saved_identities)  # fmt: skip
     # No login details in the request: the scan goes on the queue and survives a restart.
     await live_jobs.start(db, background_tasks, doc, options, users,
                           use_saved_identities=payload.use_saved_identities, inline_users=inline)  # fmt: skip
@@ -140,6 +151,8 @@ async def start_api_scan(
         users = _inline_users(repo, url, primary=payload.auth_config, secondary=payload.secondary_auth_config)
         steps = await authorise(db, repo, url, options, payload.authorization_id)
     doc = _scan_doc(repo["id"], "api_schemathesis", url, payload.authorization_id, openapi_url=spec)
+    await engagement.record_live(db, doc, "live", repo, url, payload.authorization_id,
+                                 options={"scan_type": "api_schemathesis", **options}, users=users)  # fmt: skip
     await db.scans.insert_one(dict(doc))
     background_tasks.add_task(
         run_dast_scan, db, scan_id=doc["id"], repo_id=repo["id"], target_url=url, scan_type="api_schemathesis",
@@ -162,6 +175,8 @@ async def start_recon_scan(
         templates = validate_nuclei_templates(payload.templates)
         steps = await authorise(db, repo, url, {"scan_type": "recon_nuclei"}, payload.authorization_id)
     doc = _scan_doc(repo["id"], "recon_nuclei", url, payload.authorization_id, templates=templates)
+    await engagement.record_live(db, doc, "live", repo, url, payload.authorization_id,
+                                 options={"scan_type": "recon_nuclei"})  # fmt: skip
     await db.scans.insert_one(dict(doc))
     background_tasks.add_task(
         run_dast_scan, db, scan_id=doc["id"], repo_id=repo["id"], target_url=url, scan_type="recon_nuclei",

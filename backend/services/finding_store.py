@@ -19,9 +19,11 @@ async def locate(
 
 
 # Everything a scan wrote about its findings.
-_OF_A_SCAN = (*COLLECTIONS, "hidden_findings", "quality_issues", "compliance_issues")
+_OF_A_SCAN = (*COLLECTIONS, "hidden_findings", "quality_issues", "compliance_issues", "pentest_requests")
 
 
 async def delete_scan_findings(db: Any, scan_id: str) -> None:
     for name in _OF_A_SCAN:
-        await getattr(db, name).delete_many({"scan_id": scan_id})
+        await db[name].delete_many({"scan_id": scan_id})
+    # Drafts of a test report go with the scan; a signed report is kept (ADR-028).
+    await db["test_reports"].delete_many({"scan_id": scan_id, "status": {"$in": ["draft", "superseded"]}})

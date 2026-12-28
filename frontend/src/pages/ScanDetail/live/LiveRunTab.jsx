@@ -11,6 +11,7 @@ import AccessTests from "./AccessTests";
 import AgentRun from "./AgentRun";
 import Checks from "./Checks";
 import DataLeft from "./DataLeft";
+import InjectionProofs from "./InjectionProofs";
 import { Block, NOT_RECORDED } from "./parts";
 import SignIns from "./SignIns";
 
@@ -69,6 +70,7 @@ export function RunView({ ledger, onChanged, scan, scanId }) {
       {scanKind(scan) === "live" && <SignIns access={ledger.access} />}
       <Checks ledger={ledger} />
       {scanKind(scan) === "live" && <AccessTests access={ledger.access} />}
+      <InjectionProofs injection={ledger.injection} />
       <AgentRun agent={ledger.agent} />
       <Block testId="run-warnings" title="Warnings">
         {warnings === null || warnings === undefined ? (

@@ -44,6 +44,10 @@ async def scan(app: str, db: Any, *, zap: bool, active: bool = False) -> tuple[l
         upsert=True,
     )
     counts = await refresh_code_routes(db, repo_id, source)
+    from services.request_shapes import refresh_code_shapes
+
+    # Used only when FORTKNOXX_EXPERIMENTAL names request_builder (ADR-023); stored either way, as a code scan does.
+    counts |= await refresh_code_shapes(db, repo_id, source)
     await db.scans.insert_one({"id": scan_id, "repo_id": repo_id, "status": "queued"})
     started = time.monotonic()
     result = await run_dast_scan(

@@ -58,6 +58,7 @@ class AccessRunConfig:
     # An approval names the write step: the only thing that allows changing a production target.
     production_writes: bool = False
     seed_canaries: bool = True
+    expected: Any = None  # expected.apply.Declared: the declaration and route leads (ADR-024)
 
 
 def _sessions(cfg: AccessRunConfig, client: httpx.AsyncClient) -> dict[str, IdentitySession]:
@@ -213,6 +214,7 @@ async def _test(
     run.registry = await _discover(cfg, run.engine, sessions, client)
     grid = _build_grid(cfg, run.engine, sessions, run.registry, run.unknown, run.unbuilt)
     run.tests = run.engine.capped("access tests", grid, MAX_TESTS) + await _bfla_tests(cfg, sessions)
+    run.tests += cfg.expected.add_back(grid[MAX_TESTS:]) if cfg.expected else []
     if not cfg.is_production:  # these change data through HTML forms and put it back
         try:
             forms = await form_write_tests(run.engine, cfg.routes, cfg.base_url, login_gate.usable(sessions))
@@ -259,7 +261,9 @@ def _report(
     sessions: dict[str, IdentitySession],
 ) -> dict[str, Any]:
     engine, registry = run.engine, run.registry
-    findings = access_report.merged([f for r in run.results if (f := r.to_finding())])
+    judged = cfg.expected.judge(run.results, sessions) if cfg.expected else None
+    kept = judged.results if judged else run.results  # an access the declaration allows is no finding
+    findings = access_report.merged([f for r in kept if (f := r.to_finding())])
     findings += access_report.guessable(bfla.guessable_id_findings(engine), findings)
     if registry is not None:
         findings += registry.findings(
@@ -280,6 +284,7 @@ def _report(
         "context_facts": [vars(f) for f in engine.facts()],
         "observations": access_report.observations(run.results),
         "summary": summary,
+        "expected": judged,
     }
 
 

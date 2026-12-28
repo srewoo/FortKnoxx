@@ -85,3 +85,33 @@ def test_should_not_take_the_clone_url_for_the_target(env):
     resp = client.post("/api/repositories/repo-3/identities", json={"name": "x", "recipe": recipe})
 
     assert resp.status_code == 422 and db.api_identities.docs == []
+
+
+def test_should_keep_a_declared_role_and_tenant_and_let_them_be_changed(env):
+    client, db = env
+    made = client.post("/api/repositories/repo-1/identities",
+                       json={"name": "sam", "role": "support", "app_tenant": "acme", "recipe": RECIPE})  # fmt: skip
+    assert made.status_code == 201, made.text
+    assert (made.json()["role"], made.json()["app_tenant"]) == ("support", "acme")
+    changed = client.patch(f"/api/repositories/repo-1/identities/{made.json()['id']}",
+                           json={"role": "user", "app_tenant": None})  # fmt: skip
+    assert changed.status_code == 200, changed.text
+    assert (changed.json()["role"], changed.json()["app_tenant"]) == ("user", None)
+    assert "S3cret-pw!" not in changed.text
+    # FortKnoxx's own tenant field is a different thing and is never written by this route.
+    assert "tenant_id" not in db.api_identities.docs[0]
+
+
+def test_should_refuse_a_role_name_the_declaration_could_not_hold(env):
+    client, _ = env
+    for role in ("Not A Role", "anonymous", ""):
+        resp = client.post("/api/repositories/repo-1/identities",
+                           json={"name": "x", "role": role, "recipe": RECIPE})  # fmt: skip
+        assert resp.status_code == 422, role
+
+
+def test_should_not_change_an_identity_of_another_repository(env):
+    client, _ = env
+    made = client.post("/api/repositories/repo-1/identities", json={"name": "alice", "recipe": RECIPE}).json()
+    resp = client.patch(f"/api/repositories/repo-2/identities/{made['id']}", json={"role": "admin"})
+    assert resp.status_code == 404

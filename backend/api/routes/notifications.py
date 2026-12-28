@@ -29,12 +29,16 @@ router = APIRouter(
     route_class=NoEchoRoute,
 )
 
-# Only events something emits. The dismissal and approval ones are added with their producers.
+# Only events something emits; ``approval.requested`` has no producer.
 AVAILABLE_EVENTS = [
     EventName.GATE_FAILED,
     EventName.FINDING_NEW_HIGH,
     EventName.SCAN_INCOMPLETE,
     EventName.RISK_EXPIRING,
+    EventName.DISMISSAL_REVIEW,
+    EventName.DISMISSAL_DECIDED,
+    EventName.APPROVAL_GRANTED,
+    EventName.APPROVAL_REVOKED,
 ]
 _NOT_FOUND = HTTPException(status.HTTP_404_NOT_FOUND, "Destination not found")
 

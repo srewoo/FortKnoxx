@@ -7,13 +7,14 @@ import { getErrorMessage } from "@/lib/errors";
 import { KINDS } from "./recipe";
 import TestUserForm from "./TestUserForm";
 
+const ROLE_NAMES = { admin: "Administrator", user: "Normal user" };
 const kindOf = (user) => KINDS.find((k) => k.id === user.recipe?.kind)?.label ?? user.recipe?.kind;
 
 function UserRow({ onDelete, onTest, result, user }) {
   return (
     <TableRow>
       <TableCell className="font-medium">{user.name}</TableCell>
-      <TableCell>{user.role === "admin" ? "Administrator" : "Normal user"}</TableCell>
+      <TableCell>{ROLE_NAMES[user.role] ?? user.role}{user.app_tenant ? ` · tenant ${user.app_tenant}` : ""}</TableCell>
       <TableCell>{kindOf(user)}{user.recipe?.totp_secret && ", two-factor"}</TableCell>
       <TableCell role="status" className={result && !result.ok && !result.busy ? "text-destructive" : ""}>
         {result?.busy ? "Signing in…" : result ? (result.ok ? "Works" : result.error) : ""}

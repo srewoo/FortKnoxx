@@ -11,6 +11,7 @@ from __future__ import annotations
 import secrets
 from typing import Any
 
+from engines.api_testing import built
 from engines.api_testing.actions import act
 from engines.api_testing.created import Made
 from engines.api_testing.identities import IdentitySession
@@ -66,6 +67,8 @@ class _Update:
         self.proven_to_work = False  # the method and body changed the writer's own record
 
     async def _write(self, label: str, writer: IdentitySession, made: Made) -> tuple[str, Any]:
+        if done := await built.write(self.t.ledger, label, writer, self.method, made):
+            return done
         marker = f"fkx-{secrets.token_hex(4)}"
         # Every text field carries the marker: which of them the object keeps differs per application.
         body = {k: marker if isinstance(v, str) else v for k, v in _BENIGN.items()}

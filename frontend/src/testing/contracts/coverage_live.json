@@ -96,7 +96,112 @@
     "canary_unchecked": [
       "https://app.example.com/notes/5"
     ],
-    "totals": {}
+    "totals": {},
+    "request_building": {
+      "status": "off",
+      "reason": "the request builder is switched off",
+      "operations_seen": null,
+      "operations_built": null,
+      "not_built_total": null,
+      "possibly_left": null,
+      "not_built": null
+    },
+    "expected_access": {
+      "basis": "inferred",
+      "feature": "on",
+      "tenant_isolation": "not_tested: this version does not test tenants apart from each other",
+      "policy_number": null,
+      "suppressed": 0,
+      "declaration_stored": null,
+      "counts": {
+        "unexpected_access": 0,
+        "unexpected_denial": 0,
+        "as_declared": 0,
+        "inconclusive": 0,
+        "not_tested": 0,
+        "undeclared": 4
+      },
+      "rules_matching_no_route": [],
+      "route_leads": {
+        "total": 2,
+        "added_back": 0,
+        "by_outcome": {
+          "confirmed": 1,
+          "could_not_test": 1
+        },
+        "items": [
+          {
+            "method": "GET",
+            "template": "/orders/{id}",
+            "file": "app/orders.py",
+            "line": 12,
+            "outcome": "confirmed",
+            "tests": 2
+          },
+          {
+            "method": "DELETE",
+            "template": "/orders/{id}",
+            "file": "app/orders.py",
+            "line": 40,
+            "outcome": "could_not_test",
+            "tests": 0
+          }
+        ]
+      }
+    }
+  },
+  "injection": {
+    "status": "partial",
+    "reason": "The injection proofs stopped early: 3000 requests were allowed and all were used.",
+    "classes": {
+      "sqli": {
+        "status": "ran",
+        "reason": "",
+        "inputs": 4,
+        "tests": 9,
+        "confirmed": 1,
+        "likely": 1,
+        "refused": 6,
+        "undecided": 1,
+        "not_started": 0
+      },
+      "ssrf": {
+        "status": "not_run",
+        "reason": "no callback address: callbacks are switched off",
+        "inputs": 2,
+        "tests": 2,
+        "confirmed": 0,
+        "likely": 0,
+        "refused": 0,
+        "undecided": 0,
+        "not_started": 2
+      },
+      "xss": {
+        "status": "not_run",
+        "reason": "the scan's allowance of injection requests was used up",
+        "inputs": null,
+        "tests": null,
+        "confirmed": null,
+        "likely": null,
+        "refused": null,
+        "undecided": null,
+        "not_started": null
+      }
+    },
+    "requests_sent": 3000,
+    "request_allowance": 3000,
+    "allowance_used_up": true,
+    "bodies_sent": false,
+    "callbacks": "callbacks are switched off",
+    "undecided": [
+      {
+        "class": "sqli",
+        "test_id": "FK-INJ003",
+        "target": "/search",
+        "parameter": "q",
+        "reason": "a timed request was not answered"
+      }
+    ]
   },
   "agent": {
     "stop_reason": "budget",

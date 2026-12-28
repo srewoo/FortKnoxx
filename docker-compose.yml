@@ -62,6 +62,7 @@ services:
       FORTKNOXX_RUNNER_ENROLLMENT_TOKEN_HASHES: ${FORTKNOXX_RUNNER_ENROLLMENT_TOKEN_HASHES:-}
       FORTKNOXX_DATAFLOW_VERIFY: ${FORTKNOXX_DATAFLOW_VERIFY:-1}
       FORTKNOXX_REACHABILITY: ${FORTKNOXX_REACHABILITY:-1}
+      FORTKNOXX_IMPORT_REACHABILITY: ${FORTKNOXX_IMPORT_REACHABILITY:-1}
       FORTKNOXX_TRIAGE: ${FORTKNOXX_TRIAGE:-1}
       FORTKNOXX_TRIAGE_MAX_FINDINGS: ${FORTKNOXX_TRIAGE_MAX_FINDINGS:-150}
       FORTKNOXX_SEMGREP_REGISTRY: ${FORTKNOXX_SEMGREP_REGISTRY:-1}
@@ -80,9 +81,15 @@ services:
       FORTKNOXX_SCAN_WORK_DIR: /scan_work
       FORTKNOXX_STATE_DIR: /var/lib/fortknoxx
       FORTKNOXX_ZAP_WORKDIR: /scan_work
-      # Blind-flaw callbacks (see the oob-server service). No scan reads these yet.
+      # Blind-flaw callbacks (see the oob-server service). A live scan can ask for callback
+      # addresses when FORTKNOXX_EXPERIMENTAL names oob_server; no check asks yet.
       FORTKNOXX_OOB_URL: ${FORTKNOXX_OOB_URL:-}
       FORTKNOXX_OOB_TOKEN: ${FORTKNOXX_OOB_TOKEN:-}
+      # Comma list of experimental features to switch on (request_builder, oob_server, ...). Empty: none.
+      FORTKNOXX_EXPERIMENTAL: ${FORTKNOXX_EXPERIMENTAL:-}
+      # Image scans (ADR-032): registries a reference may name, and the largest image read. Empty: built-in defaults.
+      FORTKNOXX_IMAGE_REGISTRIES: ${FORTKNOXX_IMAGE_REGISTRIES:-}
+      FORTKNOXX_IMAGE_MAX_SIZE: ${FORTKNOXX_IMAGE_MAX_SIZE:-}
     # Read the generated admin token with:
     #   docker compose exec backend cat /var/lib/fortknoxx/.fortknoxx_admin_token
     user: "1000:1000"

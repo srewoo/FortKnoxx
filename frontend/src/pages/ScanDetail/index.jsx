@@ -1,7 +1,9 @@
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { FileText } from "lucide-react";
 import GateVerdict from "@/components/gate/GateVerdict";
 import { LoadingState } from "@/components/states/PageState";
 import { Button } from "@/components/ui/button";
+import { Can } from "@/lib/auth";
 import { scanKindName } from "@/lib/scanType";
 import ExportMenu from "./ExportMenu";
 import LoadProblem from "./LoadProblem";
@@ -9,6 +11,8 @@ import RunNotes from "./RunNotes";
 import ScanStatusBanner from "./ScanStatusBanner";
 import ScanSummaryCards from "./ScanSummaryCards";
 import { pickTab, tabsFor } from "./scanTabs";
+import NotificationsLine from "./tickets/NotificationsLine";
+import { TicketsProvider } from "./tickets/ScanTickets";
 import useScanDetail from "./useScanDetail";
 
 const ScanDetail = () => {
@@ -33,7 +37,16 @@ const ScanDetail = () => {
             <h1 className="text-4xl font-bold" data-testid="scan-detail-title">Scan Results</h1>
             <p className="text-muted-foreground mt-2">{scan ? `${scanKindName(scan)}: what was found and how the checks ran` : "Detailed vulnerability analysis"}</p>
           </div>
-          {scan && !loadError && <ExportMenu scan={scan} />}
+          {scan && !loadError && (
+            <div className="flex flex-wrap items-start gap-2">
+              <Can permission="report:view">
+                <Button asChild variant="outline" data-testid="scan-report-link">
+                  <Link to={`/scan/${scan.id}/report`}><FileText className="mr-2 h-4 w-4" />Test report</Link>
+                </Button>
+              </Can>
+              <ExportMenu scan={scan} />
+            </div>
+          )}
         </div>
       </div>
 
@@ -68,7 +81,11 @@ const ScanDetail = () => {
             </div>
           )}
 
-          <open.Component detail={detail} scan={scan} scanId={scanId} />
+          {scan && <NotificationsLine scanId={scan.id} />}
+
+          <TicketsProvider scanId={scan?.id}>
+            <open.Component detail={detail} scan={scan} scanId={scanId} />
+          </TicketsProvider>
         </>
       )}
     </div>

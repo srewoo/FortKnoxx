@@ -123,3 +123,32 @@ def test_details_a_live_check_stored_do_not_hide_the_results(client, db):
     assert (
         finding["evidence"] == "detector: jwt, location: $.token" and finding["evidence_level"] == "matched"
     )
+
+
+def test_should_compare_two_users_of_the_same_role_and_tenant():
+    from engines.api_testing.identities import Identity
+    from services.live_identities import LiveIdentityError, choose
+
+    people = [
+        Identity("sam", role="support"),
+        Identity("alice", role="user", app_tenant="a"),
+        Identity("zed", role="user", app_tenant="b"),
+        Identity("bob", role="user", app_tenant="a"),
+    ]
+    chosen = choose(people)
+    assert (chosen["primary"].name, chosen["secondary"].name) == ("alice", "bob")
+    try:
+        choose(people[:3])
+    except LiveIdentityError as exc:
+        assert "same role" in str(exc)
+    else:
+        raise AssertionError("three users who are not peers were accepted")
+
+
+def test_should_carry_the_saved_role_and_tenant_into_the_scan():
+    from engines.api_testing.identities import Identity, identity_from_auth_config
+
+    saved = Identity("sam", role="support", app_tenant="acme")
+    seat = identity_from_auth_config("secondary", {"identity": saved})
+    assert (seat.name, seat.role) == ("secondary", "user")  # its part in the scan, as before
+    assert (seat.declared_role, seat.app_tenant, seat.label) == ("support", "acme", "sam")

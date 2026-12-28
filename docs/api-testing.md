@@ -73,6 +73,7 @@ Design background: `improvedVersion.md` Part II, ADR-009 to ADR-011.
 | `ledger.py` | Request ledger (task 2.3); persisted by `services/coverage_ledger.py` |
 | `routes/` | Route extraction from source code (task 2.4) |
 | `oob.py` | Out-of-band callback client (task 4.4; server in `apps/oob-server/`) |
+| `injection_runner.py`, `checks/injection_*.py`, `ssrf_checks.py`, `xxe_checks.py`, `ssti_checks.py`, `path_traversal.py`, `open_redirect.py`, `reflected_xss.py` | Injection proofs FK-INJ001 to FK-INJ070 (ADR-026, experimental `injection_proofs`): a scan asks with `enable_injection_proofs`, needs the profile `active`, and on production an approval naming `dast_active` |
 | `scan_support.py` | Per-scan client, ledger lifecycle, Schemathesis identities |
 
 ## Testing a test

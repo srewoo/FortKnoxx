@@ -131,6 +131,10 @@ async def refresh_route_inventory(db: Any, ctx: ScanContext) -> None:
 
         counts = await refresh_code_routes(db, ctx.repo_id, ctx.repo_path)
         logger.info("API route inventory refreshed: %s", counts)
+        from services.request_shapes import refresh_code_shapes
+
+        shapes = await refresh_code_shapes(db, ctx.repo_id, ctx.repo_path)
+        logger.info("API request shapes refreshed: %s", shapes)
     except Exception as exc:  # noqa: BLE001 - inventory never fails a scan
         logger.warning("API route inventory refresh failed: %s", exc)
 

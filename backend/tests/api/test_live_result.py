@@ -50,7 +50,7 @@ _SUMMARY: dict[str, Any] = {
 def test_should_report_nothing_recorded_as_null_not_as_empty():
     fields = run_fields({"id": "s", "status": "completed"})
 
-    assert fields == {"warnings": None, "access": None, "agent": None}
+    assert fields == {"warnings": None, "access": None, "injection": None, "agent": None}
 
 
 def test_should_serve_the_access_summary_through_an_allowlist():
@@ -197,3 +197,85 @@ def test_should_keep_the_sample_the_frontend_tests_use_in_step_with_the_real_ans
     assert set(sample["agent"]) == set(real["agent"])
     for name in ("identities", "test_data_left_at", "not_run", "skipped_tests", "left_out"):
         assert set(sample["access"][name][0]) == set(real["access"][name][0])
+
+
+def test_should_serve_what_the_request_builder_did_without_any_request_text():
+    block = {
+        "status": "used", "operations_seen": 2, "operations_built": 1, "not_built_total": 1,
+        "not_built": [{"method": "POST", "template": "/api/x", "reason": "no_shape", "body": {"k": "secret"}}],
+        "possibly_left": ["http://t.test/api/x?api_key=abc"], "records": ["raw"],
+    }  # fmt: skip
+    served = run_fields({"access_suite": {"request_building": block}})["access"]["request_building"]
+    assert served["status"] == "used" and served["operations_built"] == 1
+    assert served["not_built"] == [{"method": "POST", "template": "/api/x", "reason": "no_shape"}]
+    assert "abc" not in str(served) and "secret" not in str(served) and "records" not in served
+
+
+def test_should_say_not_recorded_for_a_scan_from_before_the_request_builder():
+    assert run_fields({"access_suite": {"tests_run": 1}})["access"]["request_building"] is None
+
+
+def test_should_serve_whether_verdicts_were_declared_or_inferred_and_the_route_leads():
+    block = {
+        "basis": "declared", "feature": "on", "policy_number": 3, "suppressed": 2,
+        "counts": {"unexpected_access": 0, "as_declared": 2, "surprise": "x"},
+        "rules_matching_no_route": ["GET /api/gone/{id}"], "tenant_isolation": "not_tested: why",
+        "route_leads": {"total": 2, "by_outcome": {"confirmed": 1, "could_not_test": 1}, "added_back": 0,
+                        "items": [{"method": "GET", "template": "/api/x/{id}", "file": "x.py", "line": 3,
+                                   "outcome": "confirmed", "tests": 2, "body": "secret"}]},
+        "rows": ["raw"],
+    }  # fmt: skip
+    served = run_fields({"access_suite": {"expected_access": block}})["access"]["expected_access"]
+    assert (served["basis"], served["policy_number"], served["suppressed"]) == ("declared", 3, 2)
+    assert served["counts"] == {"unexpected_access": 0, "as_declared": 2}
+    assert served["route_leads"]["items"] == [
+        {
+            "method": "GET",
+            "template": "/api/x/{id}",
+            "file": "x.py",
+            "line": 3,
+            "outcome": "confirmed",
+            "tests": 2,
+        }
+    ]
+    assert "secret" not in str(served) and "rows" not in served
+
+
+def test_should_say_not_recorded_for_a_scan_older_than_the_declaration_feature():
+    assert run_fields({"access_suite": {"tests_run": 1}})["access"]["expected_access"] is None
+
+
+_INJECTION = {
+    "status": "completed", "reason": "", "requests_sent": 12, "request_allowance": 3000,
+    "allowance_used_up": False, "bodies_sent": True, "callbacks": "callbacks are switched off",
+    "classes": {"sqli": {"status": "ran", "reason": "", "inputs": 1, "tests": 1, "confirmed": 1, "likely": 0,
+                         "refused": 0, "undecided": 0, "not_started": 0, "payloads": ["' OR '1'='1"]}},
+    "undecided": [{"class": "sqli", "test_id": "FK-INJ003", "target": "/s", "parameter": "q", "reason": "r",
+                   "evidence": {"body": "secret"}}],
+    "left_out": [], "inputs": 1, "findings": [{"evidence_bundle": "raw"}],
+}  # fmt: skip
+
+
+def test_should_serve_what_the_injection_proofs_did_without_any_request_text():
+    served = run_fields({"injection_proofs": _INJECTION})["injection"]
+    assert served["classes"]["sqli"]["confirmed"] == 1 and served["requests_sent"] == 12
+    assert served["undecided"] == [
+        {"class": "sqli", "test_id": "FK-INJ003", "target": "/s", "parameter": "q", "reason": "r"}]  # fmt: skip
+    assert "secret" not in str(served) and "payloads" not in str(served) and "findings" not in served
+
+
+def test_should_say_not_recorded_for_a_scan_that_did_not_ask_for_injection_proofs():
+    assert run_fields({"id": "s"})["injection"] is None
+
+
+def test_should_keep_the_injection_sample_of_the_frontend_in_step_with_the_real_answer():
+    import json
+    from pathlib import Path
+
+    sample = json.loads(
+        (Path(__file__).parents[3] / "frontend/src/testing/contracts/coverage_live.json").read_text()
+    )["injection"]
+    real = run_fields({"injection_proofs": _INJECTION})["injection"]
+    assert set(sample) == set(real)
+    assert set(sample["classes"]["sqli"]) == set(real["classes"]["sqli"])
+    assert set(sample["undecided"][0]) == set(real["undecided"][0])

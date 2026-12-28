@@ -18,7 +18,17 @@ INDEXES: dict[str, list[tuple[list[tuple[str, int]], dict[str, Any]]]] = {
     "api_spec_routes": [([("repo_id", 1), ("method", 1), ("template", 1)], {})],
     "api_harvested_routes": [([("repo_id", 1), ("template", 1)], {})],
     "api_imported_routes": [([("repo_id", 1), ("method", 1), ("template", 1)], {"unique": True})],
-    "access_matrix": [([("repo_id", 1), ("scan_id", 1)], {}), ([("repo_id", 1), ("baseline", 1)], {})],
+    # The code stores matrices in "access_matrices"; this file used to index a collection nothing writes.
+    "access_matrices": [([("repo_id", 1), ("scan_id", 1)], {}), ([("repo_id", 1), ("baseline", 1)], {})],
+    "access_policies": [([("repo_id", 1), ("number", 1)], {"unique": True})],
+    "access_policy_drafts": [([("repo_id", 1)], {"unique": True})],
+    # created_at is a real date: the retention index removes nothing whose field is text.
+    "pentest_requests": [
+        ([("scan_id", 1), ("seq", 1)], {"unique": True}),
+        ([("created_at", 1)], {"expireAfterSeconds": 30 * 24 * 3600}),
+    ],
+    "test_reports": [([("scan_id", 1), ("version", 1)], {"unique": True}), ([("repo_id", 1), ("id", 1)], {})],
+    "access_results": [([("repo_id", 1), ("scan_id", 1), ("kind", 1)], {})],
     "api_canaries": [([("scan_id", 1)], {})],
     "api_request_shapes": [
         ([("repo_id", 1), ("source", 1), ("method", 1), ("template", 1)], {"unique": True})

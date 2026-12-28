@@ -10,16 +10,17 @@ masked material.
 from __future__ import annotations
 
 import logging
-from typing import Any, Literal
+from typing import Any
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from api import deps
 from engines.api_testing import identity_store as store
 from engines.api_testing.credential_store import CredentialStoreUnavailable, FernetCipher, mask
 from engines.api_testing.egress import EgressPolicy
+from engines.api_testing.expected.model import ROLE_NAME
 from engines.api_testing.http import build_client
 from engines.api_testing.identities import IdentitySession
 from engines.api_testing.verify_login import VerifyContext, verify
@@ -28,15 +29,33 @@ from services.audit_writer import record_audit
 
 router = APIRouter(tags=["identities"])
 logger = logging.getLogger(__name__)
+_TENANT = r"^[A-Za-z0-9_.:-]+$"
 
 
 class IdentityCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
-    role: Literal["user", "admin"] = "user"
+    role: str = Field(default="user", pattern=ROLE_NAME)  # a name the declaration can hold (ADR-024)
+    app_tenant: str | None = Field(default=None, min_length=1, max_length=64, pattern=_TENANT)
     user_id: str | None = Field(default=None, max_length=256)
     recipe: dict[str, Any]
+
+    @field_validator("role")
+    @classmethod
+    def _not_reserved(cls, role: str) -> str:
+        if role == "anonymous":
+            raise ValueError("'anonymous' is built in")
+        return role
+
+
+class IdentityUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    role: str | None = Field(default=None, pattern=ROLE_NAME)
+    app_tenant: str | None = Field(default=None, min_length=1, max_length=64, pattern=_TENANT)
+
+    _not_reserved = field_validator("role")(IdentityCreate._not_reserved.__func__)  # type: ignore[attr-defined]
 
 
 def _cipher() -> FernetCipher:
@@ -62,7 +81,8 @@ async def create_identity(repo_id: str, payload: IdentityCreate, db=Depends(deps
     try:
         store.check_recipe_hosts(payload.recipe, hosts)
         doc = await store.create_identity(db, repo_id, name=payload.name, role=payload.role,
-                                          user_id=payload.user_id, recipe=payload.recipe, cipher=cipher)
+                                          user_id=payload.user_id, recipe=payload.recipe, cipher=cipher,
+                                          app_tenant=payload.app_tenant)
     except (ValidationError, store.RecipeHostError) as exc:
         # ValidationError text can echo input values; return field locations only.
         detail = [".".join(map(str, e["loc"])) + ": " + e["msg"] for e in exc.errors()] \
@@ -77,6 +97,23 @@ async def create_identity(repo_id: str, payload: IdentityCreate, db=Depends(deps
 async def list_identities(repo_id: str, db=Depends(deps.get_db)) -> list[dict[str, Any]]:
     await _repo_hosts(db, repo_id)
     return [store.to_public(d) for d in await store.list_identities(db, repo_id)]
+
+
+@router.patch("/repositories/{repo_id}/identities/{identity_id}")
+async def update_identity(
+    repo_id: str, identity_id: str, payload: IdentityUpdate, db=Depends(deps.get_db)
+) -> dict[str, Any]:
+    """Role and application tenant decide what a scan expects this user to reach, so a change is audited."""
+    changes = payload.model_dump(exclude_unset=True)
+    if changes.get("role", "") is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "role: cannot be empty")
+    if not await store.get_identity_doc(db, repo_id, identity_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Identity not found")
+    doc = await store.update_identity(db, repo_id, identity_id, changes) if changes else None
+    doc = doc or await store.get_identity_doc(db, repo_id, identity_id)
+    await record_audit(action="identity.updated", target_type="identity", target_id=identity_id,
+                       diff={"repo_id": repo_id, **changes})  # fmt: skip
+    return store.to_public(doc or {})
 
 
 @router.delete("/repositories/{repo_id}/identities/{identity_id}", status_code=status.HTTP_204_NO_CONTENT)

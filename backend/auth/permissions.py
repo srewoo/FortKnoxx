@@ -43,6 +43,8 @@ PERMISSIONS: dict[str, frozenset[UserRole]] = {
     "report:view": frozenset({A, L, D, V}),
     "report:export": frozenset({A, L, V}),
     "report:generate": frozenset({A, L, V}),
+    # Signs or withdraws a test report (ADR-028): a person vouching for what it says.
+    "report:sign": frozenset({A, L}),
     # Approvals (separation of duties)
     "approval:view": frozenset({A, L, D, V}),
     "approval:create": frozenset({A, L}),
@@ -66,6 +68,7 @@ MCP_DENIED_PREFIXES = (
     "approval:revoke",
     "risk:accept",
     "vuln:dismiss_blocking",
+    "report:sign",
     "token:",
     "tenant:",
     "secrets:",

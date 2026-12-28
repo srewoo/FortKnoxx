@@ -78,3 +78,17 @@ def _free(name: str, schema: dict[str, Any]) -> bool:
         and not hinted_format(name, schema)
         and schema.get("maxLength", _ROOM_FOR_MARKER) >= _ROOM_FOR_MARKER
     )
+
+
+def marker_names(shape: OperationShape, marker: str) -> tuple[str, ...]:
+    """The body fields that would keep ``marker`` exactly as sent, so a create can be told apart."""
+    body = shape.body.schema_ if shape.body else {}
+    return tuple(
+        name
+        for name, schema in body.get("properties", {}).items()
+        if not is_protected(name)
+        and CUT not in schema
+        and not schema.get("writeOnly")
+        and _free(name, branch(schema))
+        and fitted(marker, branch(schema)) is not NOTHING
+    )

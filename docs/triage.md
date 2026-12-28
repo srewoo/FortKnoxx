@@ -30,6 +30,7 @@ Everything is on by default. Order matters; see `services/scan_pipeline/refine.p
 | ignore.yml | `ignore.py` | suppressed | remove the rule |
 | Build and test packages | `dev_dependencies.py` | not shipped -> needs review | - |
 | Go reachability | `reachability.py` | not called -> needs review | `FORTKNOXX_REACHABILITY` |
+| Python and npm imports (ADR-033) | `reach/` | imported / no import found / unknown: shown and used for ordering, never demoted | `FORTKNOXX_IMPORT_REACHABILITY` |
 | Human decisions | `services/triage_memory.py` | carried over | `FORTKNOXX_TRIAGE_MEMORY` |
 | LLM review | `scan_pipeline/llm_review.py` | likely wrong -> needs review | `FORTKNOXX_TRIAGE` |
 | Evidence gate | `evidence_gate.py` | no evidence -> needs review | `FORTKNOXX_EVIDENCE_GATE` |

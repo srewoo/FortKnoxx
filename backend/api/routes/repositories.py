@@ -183,7 +183,9 @@ async def delete_repository(
     await db.pull_request_findings.delete_many({"repo_id": repo_id})
     await delete_request_data(db, repo_id)
     await forget_repository(db, repo_id)
-    await db.hidden_findings.delete_many({"repo_id": repo_id})
+    for name in ("hidden_findings", "access_policies", "access_policy_drafts", "access_results",
+                 "test_reports", "pentest_requests"):
+        await db[name].delete_many({"repo_id": repo_id})
 
     logger.info("Deleted repository %s and all associated data", repo_id)
 

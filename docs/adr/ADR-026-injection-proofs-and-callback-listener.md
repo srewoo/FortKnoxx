@@ -130,7 +130,11 @@ networks.
 - [x] CI job for `apps/oob-server` tests
 - [x] The client counts only an HTTP hit as a fetch (`wait_for_hit`)
 - [x] The database publishes no host port (checked in `test_compose_oob.py`)
-- [ ] A scan constructs the client, and reports `wait_for_callback(...).undecided`
+- [x] A live scan carries one callback session (`engines/api_testing/oob_oracle.py`), behind
+      `FORTKNOXX_EXPERIMENTAL=oob_server`; silence, a lookup alone or a listener that does not
+      answer is reported as undecided
+- [x] A check that asks for a callback address (Part B: FK-INJ011, FK-INJ020, FK-INJ030)
+- [ ] Readers of callback results that still treat silence as "no callback" must report it
   as "could not decide" (Part B). This includes the one existing callback check,
   `engines/api_testing/checks/llm_output_tests.py` (FK-LLM004 and FK-LLM005): it
   uses `wait_for_hit` and records "no callback" even when callbacks were dropped
@@ -139,9 +143,88 @@ networks.
 
 # Part B: injection proof checks
 
-> **To be written by the work that builds the checks.** Not decided or built as
-> part of Part A. It should record: why the checks live in
-> `engines/api_testing/checks/` on the proof protocol rather than in ZAP or a new
-> engine; the production policy; the opt-in for internal-address SSRF probes; and
-> how the callback oracle weighs `dns` against `path` and `host` hits (see the
-> consequences above).
+Status: Proposed. Built behind `FORTKNOXX_EXPERIMENTAL=injection_proofs`, off by default.
+
+## Context
+
+The live scan proved access-control flaws and left injection to ZAP and Nuclei, whose
+alerts are not proofs: they report a pattern in one response. The product's rule is
+that only a proven finding reaches the main list (`engines/api_testing/proof.py`).
+
+## Options considered
+
+1. **Checks on the proof protocol, in `engines/api_testing/checks/`** (chosen). Baseline,
+   control and attack for every class, with the evidence chain every other proof has.
+2. **Rely on ZAP's active scan.** No control request, no per-class "did not run" status,
+   and its payload set is not ours to bound.
+3. **A separate injection engine.** A second place for proofs, evidence and status.
+4. **Do nothing.** Injection stays "ZAP said so".
+
+## Decision
+
+Eight classes, each a `ProofTest`. A single odd response is never a finding:
+
+| Class | Proof | Control that must fail | Best outcome |
+|---|---|---|---|
+| SQL injection, FK-INJ001 | a true condition changes the answer, a false one does not | two unknown values get the same answer | confirmed |
+| SQL injection, FK-INJ002 | a database's own error text | the same value with a letter added | likely |
+| SQL injection, FK-INJ003 | a delay, twice, of most of the wait asked for | the same input with a wait of zero | confirmed |
+| Command injection, FK-INJ010 | as FK-INJ003, with `sleep` | wait of zero | confirmed |
+| Command injection, FK-INJ011 | a fetch of an address made for the request | the address as plain text | confirmed |
+| SSRF, FK-INJ020 | a fetch of an address made for the request | an address never sent stays silent | confirmed |
+| XXE, FK-INJ030 | a fetch of an external entity's address | the address as element text | confirmed |
+| Template injection, FK-INJ040 | a product of two random numbers, expression gone | a sum with another result | confirmed |
+| Path traversal, FK-INJ050 | the layout of `/etc/passwd` or `win.ini` | a made-up file name | confirmed |
+| Open redirect, FK-INJ060 | `Location` names a `.invalid` host | a path on the application | confirmed |
+| Reflected XSS, FK-INJ070 | the tag unescaped where a browser reads a tag | the marker without a tag | likely |
+
+Decisions the design left to the owner, each taken on the cautious side:
+
+- **Production:** the proofs are attack traffic. They need an approval that names
+  `dast_active` and proof of control of the target (ADR-021), and send no request with a
+  body there. The design's "never on production" was written before ADR-021 existed.
+- **Profile:** they run only in a scan with the profile `active`.
+- **Internal-address SSRF probes (FK-INJ021):** not built. Nothing points the target at
+  a metadata or loopback address.
+- **A database error alone** is "likely", not "confirmed".
+- **Reflected XSS** is "likely": the page is read as text and no browser runs it.
+- **Callback hits:** only a fetch (`path` or `host`) is proof. A `dns` hit, dropped
+  callbacks, an unreachable listener or no listener leave the test undecided or not
+  run, never "not vulnerable".
+- **A class that could not run** (no fitting input, no listener) is a warning on the
+  scan and a `not_run` entry with its reason. It does not make the scan partial; a
+  spent request allowance does.
+
+## Safety
+
+- Payloads are templates registered at import (`injection_common.allow`); one that names
+  a statement or command that changes data, or writes a file, is refused. A delay is at
+  most 3 seconds.
+- Requests go through the scan's guarded client and are refused for any origin but the
+  target's. The listener is reached with its own client.
+- Per scan: 150 inputs, 40 per class, 3000 requests (`FORTKNOXX_INJECTION_MAX_*`).
+- Inputs whose address or name says they do something, and bodies that could touch an
+  account or an existing record, are left out (`safe_get`, `request_seeds._may_write`).
+- A system file returned by a traversal proof is not kept in the evidence.
+- Timing uses the target's own answer time; the client's rate limit and back-off pauses
+  are not counted.
+
+## Consequences
+
+- A boolean proof can also pass on a search syntax in which `OR` widens a result by
+  design. That is a query the caller can change, but not necessarily SQL.
+- Windows shells, stored (second-order) injection, multipart uploads and DOM XSS are
+  not covered.
+- Blind classes cost time: a callback proof waits up to 6 seconds per input.
+
+## Reversibility
+
+Two-way door: one flag, one option on the scan request, no stored data beyond findings
+and the scan's `injection_proofs` summary.
+
+## Follow-ups
+
+- [ ] Retest registration for the FK-INJ ids (`engines/api_testing/retest.py`)
+- [ ] Benchmark run on Juice Shop and VAmPI; `ground_truth.yaml` mapping
+- [ ] A control in the Run sub-tab to ask for the proofs
+- [ ] FK-LLM004 and FK-LLM005 moved to `wait_for_callback` (see Part A)

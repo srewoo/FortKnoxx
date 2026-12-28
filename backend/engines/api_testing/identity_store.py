@@ -39,6 +39,7 @@ def to_public(doc: dict[str, Any]) -> dict[str, Any]:
         "repo_id": doc["repo_id"],
         "name": doc["name"],
         "role": doc.get("role", "user"),
+        "app_tenant": doc.get("app_tenant"),
         "user_id": doc.get("user_id"),
         "recipe": public_view(doc.get("recipe") or {}),
         "created_at": doc.get("created_at"),
@@ -46,13 +47,15 @@ def to_public(doc: dict[str, Any]) -> dict[str, Any]:
 
 
 async def create_identity(db: Any, repo_id: str, *, name: str, role: str, user_id: str | None,
-                          recipe: dict[str, Any], cipher: CredentialCipher) -> dict[str, Any]:
+                          recipe: dict[str, Any], cipher: CredentialCipher,
+                          app_tenant: str | None = None) -> dict[str, Any]:  # fmt: skip
     parse_recipe(recipe)  # validates kind and fields
     doc = {
         "id": f"idn_{uuid.uuid4().hex}",
         "repo_id": repo_id,
         "name": name,
         "role": role,
+        "app_tenant": app_tenant,
         "user_id": user_id,
         "recipe": seal(recipe, cipher),
         "created_at": datetime.now(UTC).isoformat(),
@@ -69,6 +72,12 @@ async def get_identity_doc(db: Any, repo_id: str, identity_id: str) -> dict[str,
     return await db[COLLECTION].find_one({"id": identity_id, "repo_id": repo_id}, {"_id": 0})
 
 
+async def update_identity(db: Any, repo_id: str, identity_id: str, changes: dict[str, Any]) -> dict[str, Any] | None:
+    """Change the role or the application tenant. Both change what a scan expects, so the caller audits it."""
+    await db[COLLECTION].update_one({"id": identity_id, "repo_id": repo_id}, {"$set": changes})
+    return await get_identity_doc(db, repo_id, identity_id)
+
+
 async def delete_identity(db: Any, repo_id: str, identity_id: str) -> bool:
     result = await db[COLLECTION].delete_one({"id": identity_id, "repo_id": repo_id})
     return bool(getattr(result, "deleted_count", 0))
@@ -76,7 +85,8 @@ async def delete_identity(db: Any, repo_id: str, identity_id: str) -> bool:
 
 def to_identity(doc: dict[str, Any], cipher: CredentialCipher) -> Identity:
     recipe = parse_recipe(unseal(doc["recipe"], cipher))
-    return Identity(name=doc["name"], role=doc.get("role", "user"), recipe=recipe, user_id=doc.get("user_id"))
+    return Identity(name=doc["name"], role=doc.get("role", "user"), recipe=recipe, user_id=doc.get("user_id"),
+                    app_tenant=doc.get("app_tenant"))  # fmt: skip
 
 
 async def load_identities(db: Any, repo_id: str, cipher: CredentialCipher) -> list[Identity]:

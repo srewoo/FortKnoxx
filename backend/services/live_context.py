@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -9,6 +10,8 @@ from typing import Any
 import httpx
 
 from engines.api_testing.ledger import RequestLedger
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -34,6 +37,7 @@ class LiveContext:
     enable_jwt_tampering: bool = False
     enable_write_access: bool = False
     enable_access_suite: bool = False
+    injection_classes: Sequence[str] | None = None  # ADR-026: which injection proofs were asked for
     repo_path: str | None = None
     zap_scanner: Any = None
     schemathesis_scanner: Any = None
@@ -50,6 +54,25 @@ class LiveContext:
     crawled: list[dict[str, Any]] = field(default_factory=list)
     harvested: list[str] = field(default_factory=list)
     logins: Any = None  # services.scan_logins.ScanLogins, once the saved test users were checked
+    # ADR-026: callback addresses for blind flaws. Contacts nothing until a check asks.
+    callbacks: Any = None
+
+    def __post_init__(self) -> None:
+        if self.callbacks is None:
+            from engines.api_testing.oob_oracle import OOBSession
+
+            self.callbacks = OOBSession(self.scan_id)
+
+    async def end_callbacks(self) -> None:
+        """Ends the listener session and records on the scan what the callbacks were used for."""
+        try:
+            await self.callbacks.close()
+            if (summary := self.callbacks.summary()) is not None:
+                await self.db.scans.update_one({"id": self.scan_id}, {"$set": {"callbacks": summary}})
+        except Exception as exc:  # noqa: BLE001 - the scan's own ending is already written
+            logger.warning(
+                "callback session of scan %s not ended cleanly: %s", self.scan_id, type(exc).__name__
+            )
 
     def acting_as(self, part: str) -> dict[str, Any] | None:
         """The login to act with: none for a saved user whose login was not verified."""

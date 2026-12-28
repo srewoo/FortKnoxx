@@ -87,6 +87,7 @@ class OSVScanner:
                         "owasp_category": "A06",
                         "cve_id": _cve_id(vuln),
                         "advisory_ids": [vuln.get("id"), *vuln.get("aliases", [])],
+                        **_named_functions(vuln, pkg_info.get("name")),
                         "code_snippet": f"{pkg_info.get('name')}@{pkg_info.get('version')}",
                         "line_start": 0,
                         "line_end": 0,
@@ -141,3 +142,23 @@ def _collect_fixed_versions(vuln: Dict) -> List[str]:
                 if "fixed" in event:
                     fixed.append(event["fixed"])
     return fixed
+
+
+def _named_functions(vuln: dict, package: str | None) -> dict:
+    """Functions an advisory names as the flaw: ``ecosystem_specific.imports`` of PyPI advisories.
+
+    Shape seen in the OSV database (6 of 27,453 PyPI records, December 2026):
+    ``{"attribute": "loads", "modules": ["orjson"]}``.
+    """
+    symbols: list[str] = []
+    modules: list[str] = []
+    for affected in vuln.get("affected") or []:
+        if (affected.get("package") or {}).get("name") != package:
+            continue
+        for entry in (affected.get("ecosystem_specific") or {}).get("imports") or []:
+            names = [m for m in entry.get("modules") or [] if isinstance(m, str)] if isinstance(entry, dict) else []
+            modules += names
+            if isinstance(entry.get("attribute") if isinstance(entry, dict) else None, str):
+                symbols += [f"{m}.{entry['attribute']}" for m in names]
+    found = {"vulnerable_modules": sorted(set(modules)), "vulnerable_symbols": sorted(set(symbols))}
+    return {key: value for key, value in found.items() if value}

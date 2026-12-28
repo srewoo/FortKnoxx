@@ -6,6 +6,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+InjectionClass = Literal["sqli", "cmd", "ssrf", "xxe", "ssti", "path_traversal", "open_redirect", "xss"]
+
 
 class GuardedDastScanRequest(BaseModel):
     # ``allow_private`` is accepted from older clients and has no effect: only the repository's flag counts.
@@ -27,6 +29,9 @@ class GuardedDastScanRequest(BaseModel):
     enable_jwt_tampering: bool = False
     enable_write_access: bool = False
     enable_access_suite: bool = False
+    # ADR-026, experimental: proofs of injection flaws. They need profile "active"; None means every class.
+    enable_injection_proofs: bool = False
+    injection_classes: list[InjectionClass] | None = Field(default=None, max_length=8)
     admin_auth_config: dict[str, Any] | None = None
     nuclei_templates: list[str] | None = None
     # Required when the registered target is a production environment.

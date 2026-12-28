@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends
 
 from api.routes import (
     access_matrix,
+    access_policy,
     ai_fix,
     api_keys,
     approvals,
@@ -26,6 +27,7 @@ from api.routes import (
     git_hooks,
     health,
     identities,
+    images,
     ingest,
     integrations,
     live_scans,
@@ -45,6 +47,7 @@ from api.routes import (
     stats,
     target_verification,
     tenants,
+    test_reports,
     tickets,
     tokens,
     trends,
@@ -89,6 +92,9 @@ AUTHENTICATED = (
     tokens,
     tenants,
     access_matrix,
+    access_policy,
+    test_reports,
+    images,
     git_hooks,
     exports,
     notifications,

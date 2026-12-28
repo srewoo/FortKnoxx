@@ -1,0 +1,32 @@
+<div class="panel">
+<h3>{{ f.ref }} · {{ f.title }}</h3>
+<p><span class="tag sev-{{ f.severity }}">{{ f.severity }}</span> <span class="tag">{{ f.finding_class }}</span>
+<span class="muted">{{ f.proof_method }}. Severity: {{ f.severity_basis }}.</span></p>
+<p><code>{{ f.location }}</code></p>
+<p class="muted">{{ f.check_id if f.check_id else "" }} {{ f.cwe if f.cwe else "" }} {{ f.owasp if f.owasp else "" }}</p>
+<p>{{ f.description }}</p>
+<h3>How it was shown</h3>
+{% for step in f.reproduction_steps %}<p>{{ step }}</p>{% endfor %}
+{% for e in f.evidence %}
+<pre>{{ e.label }} as {{ e.identity }}
+{{ e.method }} {{ e.url }}
+{% for name, value in e.request_headers|dictsort %}{{ name }}: {{ value }}
+{% endfor %}{% if e.request_body %}
+{{ e.request_body }}
+{% endif %}
+-- answer {{ e.status }}
+{% for name, value in e.response_headers|dictsort %}{{ name }}: {{ value }}
+{% endfor %}{% if e.body_excerpt %}
+{{ e.body_excerpt }}
+{% endif %}sha256 {{ e.body_sha256 }}</pre>
+{% endfor %}
+{% if f.diff %}<h3>Control and attack compared</h3><pre>{{ f.diff }}</pre>{% endif %}
+{% if f.reproduce_command %}
+<h3>Command</h3>
+<p class="muted">Built from data the tested application returned. Read it before running it.</p>
+<pre>{{ f.reproduce_command }}</pre>
+{% endif %}
+<h3>Fix</h3>
+<p>{{ f.remediation if f.remediation else "No fix advice was recorded for this finding." }}</p>
+<p class="muted">Retest: {{ f.retest }}.{% if f.triage %} Triage: {{ f.triage.status }}.{% endif %}</p>
+</div>

@@ -10,9 +10,11 @@ import { Toaster } from "@/components/ui/sonner";
 const Dashboard = lazy(() => import("@/pages/Dashboard"));
 const AddRepository = lazy(() => import("@/pages/AddRepository"));
 const Help = lazy(() => import("@/pages/Help"));
+const Images = lazy(() => import("@/pages/Images"));
 const RepositoryDetail = lazy(() => import("@/pages/RepositoryDetail"));
 const ScanDetail = lazy(() => import("@/pages/ScanDetail"));
 const Reviews = lazy(() => import("@/pages/Reviews"));
+const TestReport = lazy(() => import("@/pages/TestReport"));
 const SettingsPage = lazy(() => import("@/pages/SettingsPage"));
 const Triage = lazy(() => import("@/pages/Triage"));
 const NotFound = lazy(() => import("@/pages/NotFound"));
@@ -30,7 +32,9 @@ function App() {
                 <Route path="/add-repository" element={<AddRepository />} />
                 <Route path="/repository/:repoId" element={<RepositoryDetail />} />
                 <Route path="/repository/:repoId/triage" element={<Triage />} />
+                <Route path="/repository/:repoId/images" element={<Images />} />
                 <Route path="/scan/:scanId" element={<ScanDetail />} />
+                <Route path="/scan/:scanId/report" element={<TestReport />} />
                 <Route path="/reviews" element={<Reviews />} />
                 <Route path="/help" element={<Help />} />
                 <Route path="/settings" element={<SettingsPage />} />

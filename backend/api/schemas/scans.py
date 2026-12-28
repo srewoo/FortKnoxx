@@ -103,7 +103,13 @@ class Vulnerability(BaseModel):
     installed_version: str | None = None
     fixed_version: str | None = None
     advisory_ids: list[str] | None = None
+    # Image scans: "system" (operating-system package), "application" (language package) or "unknown".
+    package_origin: str | None = None
+    package_type: str | None = None
     reachable: bool | None = None
+    # Python and npm: {status: reachable|not_found|unknown, basis, reason, evidence{file,line,text}} (ADR-033).
+    # "not_found" means no import was seen; it never hides or demotes the finding.
+    reachability: dict[str, Any] | None = None
     risk_factors: dict[str, Any] | None = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
@@ -150,6 +156,8 @@ class Scan(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     access_suite: dict[str, Any] | None = None
     scan_type: str | None = None
+    # Image scans (ADR-032): the reference asked for and the digest the registry served.
+    image: dict[str, Any] | None = None
     commit_sha: str | None = None
     pull_request: dict[str, Any] | None = None
     profile: str | None = None

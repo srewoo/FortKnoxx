@@ -1,0 +1,166 @@
+"""SQL injection: a true and a false condition, a database's own error text, a delay.
+
+FK-INJ001 sends a condition that is always true and one that is always false,
+around a value that matches nothing. Proof needs all of: two different unknown
+values get the same answer (so the answer does not just follow the input), the
+false condition gets that same answer, and the true condition gets a different,
+successful one. Text that is searched, echoed or rejected fails one of the three.
+
+FK-INJ002 is capped at "likely": an error from the database shows the input
+reached a query, not that the query can be changed.
+"""
+
+from __future__ import annotations
+
+import re
+import secrets
+from dataclasses import dataclass, field
+
+import httpx
+
+from engines.api_testing.checks.injection_blind import NO_ANSWER, Env, timing_proof
+from engines.api_testing.injection_common import Candidate, allow, fill
+from engines.api_testing.proof import ProofTest, Run, Verdict, is_real_success, signature_oracle
+
+CLS = "sqli"
+CWE = "CWE-89"
+# (always true, always false), appended to a value that matches nothing.
+PAIRS = tuple(
+    zip(
+        allow(CLS, "' OR '1'='1", '" OR "1"="1', " OR 1=1", "' OR '1'='1' -- ", "' OR 1=1-- "),
+        allow(CLS, "' AND '1'='2", '" AND "1"="2', " AND 1=2", "' AND '1'='2' -- ", "' AND 1=2-- "),
+        strict=True,
+    )
+)
+BREAKERS = allow(CLS, "'", '"', "')")
+DELAYS = allow(
+    CLS, "' OR SLEEP({n})-- ", "'; WAITFOR DELAY '0:0:{n}'-- ", "' OR pg_sleep({n}) IS NULL-- ",
+    " OR SLEEP({n})", "'||(SELECT pg_sleep({n}))||'",
+)  # fmt: skip
+DB_ERROR = re.compile(
+    r"you have an error in your sql syntax|SQLSTATE\[|ORA-\d{5}|unterminated quoted string|SQLITE_ERROR"
+    r"|sqlite3\.OperationalError|near \"[^\"]{0,40}\": syntax error|pg_query\(\)|PSQLException"
+    r"|Unclosed quotation mark after the character string|quoted string not properly terminated"
+    r"|syntax error at or near|com\.mysql\.jdbc|SQLServerException|System\.Data\.SqlClient",
+    re.IGNORECASE,
+)
+
+
+def _same(a: httpx.Response, b: httpx.Response, *sent: str) -> bool:
+    """Two answers that differ only by the value that was sent."""
+    if a.status_code != b.status_code:
+        return False
+    sizes = [len(_without(r.text, sent)) for r in (a, b)]
+    return abs(sizes[0] - sizes[1]) <= max(8, 0.02 * max(sizes))
+
+
+def _without(text: str, sent: tuple[str, ...]) -> str:
+    for value in sent:
+        text = text.replace(value, "")
+    return text
+
+
+@dataclass
+class _Boolean:
+    cand: Candidate
+    env: Env
+    nothing: str = field(default_factory=lambda: f"zz{secrets.token_hex(5)}")
+    reference: httpx.Response | None = None
+    chosen: tuple[str, str] | None = None
+
+    async def _ask(self, label: str, value: str):
+        resp, step, _ = await self.env.inj.send(label, self.cand.request(value))
+        return resp, step
+
+    async def baseline(self) -> Run:
+        resp, step = await self._ask("baseline", self.nothing)
+        self.reference = resp
+        return Run([step], ok=resp is not None, why=NO_ANSWER)
+
+    async def control(self) -> Run:
+        other = f"zz{secrets.token_hex(5)}"
+        resp, step = await self._ask("control", other)
+        if resp is None or self.reference is None:
+            return Run([step], ok=False, why=NO_ANSWER)
+        follows_input = not _same(self.reference, resp, self.nothing, other)
+        return Run([step], verdict=Verdict(follows_input, "signature", "two unknown values, two answers"))
+
+    async def attack(self) -> Run:
+        steps = []
+        for true_end, false_end in [self.chosen] if self.chosen else PAIRS:
+            true_value = self.nothing + fill(CLS, true_end)
+            false_value = self.nothing + fill(CLS, false_end)
+            yes, step = await self._ask("attack", true_value)
+            steps.append(step)
+            if (
+                yes is None
+                or not is_real_success(yes)
+                or _same(self.reference, yes, self.nothing, true_value)
+            ):
+                continue
+            no, step = await self._ask("attack", false_value)
+            steps.insert(len(steps) - 1, step)  # the proving request stays last, for the reproduction
+            if no is not None and _same(self.reference, no, self.nothing, false_value):
+                self.chosen = (true_end, false_end)
+                detail = f"true condition {true_end!r} changed the answer, false condition did not"
+                return Run(steps, verdict=Verdict(True, "signature", detail))
+        return Run(steps, verdict=Verdict(False, "signature", "conditions changed nothing"))
+
+
+def _boolean(cand: Candidate, env: Env) -> ProofTest:
+    state = _Boolean(cand, env)
+    return ProofTest(
+        test_id="FK-INJ001", title=f"SQL injection in '{cand.name}'", cwe=CWE, severity="critical",
+        target=cand.template, method=cand.method, baseline=state.baseline, control=state.control,
+        attack=state.attack,
+        description=(f"The input '{cand.name}' is put into a database query as text. A condition that is always "
+                     "true changed the answer, and the same input with a condition that is always false did not."),
+    )  # fmt: skip
+
+
+def _error(cand: Candidate, env: Env) -> ProofTest:
+    async def ask(label: str, value: str) -> Run:
+        resp, step, _ = await env.inj.send(label, cand.request(value))
+        if resp is None:
+            return Run([step], ok=False, why=NO_ANSWER)
+        return Run([step], verdict=signature_oracle(resp, DB_ERROR))
+
+    async def baseline() -> Run:
+        return await ask("baseline", cand.honest)
+
+    async def control() -> Run:
+        return await ask("control", cand.honest + "x")
+
+    async def attack() -> Run:
+        steps = []
+        for breaker in BREAKERS:
+            run = await ask("attack", cand.honest + fill(CLS, breaker))
+            steps += run.steps
+            if run.verdict and run.verdict.passed:
+                return Run(steps, verdict=run.verdict)
+        return Run(steps, verdict=Verdict(False, "signature", "no database error"))
+
+    return ProofTest(
+        test_id="FK-INJ002", title=f"Database error from the input '{cand.name}'", cwe=CWE, severity="high",
+        target=cand.template, method=cand.method, baseline=baseline, control=control, attack=attack,
+        max_outcome="likely",
+        cap_reason="a database error shows that the input reaches a query, not that the query can be changed.",
+        description=f"A quote character in '{cand.name}' made the database report a syntax error.",
+    )  # fmt: skip
+
+
+def _delay(cand: Candidate, env: Env) -> ProofTest:
+    return timing_proof(
+        CLS, cand, env, DELAYS, test_id="FK-INJ003", title=f"Blind SQL injection in '{cand.name}'", cwe=CWE,
+        severity="critical",
+        description=(f"The input '{cand.name}' is put into a database query as text: asking the database to "
+                     "wait made the answer slower by that time, twice, and asking it to wait zero seconds did not."),
+    )  # fmt: skip
+
+
+def applies(cand: Candidate) -> bool:
+    return True
+
+
+def build(cand: Candidate, env: Env) -> list[ProofTest]:
+    return [_boolean(cand, env), _error(cand, env), _delay(cand, env)]

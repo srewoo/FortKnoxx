@@ -119,7 +119,8 @@ def score_with_context(
 ) -> tuple[int, dict[str, Any]]:
     """Pure scoring function: returns ``(risk_score, risk_factors)``."""
     reachable = finding.get("reachable")
-    reach_score = {True: 70, False: 10}.get(reachable, 40)
+    imports = (finding.get("reachability") or {}).get("status")  # ADR-033: ordering only, never a verdict
+    reach_score = {True: 70, False: 10}.get(reachable, {"reachable": 55, "not_found": 30}.get(imports, 40))
     exploitability = (
         100 if kev else max(reach_score, round((epss or 0.0) * 100), 90 if finding.get("runtime_verified") else 0)
     )
@@ -148,6 +149,7 @@ def score_with_context(
             "epss": epss,
             "kev": kev,
             "reachable": reachable,
+            "imports": imports,
             "cve_id": cve_of(finding),
         },
     }

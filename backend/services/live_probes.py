@@ -13,6 +13,7 @@ from engines.api_testing.ledger import tagged
 from engines.api_testing.probe_confirm import confirm_probe_findings
 from engines.api_testing.scan_support import is_production, protected_candidates
 from engines.specialized.multi_role_probe import MultiRoleProber
+from services import live_injection
 from services.api_catalog import record_harvested
 from services.live_context import LiveContext
 from services.live_outcome import StageOutcome, access_outcome, write_probe_outcome
@@ -148,4 +149,5 @@ PROBES: tuple[tuple[str, str, Any], ...] = (
     ("JwtProbe", "the JWT probe", jwt),
     ("WriteAccessProbe", "the write-access probe", write_access),
     ("AccessSuite", "the access-control suite", access_suite),
+    ("InjectionProofs", "the injection proofs", live_injection.plan),
 )

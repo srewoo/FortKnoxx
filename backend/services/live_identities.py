@@ -31,7 +31,16 @@ def choose(identities: list[Identity]) -> dict[str, Identity]:
         raise LiveIdentityError(
             "Add two test users with the role user. Access checks compare what each can reach"
         )
-    chosen = {"primary": users[0], "secondary": users[1]}
+    # Peers: the first two with the same role and the same application tenant (ADR-024).
+    groups: dict[tuple[str, str | None], list[Identity]] = {}
+    for user in users:
+        groups.setdefault((user.role, user.app_tenant), []).append(user)
+    pair = next((g for g in groups.values() if len(g) >= 2), None)
+    if pair is None:
+        raise LiveIdentityError(
+            "Add two test users with the same role and the same tenant. Access checks compare what each can reach"
+        )
+    chosen = {"primary": pair[0], "secondary": pair[1]}
     return {**chosen, "admin": admins[0]} if admins else chosen
 
 

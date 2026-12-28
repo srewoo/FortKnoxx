@@ -86,6 +86,9 @@ def test_create_and_list_never_show_the_secret(client, db, remote):
     assert body["meta"]["worker_running"] is False and body["meta"]["public_url_set"] is False
     assert "finding.new_high" in body["meta"]["events_available"]
     assert "approval.requested" not in body["meta"]["events_available"]
+    # Each of these has a producer (services/review_events.py), so a rule can name it.
+    emitted = {"dismissal.review_requested", "dismissal.decided", "approval.granted", "approval.revoked"}
+    assert emitted <= set(body["meta"]["events_available"])
 
 
 def test_a_rejected_request_does_not_echo_the_secret(client, db, remote):

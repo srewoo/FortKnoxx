@@ -35,6 +35,8 @@ REPO_FIELD: dict[str, str] = {
             "api_spec_routes",
             "api_harvested_routes", "api_imported_routes", "api_identities", "access_matrices",
             "api_request_shapes", "api_request_overrides", "api_request_attempts",
+            "access_policies", "access_policy_drafts", "access_results",
+            "test_reports", "pentest_requests",
             "notify_deliveries", "notify_seen", "ticket_links",
         ),
         "repo_id",
