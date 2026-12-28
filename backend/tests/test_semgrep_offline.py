@@ -165,7 +165,7 @@ def test_local_rules_run_alone_when_the_registry_packs_use_up_the_time(tmp_path,
     local.mkdir()
     calls: list[tuple[list[str], int]] = []
 
-    def stub(_bin, _target, configs, timeout, _extra):
+    def stub(_bin, _target, configs, timeout, _extra, _writable):
         calls.append((list(configs), timeout))
         if "p/python" in configs:
             raise subprocess.TimeoutExpired(cmd=["semgrep", "--config", "p/python" * 200], timeout=timeout)

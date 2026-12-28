@@ -53,6 +53,7 @@ def test_links_that_leave_the_checkout_are_removed_and_counted(tmp_path: Path) -
     assert checkout_links.removed_count(str(repo)) == 0
 
 
+@pytest.mark.usefixtures("remote_on_disk")
 def test_a_real_clone_has_no_link_out(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     repo = _hostile(tmp_path)
     git = ["git", "-C", str(repo), "-c", "user.email=a@b.c", "-c", "user.name=a"]
@@ -66,6 +67,7 @@ def test_a_real_clone_has_no_link_out(tmp_path: Path, monkeypatch: pytest.Monkey
     assert checkout_links.removed_count(path) == 0
 
 
+@pytest.mark.usefixtures("remote_on_disk")
 def test_attributes_and_submodules_of_a_repository_run_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -38,7 +38,7 @@ jobs:
   lint-and-test:
     name: lint + type + tests
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45  # the whole suite takes over 15
     services:
       mongo:  # the scan queue's locking can only be tested on a real database
         image: mongo:7
@@ -91,7 +91,7 @@ jobs:
           DB_NAME: fortknoxx_ci
           FORTKNOXX_TEST_MONGO_URL: mongodb://localhost:27017
         run: |
-          pytest -q -p no:cacheprovider --maxfail=5 --cov=. --cov-report=term --cov-fail-under=65
+          pytest -q -p no:cacheprovider --maxfail=50 --cov=. --cov-report=term --cov-fail-under=65
 
       - name: MCP server tests (includes its contract with this API)
         working-directory: apps/mcp-server
@@ -115,7 +115,7 @@ jobs:
 
   cli:
     name: command line tool
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # the newest image that still offers Python 3.9
     timeout-minutes: 5
     strategy:
       matrix:

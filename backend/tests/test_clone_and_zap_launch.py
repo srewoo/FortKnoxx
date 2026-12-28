@@ -14,7 +14,7 @@ from services.scan_pipeline import repo_clone
 from utils import scanner_proc
 from utils.scanner_lifecycle import scanner_scope
 
-pytestmark = pytest.mark.anyio
+pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("remote_on_disk")]
 
 
 @pytest.fixture

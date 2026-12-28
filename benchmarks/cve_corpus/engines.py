@@ -88,11 +88,12 @@ def _semgrep(binary: str, root: Path, flaw_file: str) -> list[dict]:
     problems = start_collecting()
     with tempfile.TemporaryDirectory() as scratch, _logged(sast_config.logger, logging.ERROR) as logged:
         # ``run_semgrep`` does not return which files were scanned, so Semgrep writes a copy.
-        copy = Path(scratch) / "semgrep.json"
+        copy = Path(scratch).resolve() / "semgrep.json"
         results, errors = sast_config.run_semgrep(
             binary, str(root), timeout=_SEMGREP_TIMEOUT,
             extra_args=("--no-git-ignore", f"--json-output={copy}"),
             oversized_is_a_gap=False,  # only the flawed file matters, and it is checked below
+            writable=(str(copy.parent),),
         )  # fmt: skip
         # "gave up on N files" matters only when the flawed file is one of them.
         broken = [p for p in problems if not p.startswith("Semgrep gave up on")]

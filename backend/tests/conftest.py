@@ -55,6 +55,13 @@ def _no_live_targets(request: pytest.FixtureRequest) -> Iterator[None]:
             os.environ[live_guard.SWITCH] = before
 
 
+@pytest.fixture
+def remote_on_disk(monkeypatch: pytest.MonkeyPatch) -> None:
+    """For tests whose Git server is a folder: the sandbox rightly hides it from git, as it
+    does every folder but the checkout. A real remote is reached over the network."""
+    monkeypatch.setenv("FORTKNOXX_SCANNER_SANDBOX", "off")
+
+
 @pytest.fixture(autouse=True)
 def _fresh_login_records(request: pytest.FixtureRequest) -> Iterator[None]:
     """A scan keeps how a login turned out on the user's configuration. Tests share those

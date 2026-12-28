@@ -42,7 +42,7 @@ class Origin:
 
 
 @pytest.fixture
-def origin(tmp_path, monkeypatch) -> Origin:
+def origin(tmp_path, monkeypatch, remote_on_disk) -> Origin:
     monkeypatch.setenv("FORTKNOXX_CLONE_DIR", str(tmp_path / "work"))
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
     source = tmp_path / "origin"

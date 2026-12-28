@@ -13,6 +13,7 @@ import pytest
 # isort: off
 from tests.cve_corpus_fixtures import ROOT
 from benchmarks.cve_corpus import engines
+from utils import scanner_proc
 # isort: on
 
 BACKEND = ROOT / "backend"
@@ -163,3 +164,21 @@ def test_real_gosec_fails_when_the_flawed_package_does_not_load(tmp_path, monkey
     run = engines.run_engine("gosec", root, "lib/broken.go", go_cache=tmp_path / "gocache")
 
     assert "did not load" in (run.failure or ""), run
+
+
+def test_should_tell_the_sandbox_about_every_folder_semgrep_writes_to(tmp_path, monkeypatch):
+    """An undeclared folder is hidden by the sandbox, so the report would be lost on Linux only."""
+    _fake_semgrep(tmp_path, monkeypatch, [], ["app.py"])
+    launches = []
+    real = scanner_proc.run
+
+    def run(cmd, **how):
+        launches.append((cmd, how))
+        return real(cmd, **how)
+
+    monkeypatch.setattr(scanner_proc, "run", run)
+    assert engines.run_engine("semgrep", tmp_path, "app.py").failure is None
+
+    outputs = [str(a).split("=", 1)[1] for a in launches[0][0] if "-output=" in str(a)]
+    assert len(outputs) == 2
+    assert {str(Path(o).parent) for o in outputs} <= set(launches[0][1]["writable"])

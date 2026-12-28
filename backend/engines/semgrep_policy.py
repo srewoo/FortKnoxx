@@ -108,7 +108,9 @@ def mark_nosem(results: Iterable[dict], sarif: str) -> None:
             mark(result, nearest_above(result["path"], line, "semgrep"))
 
 
-def run_marked(cmd: Sequence[str], target: str, **how: Any) -> scanner_proc.ScannerResult:
+def run_marked(
+    cmd: Sequence[str], target: str, *, writable: Sequence[str] = (), **how: Any
+) -> scanner_proc.ScannerResult:
     """``scanner_proc.run`` for Semgrep with ``--json``: our exclusions, comments switched off and marked."""
     with tempfile.TemporaryDirectory(prefix="fkx-semgrep-") as work:
         sarif = os.path.join(os.path.realpath(work), "results.sarif")
@@ -118,7 +120,7 @@ def run_marked(cmd: Sequence[str], target: str, **how: Any) -> scanner_proc.Scan
             extra = [arg for arg in extra if not arg.startswith("--max-target-bytes")]
         proc = scanner_proc.run(
             [*cmd, *extra, target], capture_output=True, text=True, checkout=target,
-            writable=[os.path.dirname(sarif)], **how,
+            writable=[os.path.dirname(sarif), *writable], **how,
         )  # fmt: skip
         try:
             report = json.loads(proc.stdout)

@@ -22,7 +22,7 @@ def _git(cwd, *args):
 
 
 @pytest.fixture
-def clone(tmp_path):
+def clone(tmp_path, remote_on_disk):
     origin = tmp_path / "origin"
     origin.mkdir()
     _git(origin, "init", "-q")

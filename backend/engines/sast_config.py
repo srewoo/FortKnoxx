@@ -137,7 +137,8 @@ LOCAL_RETRY_S = 600
 
 
 def _invoke(
-    semgrep_bin: str, target: str, configs: list[str], timeout: int, extra_args: tuple[str, ...]
+    semgrep_bin: str, target: str, configs: list[str], timeout: int, extra_args: tuple[str, ...],
+    writable: tuple[str, ...] = (),
 ) -> scanner_proc.ScannerResult:
     env = {"PATH": os.path.dirname(semgrep_bin) + os.pathsep + os.environ.get("PATH", "")}
     env["SEMGREP_SEND_METRICS"] = os.environ.get("SEMGREP_SEND_METRICS", "off")
@@ -147,7 +148,7 @@ def _invoke(
         cmd.extend(["--config", cfg])
     return run_marked(
         cmd, target, timeout=timeout, extra_env=env,
-        needs_network=len(local) < len(configs), readable=local,
+        needs_network=len(local) < len(configs), readable=local, writable=writable,
     )  # fmt: skip
 
 
@@ -217,12 +218,14 @@ def run_semgrep(
     extra_args: tuple[str, ...] = (),
     oversized_is_a_gap: bool = True,
     processes: list | None = None,
+    writable: tuple[str, ...] = (),
 ) -> tuple[list[dict], list[dict]]:
     """Run Semgrep with the FortKnoxx rule set; survive rules that cannot be loaded.
 
     One 404'd pack makes Semgrep abort the entire run (rc 7, zero results), and
     an unreachable registry does too. Losing some rules beats losing all of SAST.
     ``processes`` receives each finished run, for callers that must judge its exit code.
+    ``writable`` names the folders ``extra_args`` makes Semgrep write to: the sandbox hides any other.
     """
     configs = list(configs or semgrep_configs())
     results: list[dict] = []
@@ -231,7 +234,7 @@ def run_semgrep(
     for _attempt in range(3):  # registry unreachable, then a broken local rule
         local = [c for c in configs if os.path.exists(c)]
         try:
-            proc = _invoke(semgrep_bin, target, configs, timeout, extra_args)
+            proc = _invoke(semgrep_bin, target, configs, timeout, extra_args, writable)
         except subprocess.TimeoutExpired:
             if not local or len(local) == len(configs):
                 raise  # nothing smaller to fall back to
