@@ -22,6 +22,7 @@ def _sh(script: str, **kwargs):
     )
 
 
+@pytest.mark.usefixtures("stand_in_tools")
 def test_a_timeout_raises_like_subprocess_and_leaves_nothing(tmp_path):
     pids = tmp_path / "pids"
     with pytest.raises(subprocess.TimeoutExpired):
@@ -29,6 +30,7 @@ def test_a_timeout_raises_like_subprocess_and_leaves_nothing(tmp_path):
     assert survivors(started(pids)) == []
 
 
+@pytest.mark.usefixtures("stand_in_tools")
 def test_a_child_that_ignores_term_is_killed(tmp_path):
     pids = tmp_path / "pids"
     with pytest.raises(subprocess.TimeoutExpired):
@@ -36,6 +38,7 @@ def test_a_child_that_ignores_term_is_killed(tmp_path):
     assert survivors(started(pids)) == []
 
 
+@pytest.mark.usefixtures("stand_in_tools")
 def test_what_a_finished_tool_left_behind_is_stopped(tmp_path):
     pids = tmp_path / "pids"
     result = _sh(f"sleep 300 >/dev/null 2>&1 &\necho $! > {pids}\necho done")
@@ -43,6 +46,7 @@ def test_what_a_finished_tool_left_behind_is_stopped(tmp_path):
     assert survivors(started(pids, count=1)) == []
 
 
+@pytest.mark.usefixtures("stand_in_tools")
 def test_the_callers_own_wait_for_stops_an_async_tool(tmp_path):
     pids = tmp_path / "pids"
 
@@ -57,6 +61,7 @@ def test_the_callers_own_wait_for_stops_an_async_tool(tmp_path):
     assert asyncio.run(scenario()) == []
 
 
+@pytest.mark.usefixtures("stand_in_tools")
 def test_results_and_errors_look_like_subprocess(tmp_path):
     result = _sh("echo out; echo err >&2; exit 3", cwd=str(tmp_path))
     assert (result.returncode, result.stdout, result.stderr) == (3, "out\n", "err\n")

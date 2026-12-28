@@ -46,4 +46,3 @@ An earlier run (2026-12-22) found 16 of 22 with 5 false positives. It predates
 written with these cases at hand.
 
 The verifier only removes findings. It cannot reduce the false negatives.
-

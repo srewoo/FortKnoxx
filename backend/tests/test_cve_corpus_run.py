@@ -156,6 +156,7 @@ def test_end_to_end_with_real_scanners_on_a_local_repository(tmp_path, monkeypat
     assert "| python | fortknoxx | 1/1 |" in (out / "results.md").read_text()
 
 
+@pytest.mark.usefixtures("stand_in_tools")
 def test_should_exit_non_zero_when_any_run_failed(tmp_path, monkeypatch):
     monkeypatch.setenv("FORTKNOXX_SEMGREP_BIN", _script(tmp_path / "semgrep", "exit 2"))
     repo, vulnerable, fixed = _pair(tmp_path)

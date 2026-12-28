@@ -21,6 +21,7 @@ KEYS=()  # only for --agent, and only the keys that are set: passed by name, nev
 case " $* " in *" --agent "*)
     for key in ANTHROPIC_API_KEY OPENAI_API_KEY; do [ -n "${!key:-}" ] && KEYS+=(-e "$key"); done ;;
 esac
+# shellcheck disable=SC2086  # FKX_BENCH_DOCKER_ARGS holds several arguments
 docker run --rm --init --name "fkx-scan-$APP-$$" --network fkx-bench --health-cmd none \
     -v "$PWD/backend:/app:ro" -v "$PWD/benchmarks:/bench/benchmarks:ro" \
     -e PYTHONPATH=/app:/bench -e PYTHONDONTWRITEBYTECODE=1 -e HOME=/tmp \

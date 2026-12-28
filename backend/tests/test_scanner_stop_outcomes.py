@@ -20,6 +20,8 @@ from tests.test_scan_control import _Db
 from utils.scanner_health import ScanExecutionReport
 from utils.scanner_lifecycle import ScanProcessesStopped, process_scope, stop_scan
 
+pytestmark = pytest.mark.usefixtures("stand_in_tools")
+
 
 @pytest.fixture(autouse=True)
 def _private_dirs(monkeypatch, tmp_path):

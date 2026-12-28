@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import logging
+import os
 import shutil
+import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -109,6 +112,18 @@ def test_npm_gets_its_download_cache_not_the_programs_npx_keeps(places):
     cache = f"{places['worker']}/.npm"
     command = _command(places, tool="npm", env={"NPM_CONFIG_CACHE": cache})
     assert f"{cache}/_cacache" in _writable(command) and cache not in _binds(command)
+
+
+@pytest.mark.parametrize("name", ["NPM_CONFIG_GLOBALCONFIG", "npm_config_userconfig"])
+def test_only_npm_reads_the_npm_settings_the_operator_names(places, tmp_path, name):
+    """They can hold a registry login. Hidden from npm, it would use the public registry instead."""
+    settings = tmp_path / "npmrc"
+    settings.write_text("registry=https://registry.example.test/\n")
+    env = {name: str(settings), "NPM_CONFIG_CACHE": f"{places['worker']}/.npm"}
+    command = _command(places, tool="npm", env=env)
+    assert _binds(command)[str(settings)] == "--ro-bind"
+    assert command.index("--tmpfs") < command.index(str(settings))
+    assert str(settings) not in _binds(_command(places, tool="gitleaks", env=env))
 
 
 @pytest.mark.parametrize("target", ["state", "worker"])
@@ -221,3 +236,21 @@ def test_inside_the_sandbox_only_the_checkout_is_visible(places, tmp_path):
     assert result.isolation == scanner_proc.SANDBOX
     assert result.stdout.startswith("code") and "s3cret" not in result.stdout
     assert not (Path(places["repo"]) / "new").exists()
+
+
+@linux_only
+def test_a_timeout_inside_the_sandbox_leaves_nothing_running():
+    """Process ids inside differ from those outside, so the child is told by its odd duration."""
+    nap = f"300.{os.getpid()}"
+    script = f"trap '' TERM; sleep {nap} & sleep {nap}"
+    with pytest.raises(subprocess.TimeoutExpired):
+        scanner_proc.run(["sh", "-c", script], needs_network=False, timeout=2, capture_output=True)
+    deadline = time.monotonic() + 6
+    while (left := _running(f"sleep {nap}")) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert left == []
+
+
+def _running(command: str) -> list[str]:
+    listed = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True, check=True).stdout
+    return [line for line in listed.splitlines() if line.strip() == command]

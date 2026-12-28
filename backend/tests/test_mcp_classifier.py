@@ -124,4 +124,3 @@ def test_agent_skill_scanner_default_and_with_orchestrator(tmp_path, monkeypatch
 
 def test_missing_repo_returns_empty(tmp_path):
     assert scan_mcp_static(tmp_path / "nope") == []
-

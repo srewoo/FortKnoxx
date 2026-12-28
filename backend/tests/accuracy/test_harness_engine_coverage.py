@@ -10,6 +10,7 @@ from benchmarks.harness import scanners as scanners_mod
 
 from .harness_support import make_dataset, result_of, run_cli, stub, table_of
 
+pytestmark = pytest.mark.usefixtures("stand_in_tools")
 REAL_SEMGREP = scanners_mod._semgrep_bin()
 ROW = {"check_id": "r", "path": "sql_bad.py", "start": {"line": 8}, "extra": {"metadata": {"cwe": "CWE-89"}}}
 

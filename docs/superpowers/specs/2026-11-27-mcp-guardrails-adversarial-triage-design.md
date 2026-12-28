@@ -1,7 +1,7 @@
 # Design Spec: FortKnoxx MCP Server, SIE Guardrails, and Adversarial Triage
 
-**Date:** 2026-11-27  
-**Status:** Proposed (awaiting approval)  
+**Date:** 2026-11-27
+**Status:** Proposed (awaiting approval)
 **Scope:** Option B — Complete MCP Server (`apps/mcp-server`), SIE Target/SSRF & Authority Guardrails (`backend/`), and Cloudflare-style Adversarial Separation Rule + Coverage Ledger (`backend/engines/triage/`, `backend/services/`).
 
 ---

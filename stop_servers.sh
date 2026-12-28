@@ -39,8 +39,10 @@ stop_service() {
     if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
         pids="$pid $(pgrep -P "$pid" 2>/dev/null | tr '\n' ' ')"
         echo "  Stopping $label (PID $pid)..."
+        # shellcheck disable=SC2086  # one or more process ids
         kill $pids 2>/dev/null
         for _ in 1 2 3 4 5; do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+        # shellcheck disable=SC2086  # one or more process ids
         kill -9 $pids 2>/dev/null
         echo "  ✓ $label stopped"
         ((STOPPED_COUNT++))

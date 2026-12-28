@@ -191,8 +191,9 @@ needs the internet or a login, or is not installed). They are in
 `tests/test_repository_tool_config.py`, `tests/test_package_tool_config.py`,
 `tests/test_manifest_tool_config.py` and
 `tests/test_tool_working_folder.py`; the last runs the real tools behind a
-stand-in bubblewrap that starts them where the sandbox would. The sandbox itself
-has not been run on Linux.
+stand-in bubblewrap that starts them where the sandbox would. CI runs the
+suite on Linux with the real bubblewrap; tests whose tool is a stand-in script
+switch it off.
 
 | Tool | Repository files it reads | What they could do | Control applied | Tested |
 | --- | --- | --- | --- | --- |

@@ -30,6 +30,11 @@ TOOL_CACHES: dict[str, tuple[str, ...]] = {
     "nuclei": ("NUCLEI_TEMPLATES_DIR", "NUCLEI_CONFIG_DIR"),
     "garak": ("HF_HOME",),
 }
+# Settings files the operator names for a tool. Only that tool may read them: they can hold logins.
+TOOL_SETTINGS: dict[str, tuple[str, ...]] = {
+    "npm": ("NPM_CONFIG_GLOBALCONFIG", "NPM_CONFIG_USERCONFIG"),
+    "snyk": ("NPM_CONFIG_GLOBALCONFIG", "NPM_CONFIG_USERCONFIG"),
+}
 # Tools with no variable for it: a link inside the private HOME.
 HOME_LINKS: dict[str, str] = {"kubescape": ".kubescape", "codeql": ".codeql"}
 # Where toolchain shims find the programs they stand for. Read only.

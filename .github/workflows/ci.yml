@@ -181,10 +181,10 @@ jobs:
       - name: Install pre-commit
         run: pip install pre-commit==4.0.1
       - name: Run hooks
-        # ruff/ruff-format are enforced by backend/scripts/ruff_ratchet.py in the
-        # lint-and-test job; run on --all-files they only re-report the backlog.
+        # ruff, ruff-format and mypy are enforced in the lint-and-test job, and
+        # eslint in the frontend job, where the project's dependencies are.
         env:
-          SKIP: ruff,ruff-format
+          SKIP: ruff,ruff-format,mypy,eslint
         run: pre-commit run --all-files --show-diff-on-failure
 
   frontend:

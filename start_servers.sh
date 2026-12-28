@@ -236,7 +236,7 @@ if [ ! -f "backend/.env" ]; then
         echo "     1. JWT_SECRET_KEY (generate: openssl rand -hex 32)"
         echo "     2. ENCRYPTION_MASTER_KEY (generate: python3 -c \"from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())\")"
         echo ""
-        read -p "  Press Enter after configuring .env, or Ctrl+C to exit..."
+        read -r -p "  Press Enter after configuring .env, or Ctrl+C to exit..."
     else
         echo "  ❌ backend/.env.sample not found"
         exit 1

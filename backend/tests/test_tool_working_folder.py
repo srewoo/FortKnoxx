@@ -99,6 +99,7 @@ def test_a_tool_with_no_folder_of_its_own_starts_in_its_private_home(
     assert started == home
 
 
+@pytest.mark.usefixtures("stand_in_tools")
 def test_a_program_named_by_a_relative_path_still_starts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
+
 from services import scan_control
 from services.scan_pipeline import collect, core_runners, runner
 from services.scan_pipeline.spec import ScannerSpec
@@ -16,6 +18,8 @@ from tests.scanner_proc_helpers import hanging_tool, started, survivors, watchdo
 from tests.test_scan_pipeline import FakeDB, _Settings
 from utils.scan_limits import run_with_timeout
 from utils.scanner_health import ScanExecutionReport
+
+pytestmark = pytest.mark.usefixtures("stand_in_tools")
 
 
 def _gitleaks(tmp_path):

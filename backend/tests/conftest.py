@@ -62,6 +62,13 @@ def remote_on_disk(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FORTKNOXX_SCANNER_SANDBOX", "off")
 
 
+@pytest.fixture
+def stand_in_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    """For tests whose tool is a script in the test's folder, or reports through a file there:
+    the sandbox's private /tmp hides that folder. test_scanner_sandbox.py covers the sandbox."""
+    monkeypatch.setenv("FORTKNOXX_SCANNER_SANDBOX", "off")
+
+
 @pytest.fixture(autouse=True)
 def _fresh_login_records(request: pytest.FixtureRequest) -> Iterator[None]:
     """A scan keeps how a login turned out on the user's configuration. Tests share those

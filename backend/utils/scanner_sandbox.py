@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from utils.scanner_env import scanner_env
-from utils.scanner_home import HOME_LINKS, TOOL_CACHES, TOOLCHAINS, cache_root, worker_home
+from utils.scanner_home import HOME_LINKS, TOOL_CACHES, TOOL_SETTINGS, TOOLCHAINS, cache_root, worker_home
 
 logger = logging.getLogger(__name__)
 
@@ -154,11 +154,19 @@ def _cache(name: str, env: Mapping[str, str], home: Path) -> list[str]:
     return _bind("--bind", path)
 
 
+def _settings(tool: str, env: Mapping[str, str]) -> list[str]:
+    """Without its settings npm falls back to the public registry and says nothing."""
+    named = TOOL_SETTINGS.get(tool, ())
+    paths = [value for name, value in env.items() if name.upper() in named and os.path.isfile(value)]
+    return [part for path in paths for part in _bind("--ro-bind", path)]
+
+
 def _declared(tool: str, mounts: Mounts, env: Mapping[str, str], home: Path) -> list[str]:
     """Mounted after the private /tmp, so that these show through it."""
     args: list[str] = []
     for name in TOOL_CACHES.get(tool, ()):
         args += _cache(name, env, home)
+    args += _settings(tool, env)
     if tool in HOME_LINKS:
         linked = str((home / HOME_LINKS[tool]).resolve())
         _refuse_programs(linked, env)

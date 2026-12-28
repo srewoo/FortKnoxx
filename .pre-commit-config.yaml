@@ -14,12 +14,16 @@ repos:
       - id: trailing-whitespace
       - id: end-of-file-fixer
       - id: check-yaml
+        args: ["--allow-multiple-documents"]
+        exclude: ^benchmarks/dast/crapi\.override\.yml$  # uses Compose's own !reset tag
       - id: check-json
       - id: check-toml
       - id: check-added-large-files
         args: ["--maxkb=500"]
       - id: check-merge-conflict
       - id: detect-private-key
+        # Both name the header of a key, to recognise and hide one; gitleaks still reads them.
+        exclude: ^backend/(engines/api_testing/detectors|tests/test_redact_text)\.py$
       - id: mixed-line-ending
         args: ["--fix=lf"]
 
@@ -33,37 +37,23 @@ repos:
       - id: ruff-format
         files: ^backend/
 
-  # ---- Python: type checking ----
-  # Initially lenient — set strict per-module as we extract from server.py.
-  - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: v1.13.0
+  # ---- Type checking and JavaScript lint ----
+  # The same commands as the CI jobs, with the project's own dependencies. An
+  # isolated copy of either tool lacks those and reports errors that are not there.
+  - repo: local
     hooks:
       - id: mypy
-        files: ^backend/
-        additional_dependencies:
-          - "pydantic>=2.0"
-          - "types-requests"
-        args:
-          - "--ignore-missing-imports"
-          - "--no-strict-optional"
-          - "--explicit-package-bases"
-
-  # ---- JS/TS: lint + format ----
-  - repo: https://github.com/pre-commit/mirrors-prettier
-    rev: v4.0.0-alpha.8
-    hooks:
-      - id: prettier
-        files: ^frontend/src/.*\.(js|jsx|ts|tsx|css|json|md)$
-        exclude: ^frontend/build/
-
-  - repo: https://github.com/pre-commit/mirrors-eslint
-    rev: v9.15.0
-    hooks:
+        name: mypy (as in CI)
+        language: system
+        entry: bash -c 'cd backend && PATH="$PWD/venv/bin:$PATH" mypy --config-file pyproject.toml api services llm db_client auth'
+        files: ^backend/.*\.py$
+        pass_filenames: false
       - id: eslint
+        name: eslint (as in CI)
+        language: system
+        entry: bash -c 'cd frontend && yarn --silent lint'
         files: ^frontend/src/.*\.(js|jsx)$
-        exclude: ^frontend/build/
-        additional_dependencies:
-          - "eslint@9.15.0"
+        pass_filenames: false
 
   # ---- Secret scanning ----
   - repo: https://github.com/gitleaks/gitleaks
@@ -76,3 +66,5 @@ repos:
     rev: v0.10.0
     hooks:
       - id: shellcheck
+        # SC1091: a virtualenv that exists only after setup. SC2015: `a && ok || warn` is meant.
+        args: ["--severity=info", "--exclude=SC1091,SC2015"]

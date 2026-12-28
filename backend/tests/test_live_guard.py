@@ -44,6 +44,7 @@ def test_starting_past_the_launcher_is_refused_too(nuclei: str, tmp_path: Path) 
     assert not (tmp_path / "started").exists()
 
 
+@pytest.mark.usefixtures("stand_in_tools")
 def test_a_loopback_target_still_starts(nuclei: str, tmp_path: Path) -> None:
     scanner_proc.run([nuclei, "-target", "http://127.0.0.1:9/"], needs_network=True)
     assert (tmp_path / "started").exists()

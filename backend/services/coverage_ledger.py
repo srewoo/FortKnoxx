@@ -182,4 +182,3 @@ async def route_coverage_report(
         ],
         "classes_never_tried": sorted(set(attack_classes) - tried),
     }
-

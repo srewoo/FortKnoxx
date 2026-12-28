@@ -88,4 +88,3 @@ def scan_tool_controls(repo_path: str | Path) -> list[dict[str, Any]]:
                 "burn unbounded output budget. Set a hard output limit.", rel, ln,
             ))
     return out
-
