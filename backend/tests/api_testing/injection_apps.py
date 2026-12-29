@@ -107,6 +107,15 @@ def app(listener: Listener, seen: list[httpx.Request] | None = None):
         if (
             path == "/sqli/union"
         ):  # name,price FROM items WHERE name LIKE '%<value>%' -- two columns, ') wrapping
+            o = re.search(r"'\)\s+ORDER BY\s+(\d+)\s*--", value, re.IGNORECASE)
+            if o:  # ORDER BY is valid up to the column count (2) and an error past it
+                return (
+                    _rows(ROWS)
+                    if 1 <= int(o.group(1)) <= 2
+                    else httpx.Response(
+                        500, text="1st ORDER BY term out of range - should be between 1 and 2"
+                    )
+                )
             m = re.search(r"'\)\s+UNION SELECT\s+(.+?)\s*--", value, re.IGNORECASE)
             if m:
                 cols = [c.strip().strip("'") for c in m.group(1).split(",")]

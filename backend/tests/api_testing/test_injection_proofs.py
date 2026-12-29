@@ -6,7 +6,6 @@ import json
 
 import pytest
 
-from engines.api_testing.checks.injection_sqli import UNIONS
 from engines.api_testing.oob_oracle import OOBSession
 from tests.api_testing.injection_apps import BASE, Listener, outcomes, prove
 
@@ -50,9 +49,15 @@ async def test_should_confirm_union_sql_injection_when_a_marker_row_comes_back()
     assert finding["proof_kind"] == "marker" and finding["runtime_verified"] is True
 
 
-async def test_should_not_spend_the_union_payloads_when_a_quote_changes_nothing():
-    result = await prove("sqli", "/sqli/safe?q=anna")
-    assert result["summary"]["requests_sent"] < len(UNIONS)
+async def test_should_not_scan_for_union_columns_when_a_quote_changes_nothing():
+    # On a quote-insensitive input the UNION proof stops after the quote probe: no ORDER BY column
+    # scan and no UNION are sent at all (a blind sweep would be dozens of error-causing requests).
+    from urllib.parse import unquote
+
+    seen: list = []
+    await prove("sqli", "/sqli/safe?q=anna", seen=seen)
+    union_requests = [r for r in seen if "ORDER BY" in unquote(str(r.url)) or "UNION" in unquote(str(r.url))]
+    assert union_requests == [], [unquote(str(r.url)) for r in union_requests]
 
 
 async def test_should_not_call_it_union_injection_when_the_app_merely_echoes_the_term():

@@ -344,10 +344,15 @@ What was wrong:
     UNION-based — the boolean/error oracles could not (its comment payload is
     answered with a 500). It requires the random marker to come back while a
     plain marker does not, so a reflected search term alone cannot trip it.
-    The UNION payloads are many, so they are sent only to an input where a lone
-    quote already changes the answer; without that gate they consumed the
-    allowance and cut command injection from ≈40 tests to ≈12 on Juice Shop.
-    Juice Shop Tier A 1/10 → 2/10.
+    Juice Shop Tier A 1/10 → 2/10. It runs only on an input where a lone quote
+    already changes the answer, and finds the query's column count with an
+    `ORDER BY` binary search before sending one marker UNION, instead of trying
+    every breaker and count blind. Each wrong count is a database error, and on
+    a route that usually works those errors make the throttle back off, so the
+    blind sweep cost ~28 min of pauses on Juice Shop's search alone; the
+    targeted probe cut the whole `--injection` scan from ~36 min to ~8 min with
+    the same finding, and let the SQL class finish (command injection back to
+    ~32 tests from ~12).
   - **Path-value injection** (`services/live_injection.py`): VAmPI's live
     harvest returns nothing, so the `/users/v1/{username}` candidate was never
     built. The stage now also feeds the known API-spec routes (path templates
