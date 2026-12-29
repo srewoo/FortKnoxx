@@ -13,7 +13,9 @@ FK-INJ004 proves it by a UNION: a random marker selected as a row of its own
 comes back in the answer. The control sends the same marker on its own and must
 not see it reflected, so an application that merely echoes the search term does
 not pass. A marker is counted only on a successful (2xx) answer, so an error page
-that repeats the request cannot stand in for the marker.
+that repeats the request cannot stand in for the marker. The payloads are many, so they
+are sent only to an input where a lone quote changes the answer; an application that hides
+a broken query behind its usual empty answer is therefore not tested this way.
 """
 
 from __future__ import annotations
@@ -39,6 +41,7 @@ PAIRS = tuple(
     )
 )
 BREAKERS = allow(CLS, "'", '"', "')")
+QUOTES = BREAKERS[:2]
 # UNION proof: break out of the quoted (and possibly parenthesised) value, select a marker
 # row, and comment the rest. The marker sits in every column, so the column whose type the
 # database accepts carries it; the number of columns must match, so each count is tried.
@@ -204,15 +207,30 @@ class _Union:
                             else "the marker alone did not come back"),
         )  # fmt: skip
 
+    async def _quote_matters(self, steps: list) -> bool:
+        plain, step = await self._ask("attack", self.nothing)
+        steps.append(step)
+        for quote in QUOTES:
+            value = self.nothing + fill(CLS, quote)
+            resp, step = await self._ask("attack", value)
+            steps.append(step)
+            if plain is not None and resp is not None and not _same(plain, resp, value, self.nothing):
+                return True
+        return False
+
     async def attack(self) -> Run:
         steps: list = []
+        if not self.chosen and not await self._quote_matters(steps):
+            return Run(steps, verdict=Verdict(False, "marker", "a quote did not change the answer"))
         for template in [self.chosen] if self.chosen else UNIONS:
             value = self.nothing + fill(CLS, template, m=self.marker)
             resp, step = await self._ask("attack", value)
             steps.append(step)
             if resp is not None and is_real_success(resp) and self.marker in (resp.text or ""):
                 self.chosen = template
-                return Run(steps, verdict=Verdict(True, "marker", "a UNION row carried the marker into the answer"))
+                return Run(
+                    steps, verdict=Verdict(True, "marker", "a UNION row carried the marker into the answer")
+                )
         return Run(steps, verdict=Verdict(False, "marker", "no UNION returned the marker"))
 
 

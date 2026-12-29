@@ -238,9 +238,12 @@ and the scan's `injection_proofs` summary.
 - [x] Confirm UNION-based SQL injection (Juice Shop search), not only boolean and error-based
       (`checks/injection_sqli.py`, FK-INJ004, 2026-12-29). A marker-row UNION proof picks a
       breaker and column count, then requires the random marker to come back in the body while a
-      plain (unquoted) marker does not — so a reflected search term alone cannot trip it. With the
-      proofs on and no ZAP, Juice Shop's search SQL injection is now confirmed: **Tier A 1/10 →
-      2/10** (login + search), main-list precision unchanged at 0.80.
+      plain (unquoted) marker does not — so a reflected search term alone cannot trip it. The many
+      UNION payloads are sent only to an input where a lone quote already changes the answer, so
+      they do not drain the shared request allowance (without that gate, command injection fell
+      from ≈40 tests to ≈12 on Juice Shop). With the proofs on and no ZAP, Juice Shop's search SQL
+      injection is now confirmed: **Tier A 1/10 → 2/10** (login + search), main-list precision
+      unchanged at 0.80.
 - [x] Reach injection in a path value (VAmPI `GET /users/v1/{username}`) (`services/live_injection.py`,
       2026-12-29). The live harvest returns nothing for VAmPI, so the `/users/v1/{username}`
       candidate was never built; the stage now also feeds the known API-spec routes (path templates

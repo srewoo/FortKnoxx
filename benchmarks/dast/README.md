@@ -315,26 +315,38 @@ What was wrong:
   the mechanic report (its id is in a query value and no test user has one),
   and brute-forcing the one-time code (not attempted).
 
-* Injection detection without ZAP, from the development apps' main lists
-  (2026-12-29, `run.sh <out> <app> --injection`). Three fixes, all in the
-  production scan path, lift Tier A on both development apps with no new
-  main-list false positive:
+* Injection detection without ZAP, needs the experimental `injection_proofs`
+  feature and the `active` profile (2026-12-29, `run.sh <out> <app> --injection`).
+  Three fixes, all in the production scan path, lift Tier A on both development
+  apps with no new main-list false positive. "Before" is the best previous
+  no-ZAP score, i.e. without the injection proofs; the per-fix increments are
+  in the bullets:
 
   | App | Tier A before | Tier A now | Tier B | Precision (with hardening) |
   | --- | --- | --- | --- | --- |
-  | Juice Shop, no ZAP | 0/10 | **2/10** (login + search SQLi) | 4/16 | 0.80 |
-  | VAmPI, no ZAP | 0/2 | **1/2** (username SQLi) | 3/5 | 0.571 (was 0.50) |
+  | Juice Shop, no ZAP | 0/10 | **2/10** (login + search SQLi) | 4/16 | 0.80 (1.00) |
+  | VAmPI, no ZAP | 0/2 | **1/2** (username SQLi) | 3/5 | 0.571 (1.00, was 0.50) |
 
   - **Fair budget shares between classes** (`injection_runner.py`): the request
-    allowance was spent in class order, so on Juice Shop (≈42 inputs a class)
-    SQL and command injection used it all and path traversal, open redirect and
-    XSS never ran. Each class now gets a guaranteed floor and draws the rest
-    from a shared pool, so all eight classes run.
+    allowance (3000) was spent in class order, so on a big app (Juice Shop,
+    ≈45 inputs a class) SQL and command injection used it all and path
+    traversal, open redirect and XSS never ran. Each class now gets a
+    guaranteed floor and draws the rest from a shared pool. The later classes
+    now run, but the allowance is still not enough to finish every class on
+    Juice Shop: SQL injection (tested first and most thoroughly) and the
+    inputs after it leave command injection, SSTI and XSS reported `partial —
+    the allowance of injection requests was used up`. SSRF needs a callback
+    address, which is off in the benchmark, so it is reported `not_run`. That
+    is honest partial reporting, not a silent gap; raising the allowance is a
+    separate change.
   - **UNION SQL injection** (`checks/injection_sqli.py`, FK-INJ004): a
     marker-row UNION proof confirms Juice Shop's search injection, which is
     UNION-based — the boolean/error oracles could not (its comment payload is
     answered with a 500). It requires the random marker to come back while a
     plain marker does not, so a reflected search term alone cannot trip it.
+    The UNION payloads are many, so they are sent only to an input where a lone
+    quote already changes the answer; without that gate they consumed the
+    allowance and cut command injection from ≈40 tests to ≈12 on Juice Shop.
     Juice Shop Tier A 1/10 → 2/10.
   - **Path-value injection** (`services/live_injection.py`): VAmPI's live
     harvest returns nothing, so the `/users/v1/{username}` candidate was never

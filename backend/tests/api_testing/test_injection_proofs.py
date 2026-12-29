@@ -6,6 +6,7 @@ import json
 
 import pytest
 
+from engines.api_testing.checks.injection_sqli import UNIONS
 from engines.api_testing.oob_oracle import OOBSession
 from tests.api_testing.injection_apps import BASE, Listener, outcomes, prove
 
@@ -47,6 +48,11 @@ async def test_should_confirm_union_sql_injection_when_a_marker_row_comes_back()
     finding = result["findings"][0]
     assert finding["severity"] == "critical" and finding["cwe"] == "CWE-89"
     assert finding["proof_kind"] == "marker" and finding["runtime_verified"] is True
+
+
+async def test_should_not_spend_the_union_payloads_when_a_quote_changes_nothing():
+    result = await prove("sqli", "/sqli/safe?q=anna")
+    assert result["summary"]["requests_sent"] < len(UNIONS)
 
 
 async def test_should_not_call_it_union_injection_when_the_app_merely_echoes_the_term():

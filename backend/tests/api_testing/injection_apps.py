@@ -104,12 +104,17 @@ def app(listener: Listener, seen: list[httpx.Request] | None = None):
             return _rows(ROWS if "'" in value or '"' in value else [])
         if path == "/sqli/varies":  # the answer's size follows the input, as a search result does
             return _rows(["x" * (zlib.crc32(value.encode()) % 300)])
-        if path == "/sqli/union":  # name,price FROM items WHERE name LIKE '%<value>%' -- two columns, ') wrapping
+        if (
+            path == "/sqli/union"
+        ):  # name,price FROM items WHERE name LIKE '%<value>%' -- two columns, ') wrapping
             m = re.search(r"'\)\s+UNION SELECT\s+(.+?)\s*--", value, re.IGNORECASE)
             if m:
                 cols = [c.strip().strip("'") for c in m.group(1).split(",")]
                 if len(cols) != 2:
-                    return httpx.Response(500, text="SELECTs to the left and right of UNION do not have the same number of result columns")
+                    return httpx.Response(
+                        500,
+                        text="SELECTs to the left and right of UNION do not have the same number of result columns",
+                    )
                 return _rows([cols[0]])  # the first selected literal is carried back
             return httpx.Response(500, text="syntax error") if value.count("'") % 2 else _rows([])
         if path == "/sqli/union_echo":  # injectable but it also echoes the raw search term
