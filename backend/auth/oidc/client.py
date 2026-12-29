@@ -6,7 +6,6 @@ import logging
 import time
 from typing import Any
 
-import httpx
 from authlib.common.errors import AuthlibBaseError
 from authlib.integrations.base_client import MismatchingStateError, OAuthError
 from authlib.integrations.starlette_client import OAuth
@@ -16,6 +15,7 @@ from starlette.responses import RedirectResponse
 
 from .claims import Refused
 from .config import OidcSettings, is_https_or_loopback
+from .http_library import http
 
 logger = logging.getLogger(__name__)
 
@@ -35,9 +35,7 @@ class ProviderUnavailable(RuntimeError):
 
 
 class OidcClient:
-    def __init__(
-        self, settings: OidcSettings, cache: Any, transport: httpx.AsyncBaseTransport | None = None
-    ) -> None:
+    def __init__(self, settings: OidcSettings, cache: Any, transport: Any = None) -> None:
         self.settings = settings
         extra = {"transport": transport} if transport else {}
         oauth = OAuth(cache=cache)
@@ -66,7 +64,7 @@ class OidcClient:
             return
         try:
             metadata = await self.app.load_server_metadata()
-        except (httpx.HTTPError, ValueError, AuthlibBaseError) as exc:
+        except (http.HTTPError, ValueError, AuthlibBaseError) as exc:
             logger.warning("sso: discovery failed: %s", type(exc).__name__)
             raise ProviderUnavailable("discovery failed") from exc
         for key in set(metadata) - _METADATA:
@@ -120,7 +118,7 @@ class OidcClient:
         except OAuthError as exc:
             code = "provider_refused" if request.query_params.get("error") else "invalid_token"
             raise self._refusal(code, exc) from exc
-        except (ProviderUnavailable, httpx.HTTPError) as exc:
+        except (ProviderUnavailable, http.HTTPError) as exc:
             raise self._refusal("provider_unreachable", exc) from exc
         except (JoseError, AuthlibBaseError, ValueError, KeyError, TypeError) as exc:
             raise self._refusal("invalid_token", exc) from exc

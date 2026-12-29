@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from api import deps
 from auth import api_auth
 from auth.oidc import load_settings
+from auth.oidc.http_library import http
 from tests.api.memdb import MemDB
 from tests.identity.fake_idp import CLIENT_ID, CLIENT_SECRET, ISSUER, FakeIdp
 
@@ -69,7 +70,7 @@ class World:
         env = sso_env(**extra)
         for key, value in env.items():
             self.monkeypatch.setenv(key, value)
-        runtime = build_runtime(load_settings(env), transport=httpx.ASGITransport(app=self.idp.app))
+        runtime = build_runtime(load_settings(env), transport=http.ASGITransport(app=self.idp.app))
         self.monkeypatch.setattr(app.state, "sso", runtime, raising=False)
         self.monkeypatch.setattr(app.state, "auth_throttle", None, raising=False)
 

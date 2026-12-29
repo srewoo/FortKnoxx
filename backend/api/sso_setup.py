@@ -7,7 +7,6 @@ import os
 from dataclasses import dataclass
 from typing import Any
 
-import httpx
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from fastapi import FastAPI
@@ -34,7 +33,7 @@ class SsoRuntime:
     login_throttle: AuthThrottle | None
 
 
-def build_runtime(settings: OidcSettings, transport: httpx.AsyncBaseTransport | None = None) -> SsoRuntime:
+def build_runtime(settings: OidcSettings, transport: Any = None) -> SsoRuntime:
     from api import deps
 
     derived = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=b"oidc-tx")
