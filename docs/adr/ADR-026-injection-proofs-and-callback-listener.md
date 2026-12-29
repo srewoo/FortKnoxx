@@ -225,6 +225,17 @@ and the scan's `injection_proofs` summary.
 ## Follow-ups
 
 - [ ] Retest registration for the FK-INJ ids (`engines/api_testing/retest.py`)
-- [ ] Benchmark run on Juice Shop and VAmPI; `ground_truth.yaml` mapping
+- [x] Benchmark run on Juice Shop and VAmPI (`benchmarks/dast/run.sh <out> <app> --injection`,
+      2026-12-29). With the proofs on and no ZAP, Juice Shop's login SQL injection is confirmed
+      from our own proof (Tier A 0/10 → 1/10); the search SQL injection stays "likely", because
+      it is UNION-based and the boolean oracle cannot confirm it without a comment that the app
+      answers with a 500. VAmPI stays 0/2 (its injection is in a path value that these candidates
+      do not yet reach). No new false positive: main-list precision stayed 1.0 with hardening.
+- [x] Fair budget shares between classes (`injection_runner.py`): the request allowance used to
+      be spent in class order, so on a large app (Juice Shop, 42 inputs a class) SQL and command
+      injection consumed it all and path traversal, open redirect and XSS never ran. Each class
+      now has a guaranteed floor and draws the rest from a shared pool, so every class runs.
+- [ ] Confirm UNION-based SQL injection (Juice Shop search), not only boolean and error-based.
+- [ ] Reach injection in a path value (VAmPI `GET /users/v1/{username}`).
 - [ ] A control in the Run sub-tab to ask for the proofs
 - [ ] FK-LLM004 and FK-LLM005 moved to `wait_for_callback` (see Part A)

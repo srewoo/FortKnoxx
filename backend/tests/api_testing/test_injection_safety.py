@@ -21,7 +21,6 @@ from engines.api_testing.injection_common import (
     fill,
     harmless,
 )
-from engines.api_testing.injection_runner import SPENT
 from tests.api_testing.injection_apps import BASE, outcomes, prove
 
 
@@ -52,14 +51,25 @@ def test_should_fill_only_registered_templates_and_never_a_longer_wait_than_the_
 
 
 @pytest.mark.asyncio
-async def test_should_stop_at_the_request_allowance_and_say_which_classes_did_not_run():
+async def test_should_stop_at_the_request_allowance_and_never_send_more():
     seen: list = []
     result = await prove("sqli", "/sqli/safe?q=anna", budget=20, seen=seen, classes=["sqli", "ssti", "xss"])
     summary = result["summary"]
-    assert len(seen) == 20 and summary["requests_sent"] == 20 and summary["allowance_used_up"] is True
-    assert summary["classes"]["sqli"]["status"] == "partial" and summary["classes"]["sqli"]["reason"] == SPENT
-    assert summary["classes"]["ssti"] == {"status": "not_run", "reason": SPENT}
-    assert summary["classes"]["xss"] == {"status": "not_run", "reason": SPENT}
+    assert len(seen) <= 20 and summary["requests_sent"] <= 20 and summary["requests_sent"] == len(seen)
+
+
+@pytest.mark.asyncio
+async def test_should_share_the_budget_so_no_class_is_starved_by_the_ones_before_it():
+    # A small floor per class guarantees the last class still runs even when the first class
+    # could spend the whole budget on its own inputs.
+    seen: list = []
+    result = await prove(
+        "sqli", "/sqli/safe?q=anna", budget=60, seen=seen,
+        classes=["sqli", "ssti", "xss"],
+    )  # fmt: skip
+    classes = result["summary"]["classes"]
+    assert all(classes[c]["status"] != "not_run" for c in ("sqli", "ssti", "xss")), classes
+    assert all(classes[c]["tests"] > 0 for c in ("sqli", "ssti", "xss")), classes
 
 
 @pytest.mark.asyncio

@@ -51,6 +51,7 @@ CHECKS: dict[str, Any] = {
 PER_ROUTE = frozenset({"xxe"})  # one test for a route, whichever of its fields led to it
 MAX_PER_CLASS = 40  # inputs tried per class
 MAX_REQUESTS = 3000
+PER_CLASS_FLOOR = 150  # requests guaranteed to each class before any class draws on the shared pool
 _LISTED = 50
 NO_INPUT = "no input of the known routes fits this class"
 SPENT = "the scan's allowance of injection requests was used up"
@@ -61,6 +62,13 @@ def max_requests() -> int:
         return max(1, min(int(os.environ.get("FORTKNOXX_INJECTION_MAX_REQUESTS", MAX_REQUESTS)), 20000))
     except ValueError:
         return MAX_REQUESTS
+
+
+def per_class_floor() -> int:
+    try:
+        return max(1, min(int(os.environ.get("FORTKNOXX_INJECTION_PER_CLASS_FLOOR", PER_CLASS_FLOOR)), 20000))
+    except ValueError:
+        return PER_CLASS_FLOOR
 
 
 @dataclass
@@ -179,14 +187,23 @@ async def run_injection_tests(
     env = Env(inj, callbacks, delay_s=cfg.delay_s, wait_s=cfg.wait_s, quiet_s=cfg.quiet_s)
     out: dict[str, Any] = {"findings": [], "undecided": [], "left_out": []}
     classes: dict[str, Any] = {}
-    spent = False
-    for cls in [c for c in CLASSES if c in set(cfg.classes)]:
-        if spent:
+    # Each class gets a guaranteed floor of the budget so the first classes cannot starve
+    # the last ones (a big app's SQL and command inputs used to spend it all before path
+    # traversal, open redirect and XSS ran). What is left over is a shared pool the classes
+    # draw from in order, so a class with many inputs can still use more than its floor.
+    requested = [c for c in CLASSES if c in set(cfg.classes)]
+    floor = min(per_class_floor(), cfg.budget // len(requested)) if requested else 0
+    shared = max(0, cfg.budget - floor * len(requested))
+    for cls in requested:
+        if inj.sent >= cfg.budget:
             classes[cls] = {"status": "not_run", "reason": SPENT}
             continue
+        inj.max_requests = min(cfg.budget, inj.sent + floor + shared)
+        before = inj.sent
         tally = await _run_class(cls, candidates, env, out)
+        shared -= max(0, (inj.sent - before) - floor)  # repay what this class took from the pool
         classes[cls] = tally.summary()
-        spent = bool(tally.cut)
+    spent = inj.sent >= cfg.budget
     summary = {
         "classes": classes, "inputs": len(candidates), "requests_sent": inj.sent, "request_allowance": cfg.budget,
         "allowance_used_up": spent, "undecided": out["undecided"], "left_out": out["left_out"],

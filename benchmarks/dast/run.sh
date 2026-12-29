@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Scan running benchmark app(s) from a container on the private network:
-#   ./run.sh <out-dir> <app> [--zap [--active]] [--browser]
+#   ./run.sh <out-dir> <app> [--zap [--active]] [--browser] [--injection]
 # --zap adds ZAP through the scanner broker (started on demand); --active lets it attack, not only watch.
 # --browser adds the browser crawl and the script proof (ADR-025); run `make browser-image` first.
+# --injection adds the injection proofs (ADR-026); classes that need a callback report that they did not run.
 # --agent runs the agent-driven scan instead (ADR-018); export ANTHROPIC_API_KEY or OPENAI_API_KEY first.
 #   It spends real money (cap: --max-cost, default 2 USD). See run_live.py --help for its other options.
 set -euo pipefail
@@ -13,6 +14,7 @@ IMAGE="${FKX_BENCH_IMAGE:-fortknoxx-backend:dev}"
 ZAP=()
 FEATURES="${FORTKNOXX_EXPERIMENTAL:-}"
 case " $* " in *" --browser "*) FEATURES="${FEATURES:+$FEATURES,}browser_crawl,client_xss" ;; esac
+case " $* " in *" --injection "*) FEATURES="${FEATURES:+$FEATURES,}injection_proofs" ;; esac
 case " $* " in *" --zap "*|*" --browser "*)
     docker inspect fkx-bench-broker >/dev/null 2>&1 || benchmarks/dast/targets.sh up broker
     ZAP=(--network fkx-bench-ctl -v fkx-bench-work:/scan_work -e FORTKNOXX_SCAN_WORK_DIR=/scan_work
