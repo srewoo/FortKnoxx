@@ -83,9 +83,10 @@ def test_should_record_a_repeated_lookup_once(server):
         lookup(server, f"{cid}.{ZONE}", rdtype)
     lookup(server, f"data.{cid}.{ZONE}")
     hits = poll(server.client, session, cid)
-    assert sorted((h["method"], h["path"]) for h in hits) == [
+    # Both sides sorted: the cid is random, so it can sort before or after "data".
+    assert sorted((h["method"], h["path"]) for h in hits) == sorted([
         ("A", f"{cid}.{ZONE}"), ("A", f"data.{cid}.{ZONE}"), ("AAAA", f"{cid}.{ZONE}"),
-    ]
+    ])
 
 
 def test_should_escape_labels_chosen_by_the_target(server):
