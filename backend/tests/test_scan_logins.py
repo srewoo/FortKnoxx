@@ -72,9 +72,15 @@ async def test_identity_probes_are_not_completed_for_users_whose_login_is_not_ve
     failed = {r["name"]: r for r in ledger["scanners_failed_or_skipped"]}
     identity_based = {"MultiRoleProber", "JwtProbe", "WriteAccessProbe", "AccessSuite"}
     if password == "pw":
-        # A probe with nothing to try is listed as not run, for its own reason; none is blamed on a login.
+        # The login is verified, so no identity probe may be blamed on it, and the one probe with
+        # real work to do (two valid roles) must complete. A probe that is listed is listed only
+        # because it had nothing to try (not_run/skipped), never as a failure, and never silently
+        # counted complete.
         blamed = {name for name, run in failed.items() if "login" in str(run.get("error")).lower()}
-        assert not identity_based & blamed and "MultiRoleProber" not in failed, failed
+        assert not identity_based & blamed, failed
+        assert ran.get("MultiRoleProber") == "completed" and "MultiRoleProber" not in failed, (failed, ran)
+        for name in identity_based & set(failed):
+            assert failed[name]["status"] != "failed", (name, failed[name])
         return
     assert identity_based <= set(failed), (failed, ran)
     assert failed["JwtProbe"]["status"] == failed["WriteAccessProbe"]["status"] == "skipped"
