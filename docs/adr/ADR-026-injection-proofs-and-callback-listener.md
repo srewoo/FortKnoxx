@@ -235,7 +235,17 @@ and the scan's `injection_proofs` summary.
       be spent in class order, so on a large app (Juice Shop, 42 inputs a class) SQL and command
       injection consumed it all and path traversal, open redirect and XSS never ran. Each class
       now has a guaranteed floor and draws the rest from a shared pool, so every class runs.
-- [ ] Confirm UNION-based SQL injection (Juice Shop search), not only boolean and error-based.
-- [ ] Reach injection in a path value (VAmPI `GET /users/v1/{username}`).
+- [x] Confirm UNION-based SQL injection (Juice Shop search), not only boolean and error-based
+      (`checks/injection_sqli.py`, FK-INJ004, 2026-12-29). A marker-row UNION proof picks a
+      breaker and column count, then requires the random marker to come back in the body while a
+      plain (unquoted) marker does not — so a reflected search term alone cannot trip it. With the
+      proofs on and no ZAP, Juice Shop's search SQL injection is now confirmed: **Tier A 1/10 →
+      2/10** (login + search), main-list precision unchanged at 0.80.
+- [x] Reach injection in a path value (VAmPI `GET /users/v1/{username}`) (`services/live_injection.py`,
+      2026-12-29). The live harvest returns nothing for VAmPI, so the `/users/v1/{username}`
+      candidate was never built; the stage now also feeds the known API-spec routes (path templates
+      with `{...}`, GET/ANY) as candidates. The boolean proof then confirms VAmPI's username SQL
+      injection: **Tier A 0/2 → 1/2**, main-list precision rose to 0.571 (only the new true finding
+      was added, no false positive).
 - [ ] A control in the Run sub-tab to ask for the proofs
 - [ ] FK-LLM004 and FK-LLM005 moved to `wait_for_callback` (see Part A)

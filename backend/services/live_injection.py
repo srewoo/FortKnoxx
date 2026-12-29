@@ -57,7 +57,7 @@ def plan(ctx: LiveContext, run: LiveRun) -> Work | str | None:
             urls=[*ctx.form_urls, *(p for p in ctx.probe_paths or [] if "?" in p)],
             seeds=request_seeds(ctx.target_url, ctx.repo_path, writes=not production),
             shapes=await _shapes(ctx),
-            templates=ctx.harvested,
+            templates=[*ctx.harvested, *await _path_routes(ctx)],
             bodies=not production,
         )
         if not cands:
@@ -70,6 +70,24 @@ def plan(ctx: LiveContext, run: LiveRun) -> Work | str | None:
         return outcome
 
     return work
+
+
+async def _path_routes(ctx: LiveContext) -> list[str]:
+    """Known routes with a path parameter, so injection reaches a value inside the address.
+
+    ``ctx.harvested`` holds only what a live probe for an API description found; many apps serve
+    none (VAmPI's SQL injection sits in ``/users/v1/{username}``), so the routes read from the
+    code and the imported spec are added too. A readable method only (GET/ANY): the candidate
+    builder sends a GET, which reads rather than changes.
+    """
+    try:
+        from services.api_catalog import known_routes
+
+        routes = await known_routes(ctx.db, ctx.repo_id)
+    except Exception as exc:  # noqa: BLE001 - one source of inputs less; the others are still used
+        logger.warning("known routes not read for scan %s: %s", ctx.scan_id, type(exc).__name__)
+        return []
+    return [t for method, t in routes if "{" in t and method in ("GET", "ANY")]
 
 
 async def _shapes(ctx: LiveContext) -> list[Any]:

@@ -20,7 +20,7 @@ def target(seen: list[httpx.Request]):
     flawed = app(Listener(), seen)
 
     async def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.startswith("/sqli/"):
+        if request.url.path.startswith(("/sqli/", "/people/")):
             return await flawed(request)
         return site(request)
 
@@ -70,6 +70,17 @@ async def test_should_prove_the_flaw_store_the_finding_and_report_every_class(sw
     assert shown["classes"]["sqli"]["confirmed"] == 1 and shown["classes"]["sqli"]["status"] == "ran"
     assert shown["requests_sent"] == len([r for r in seen if r.url.path == "/sqli/vuln"]) > 0
     assert "evidence" not in str(shown) and "zz" not in str(shown)  # numbers and reasons, no request text
+
+
+async def test_should_reach_a_path_parameter_from_the_known_routes_without_a_live_harvest(switched_on):
+    # VAmPI's SQL injection sits in GET /users/v1/{username} and no live API description is served;
+    # a route known from the code or the spec must still become an injection candidate.
+    db, seen = database(), []
+    db.api_spec_routes.docs.append({"repo_id": "r1", "method": "GET", "template": "/people/{name}"})
+    await scan(db, target(seen), profile="active", injection_classes=["sqli"])
+    found = [f for f in db.vulnerabilities.docs if f.get("test_id") == "FK-INJ001"]
+    assert len(found) == 1 and found[0]["proof_outcome"] == "confirmed"
+    assert any(r.url.path.startswith("/people/") for r in seen)
 
 
 async def test_should_say_nothing_was_tested_when_no_input_is_known(switched_on):

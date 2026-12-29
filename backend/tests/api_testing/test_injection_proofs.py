@@ -38,7 +38,20 @@ async def test_should_confirm_sql_injection_when_a_true_condition_changes_the_an
 
 async def test_should_report_nothing_when_the_input_is_used_as_a_plain_value():
     result = await prove("sqli", "/sqli/safe?q=anna")
-    assert result["findings"] == [] and _cls(result, "sqli")["refused"] == 3
+    assert result["findings"] == [] and _cls(result, "sqli")["refused"] == 4
+
+
+async def test_should_confirm_union_sql_injection_when_a_marker_row_comes_back():
+    result = await prove("sqli", "/sqli/union?q=anna")
+    assert outcomes(result) == {"FK-INJ004": "confirmed"}
+    finding = result["findings"][0]
+    assert finding["severity"] == "critical" and finding["cwe"] == "CWE-89"
+    assert finding["proof_kind"] == "marker" and finding["runtime_verified"] is True
+
+
+async def test_should_not_call_it_union_injection_when_the_app_merely_echoes_the_term():
+    result = await prove("sqli", "/sqli/union_echo?q=anna")
+    assert "FK-INJ004" not in outcomes(result)
 
 
 async def test_should_report_nothing_when_any_quote_changes_the_page_whatever_the_condition():
