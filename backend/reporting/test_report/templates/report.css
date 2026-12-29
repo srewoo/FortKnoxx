@@ -12,7 +12,12 @@ p { margin: 6px 0; }
 .notice { font-weight: 600; }
 .banner { border: 1px solid var(--bad); color: var(--bad); padding: 10px 12px; margin: 16px 0; font-weight: 600; }
 .panel { background: var(--panel); border: 1px solid var(--line); padding: 12px 14px; margin: 10px 0; }
-table { width: 100%; border-collapse: collapse; margin: 8px 0; }
+/* Fixed widths: with automatic ones a single long URL squeezes its neighbours to a letter a line. */
+table { width: 100%; table-layout: fixed; border-collapse: collapse; margin: 8px 0; }
+th, td { overflow-wrap: anywhere; }
+.w10 { width: 10%; } .w12 { width: 12%; } .w14 { width: 14%; } .w18 { width: 18%; } .w20 { width: 20%; }
+.w22 { width: 22%; } .w24 { width: 24%; } .w16 { width: 16%; } .w28 { width: 28%; } .w30 { width: 30%; } .w48 { width: 48%; } .w64 { width: 64%; }
+.w70 { width: 70%; } .w76 { width: 76%; }
 th, td { text-align: left; vertical-align: top; padding: 6px 8px; border-bottom: 1px solid var(--line); }
 th { font-weight: 600; color: var(--muted); font-size: 12px; }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
@@ -26,4 +31,24 @@ pre { background: #f3f2ee; border: 1px solid var(--line); padding: 8px 10px; mar
 .s-not_tested, .s-tool_ran_no_alert { color: var(--muted); }
 footer { margin-top: 48px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted);
          font-size: 12px; overflow-wrap: anywhere; }
-@media print { body { background: #fff; } main { padding: 0; } h2 { break-after: avoid; } }
+.page-mark { display: none; }
+@page { size: A4; margin: 16mm 14mm 20mm;
+  @bottom-left { content: string(mark) "\A" string(hash); white-space: pre; font: 7pt ui-monospace, Menlo, monospace;
+                 color: #5a606b; width: 82%; }
+  @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 8pt system-ui, sans-serif;
+                  color: #5a606b; white-space: nowrap; } }
+@media print {
+  body { background: #fff; font-size: 10pt; }
+  main { max-width: none; padding: 0; }
+  /* Not position: absolute, which would stop WeasyPrint reading the strings. */
+  .page-mark { display: block; height: 0; overflow: hidden; visibility: hidden; margin: 0; }
+  .page-mark .mark { string-set: mark content(); }
+  .page-mark .hash { string-set: hash content(); }
+  h2 { margin-top: 24px; }
+  h2, h3, h3 + .muted { break-after: avoid; }
+  tr, .whole { break-inside: avoid; }
+  footer, table + .muted { break-inside: avoid; break-before: avoid; }
+  code, pre { font-size: 8.5pt; }
+  /* Paper cannot scroll: a long URL or token has to break wherever it must. */
+  p, li, h1, h3, code { overflow-wrap: anywhere; }
+}

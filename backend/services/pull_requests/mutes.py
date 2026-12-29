@@ -21,7 +21,7 @@ from .changes import Changes, is_config_name, is_scan_config
 from .repo_config import OWNED_DIR, is_owned
 
 _MUTE = re.compile(
-    r"nosem(?:grep)?|nosec|noqa|gitleaks:allow|trufflehog:ignore|checkov:skip|bridgecrew:skip|tfsec:ignore"
+    r"nosem(?:grep)?|noopengrep|nosec|noqa|gitleaks:allow|trufflehog:ignore|checkov:skip|bridgecrew:skip|tfsec:ignore"
     r"|trivy:ignore|njsscan-ignore|eslint-disable|eslint\s+[\w@/-]+\s*:\s*[\"']?(?:off|0)\b"
     # Any ESLint settings comment can switch a rule off: quoted, as an array, or among other rules.
     r"|(?P<block>/\*\s*)eslint(?=\s|$)|(?P<start>^\s*)eslint(?=\s*$|\s+[\"'{]*[\w@][\w@/-]*[\"']?\s*:)"

@@ -80,11 +80,12 @@ def candidates(session: IdentitySession, material: AuthMaterial, ctx: VerifyCont
 async def visit(
     session: IdentitySession, url: str, material: AuthMaterial, query: str | None = None
 ) -> list[httpx.Response]:
-    """As a visitor: bare, and holding whatever cookie the application hands out before signing in."""
-    jars = [{}, material.anonymous_cookies] if material.anonymous_cookies else [{}]
+    """As a visitor: bare, and holding whatever the application hands out or takes before signing in."""
+    held = dict(material.anonymous_headers)
+    if material.anonymous_cookies:
+        held["Cookie"] = "; ".join(f"{k}={v}" for k, v in material.anonymous_cookies.items())
     out = []
-    for jar in jars:
-        headers = {"Cookie": "; ".join(f"{k}={v}" for k, v in jar.items())} if jar else None
+    for headers in [None, held] if held else [None]:
         with attack_context(identity="anonymous"):
             out.append(
                 await session.client.request(

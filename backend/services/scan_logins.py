@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 
 _PARTS = ("primary", "secondary")
 # Which users each probe acts as.
-_ACTS_AS = {"MultiRoleProber": _PARTS, "WriteAccessProbe": _PARTS, "Schemathesis": _PARTS,
+_ACTS_AS = {"BrowserCrawl": _PARTS, "MultiRoleProber": _PARTS, "WriteAccessProbe": _PARTS, "Schemathesis": _PARTS,
             "JwtProbe": ("primary",), "NoSqlProbe": ("primary",), "ZAP": ("primary",),
             "GraphQLScanner": ("primary",)}  # fmt: skip
 

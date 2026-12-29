@@ -60,12 +60,6 @@ def test_should_serve_html_as_a_download_with_a_content_policy(client, db):
     assert "This is not a penetration test." in got.text
 
 
-def test_should_say_plainly_that_pdf_is_not_available(client, db):
-    report = make(client, lead(db)).json()
-    got = client.get(f"{URL}/{report['id']}?format=pdf", headers=lead(db))
-    assert got.status_code == 503 and "PDF renderer unavailable" in got.json()["detail"]
-
-
 def test_should_not_let_the_person_who_started_the_scan_sign(client, db):
     headers = lead(db)
     token_id = db.api_tokens.docs[-1]["_id"]

@@ -10,7 +10,7 @@ from auth import api_auth
 from auth.models import UserRole
 from auth.permissions import allowed
 from auth.principal import Principal
-from tests.api.dismissal_support import REASON, agent, developer, dismiss, gate, lead, review
+from tests.api.dismissal_support import REASON, agent, developer, dismiss, gate, lead, owns_last_token, review
 from tests.api.tenancy_support import issue, tenancy_client, tenancy_db  # noqa: F401 - fixtures
 
 
@@ -178,10 +178,10 @@ def test_nobody_approves_their_own_request(client, db):
 
 def test_the_same_user_with_another_token_is_still_the_requester(client, db):
     dev = developer(db)
-    db.api_tokens.docs[-1]["user_id"] = "u1"
+    owns_last_token(db, "u1")
     request_id = dismiss(client, dev).json()["dismissal"]["id"]
     other = lead(db)
-    db.api_tokens.docs[-1]["user_id"] = "u1"
+    owns_last_token(db, "u1")
     assert review(client, other, request_id, "approve").status_code == 403
 
 

@@ -23,6 +23,18 @@ def git_host(url: str | None) -> str | None:
     return host.lower().removeprefix("www.") if host else None
 
 
+def api_host(url: str | None) -> str:
+    """``host[:port]`` exactly as an https address names it: a token goes to no other server."""
+    try:
+        parts = urlsplit((url or "").strip())
+        name, port = parts.hostname, parts.port
+    except ValueError:
+        return ""
+    if parts.scheme != "https" or not name:
+        return ""
+    return f"{name}:{port}" if port and port != 443 else name
+
+
 async def connection_for_url(git, url: str) -> Any | None:
     """The connected integration for exactly this URL's host, or None.
 

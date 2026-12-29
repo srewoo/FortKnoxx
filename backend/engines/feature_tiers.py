@@ -71,12 +71,19 @@ FEATURES: dict[str, Feature] = {
     "enable_eslint": Feature(S, ("contract:eslint",)),
     "enable_brakeman": Feature(S),
     "enable_njsscan": Feature(S, ("contract:njsscan",)),
+    "enable_cross_file": Feature(
+        X,
+        ("test:tests/cross_file/test_rules.py",),
+        "taint across files, FortKnoxx rules only; no accuracy claim; misses .js to .ts and ORM or queue flows",
+    ),
     "enable_shellcheck": Feature(S, ("contract:shellcheck",)),
     "enable_hadolint": Feature(S, ("contract:hadolint",)),
     "enable_pip_audit": Feature(S, ("contract:pip_audit",)),
     "enable_npm_audit": Feature(S, ("contract:npm_audit",)),
     "enable_syft": Feature(S, ("contract:syft",)),
-    "enable_nuclei": Feature(S, note="off by default: made for running apps, scans call it on files"),
+    "enable_nuclei": Feature(
+        S, note="off by default: its file templates overlap with the secret and code scanners"
+    ),
     "enable_snyk": Feature(S, ("contract:snyk",)),
     "enable_spotbugs": Feature(S),
     "enable_osv_scanner": Feature(S, ("contract:osv_scanner",)),
@@ -129,7 +136,7 @@ FEATURES: dict[str, Feature] = {
         X, note="ADR-032: Trivy on a container image pulled from an allow-listed registry; public images only"
     ),
     "feature:test_report": Feature(
-        X, note="ADR-028: a record of one automated run with a draft and a signed state; HTML and JSON only"
+        X, note="ADR-028: one automated run as HTML, PDF and JSON; draft and signed; not a penetration test"
     ),
     "feature:access_policy": Feature(
         X, note="ADR-024: declared expected access; off: scans judge as before and say verdicts are inferred"
@@ -169,6 +176,31 @@ FEATURES: dict[str, Feature] = {
         note="Slack, Teams, email, webhook and Jira messages (ADR-031); not yet run against a real service. "
         "No message means nothing was learned, not that a scan passed. Jira issues are commented on, "
         "never moved or closed, and their status changes nothing here",
+    ),
+    "feature:sso": Feature(
+        X,
+        note="ADR-030: OIDC sign-in; off unless configured; run against Keycloak only, without MFA. "
+        "One issuer, no SCIM, no sign-out at the provider",
+    ),
+    "feature:fix_pull_requests": Feature(
+        X,
+        note="opens a draft pull request with a patch one scanner no longer reports (ADR-034); not yet run "
+        "against GitHub or GitLab. No tests of the repository are run, and nothing is ever merged",
+    ),
+    "feature:browser_login": Feature(
+        X,
+        note="ADR-025: test users sign in through Chromium; one-time codes (TOTP) only. No captcha, passkey, push, "
+        "SMS or e-mail codes; not yet run against a real identity provider",
+    ),
+    "feature:browser_crawl": Feature(
+        X,
+        note="ADR-025: a live scan drives Chromium through the application and holds back every write. One "
+        "origin only; no form is submitted; on Juice Shop it found routes but did not raise the score",
+    ),
+    "feature:client_xss": Feature(
+        X,
+        note="ADR-025: confirmed only when injected script ran in Chromium and a control did not. Query and hash "
+        "parameters the crawl saw, as a visitor; no stored XSS, no POST bodies, never on production",
     ),
     "feature:llm_api_checks": Feature(X, note="engines/api_testing/checks/llm_*; not wired into scans"),
 }

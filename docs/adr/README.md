@@ -35,12 +35,16 @@ and the reasoning behind it. We follow the framework in CLAUDE.md §17:
 | 021 | Proposed | What a live scan may be pointed at, and by whom             |
 | 023 | Proposed | Request builder: accepted requests before verdicts         |
 | 024 | Proposed | Declared expected access for live access tests              |
+| 025 | Proposed | Test users sign in through a real browser in a one-shot container |
 | 026 | Proposed | Injection proof checks and the callback listener            |
+| 029 | Proposed | Cross-file analysis with Opengrep                          |
 | 027 | Proposed | Requests composed by the agent pass a gate; proofs decide  |
 | 028 | Proposed | A test report that says only what the scan recorded         |
+| 030 | Proposed | Sign people in with OpenID Connect; tokens keep working |
 | 031 | Proposed | Notifications and tickets through an outbox in MongoDB    |
 | 032 | Proposed | Scan a container image from its registry, never by running it |
 | 033 | Proposed | Say whether Python and npm dependencies are imported; never hide a finding |
+| 034 | Proposed | Pull requests with a proposed fix, on a person's click only |
 
 ## How to add a new ADR
 

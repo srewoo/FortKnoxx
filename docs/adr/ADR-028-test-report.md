@@ -60,8 +60,8 @@ model-written summary, which must never be mistaken for a result.
 - **Storage** under the repository (`test_reports`), so a signed report
   outlives its scan. Deleting a scan removes its drafts only.
 - **Title.** Every cover says "This is not a penetration test."
-- **Tier:** experimental (`test_report`), off by default, until PDF and the
-  standard-mapped coverage exist. Capture of `scan.engagement` is always on:
+- **Tier:** experimental (`test_report`), off by default, until the
+  standard-mapped coverage exists. Capture of `scan.engagement` is always on:
   it cannot be added to a scan afterwards.
 
 ### Owner decisions, taken on the cautious side
@@ -72,7 +72,7 @@ model-written summary, which must never be mistaken for a result.
 | May the person who started the scan sign | No (ADR-020's rule for "the same person") |
 | Reviewer identity | Self-asserted, and the report says so |
 | Signed report after its scan is deleted | Kept |
-| Sign without a PDF | Yes: the stored HTML is the signed artefact. The design wanted a PDF; none exists yet |
+| Sign without a PDF | Yes, when none can be made: the stored HTML is the signed artefact |
 | Tier | Experimental, not "supported" as the design proposed |
 
 ## Consequences
@@ -84,9 +84,29 @@ model-written summary, which must never be mistaken for a result.
 - A database administrator can still alter a signed report; the hash in the
   footer lets a holder of a copy notice.
 
+## Extension, 2026-12-28: PDF
+
+WeasyPrint 70 prints the same template as the HTML. The finding text it prints
+is written by attackers, so:
+
+- It runs as `python -I pdf_worker.py` through the scanner launcher (ADR-019):
+  no server secrets, no network where bubblewrap is present, only its own two
+  files. A time, memory, input-size and output-size limit, two at once.
+- Its URL fetcher refuses every URL, `data:` and `file:` included, and ends the
+  render. The template needs none. No stylesheet, attachment or metadata
+  argument is passed, since those bypass the fetcher. The image has no
+  Ghostscript.
+- Signing stores the PDF. Where it cannot be made, signing still succeeds and
+  records why: the HTML stays the signed artefact, and a missing library must
+  cost only the PDF. The design would have refused the signature; rejected.
+- Rendering is in the request, as the design recommends. A queue is due if
+  real reports pass about a minute.
+
+Rejected: reportlab (a second layout) and headless Chromium (runs script over
+attacker text, hundreds of MB).
+
 ## Not built yet
 
-- PDF (`?format=pdf` answers 503 with the reason).
 - Coverage mapped to WSTG and the OWASP API Top 10; tool versions; first and
   last request times; request bodies in evidence chains; ZAP's own exchange.
 - The per-test execution record (`scan_execution`): coverage reads the scan's

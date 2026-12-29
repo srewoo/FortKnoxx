@@ -140,6 +140,13 @@ namespaces for the scan worker (a seccomp profile permitting `clone`/`unshare`
 of user, mount and pid namespaces) or set the sysctl on the host; check that the
 run records say `sandbox` afterwards. The backend image ships bubblewrap.
 
+Until 2026-12-28 the sandbox could not start any tool in the backend image where
+user namespaces were allowed: `/opt/venv/lib64` is a symbolic link and bubblewrap
+0.12 refuses to mount onto one. The self-test did not notice, because it runs
+without the Python environment. The scanner contracts now pass in a container
+with `FORTKNOXX_SCANNER_SANDBOX=bwrap`. Docker Desktop's own Linux refuses user
+namespaces to ordinary accounts, so there the level stays `env_only`.
+
 ## Not covered by the launcher
 
 - The local Docker client that starts ZAP (`scanners/zap/runtime.py`) uses the

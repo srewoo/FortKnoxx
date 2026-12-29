@@ -15,6 +15,7 @@ on:
       - "frontend/**"
       - "apps/scanner-broker/**"
       - "apps/oob-server/**"
+      - "apps/browser-runner/**"
       - "apps/cli/**"
       - "apps/ci/**"
       - "apps/mcp-server/**"
@@ -57,6 +58,13 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements*.txt
 
+      - name: System libraries for the report PDF
+        # Without them the PDF tests skip; poppler-utils reads the PDFs they make.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-dejavu-core poppler-utils
+
       - name: Install base dependencies
         # NumPy < 2 first — scipy/sklearn pinned wheels were built
         # against NumPy 1.x; NumPy 2 raises `_ARRAY_API not found`.
@@ -64,6 +72,12 @@ jobs:
           python -m pip install --upgrade pip
           pip install "numpy<2"
           pip install -r requirements-base.txt
+
+      - name: Dependency audit (the sign-in libraries)
+        # Only these for now: the rest of the file has never been audited here.
+        run: |
+          grep -E "^(authlib|joserfc|itsdangerous)==" requirements-base.txt > "$RUNNER_TEMP/signin.txt"
+          pip-audit --no-deps -r "$RUNNER_TEMP/signin.txt"
 
       - name: Ruff (ratchet - lint + format may only get stricter)
         # A blanket `ruff check .` stayed red for months because of the backlog,
@@ -168,6 +182,21 @@ jobs:
         run: ruff check src tests
       - name: Pytest
         run: pytest -q
+
+  browser-runner:
+    # Drives Chromium at applications under test: these tests show that no write and no other host gets through.
+    # They run in the image that ships, with the broker's own seccomp profile, so Chromium's sandbox is on.
+    name: browser-runner tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Allow the browser's sandbox
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Build
+        run: make browser-image
+      - name: Test
+        run: make browser-test
 
   pre-commit:
     name: pre-commit (full repo)

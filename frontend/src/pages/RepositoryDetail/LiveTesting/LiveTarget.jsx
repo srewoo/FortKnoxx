@@ -40,7 +40,7 @@ export default function LiveTarget({ busy, onSave, target }) {
 
   return (
     <form onSubmit={submit} className="space-y-4" aria-label="Application to test">
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <div className="space-y-2">
           <Label htmlFor="live-url">Address of the running application</Label>
           <Input id="live-url" type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://staging.example.com" required />

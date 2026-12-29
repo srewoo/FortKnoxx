@@ -56,8 +56,11 @@ ENV PATH="/opt/venv/bin:/opt/scanners:/usr/local/go/bin:$PATH" \
 # Runtime tools: git for repo cloning, bubblewrap to sandbox scanners where the
 # host allows user namespaces (ADR-019). No docker CLI: container scanners
 # (ZAP) run through apps/scanner-broker, which alone holds the socket.
+# Pango, HarfBuzz and a font are what WeasyPrint needs for the report's PDF
+# (ADR-028). Ghostscript is deliberately not installed.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         git curl ca-certificates bubblewrap \
+        libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/* \
     && useradd -m -u 1000 fortknoxx
 

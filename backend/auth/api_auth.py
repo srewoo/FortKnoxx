@@ -2,8 +2,10 @@
 
 Model: long-lived API tokens (like SonarQube / DefectDojo tokens), compared
 in constant time against SHA-256 hashes. The browser UI exchanges a token
-once for an ``HttpOnly; Secure; SameSite=Strict`` session cookie so the
-token never lives in JS-readable storage.
+once for an ``HttpOnly; Secure; SameSite=Strict`` cookie naming a server-side
+session (auth/sessions.py), so the token never lives in the browser. People can
+also sign in through OpenID Connect (ADR-030). Changes made with the cookie need
+the session's CSRF token.
 
 Configuration (env):
   FORTKNOXX_API_TOKEN_HASHES  comma-separated sha256 hex digests of tokens
@@ -36,13 +38,14 @@ from typing import Any
 
 from fastapi import HTTPException, Request, status
 
+from . import cookies, csrf, session_auth, token_owner
 from .models import UserRole
 from .principal import DEFAULT_TENANT, Principal
+from .switches import env_tokens_enabled
 from .throttle import throttled
 
 logger = logging.getLogger(__name__)
 
-SESSION_COOKIE = "fk_session"
 # FORTKNOXX_STATE_DIR lets a read-only container keep the generated token on a volume.
 TOKEN_FILE = (
     Path(os.environ["FORTKNOXX_STATE_DIR"]) if os.environ.get("FORTKNOXX_STATE_DIR") else Path(__file__).resolve().parents[1]
@@ -93,7 +96,11 @@ def verify_token(token: str | None) -> Principal | None:
     """Constant-time check of ``token`` against every environment token."""
     if not token or len(token) > 512:
         return None
-    candidate = hash_token(token)
+    return environment_principal(hash_token(token))
+
+
+def environment_principal(candidate: str) -> Principal | None:
+    """The environment token with this SHA-256, if it is still accepted."""
     match = agent = False
     for known in configured_token_hashes():
         # No early exit: timing must not reveal which/how many hashes exist.
@@ -106,6 +113,8 @@ def verify_token(token: str | None) -> Principal | None:
     admin_hashes |= {h.lower() for h in _split(os.environ.get("FORTKNOXX_API_TOKEN_HASHES"))}
     if agent and candidate not in admin_hashes:
         return Principal(token_id=candidate[:12], kind="mcp", role=UserRole.SECURITY_LEAD)
+    if not env_tokens_enabled():
+        return None
     return Principal(token_id=candidate[:12], kind="env_token", role=UserRole.ADMIN)
 
 
@@ -123,14 +132,13 @@ async def _tenant_active(db, tenant_id: str) -> bool:
     return bool(tenant and tenant.get("active"))
 
 
-async def stored_token_doc(token: str | None) -> dict[str, Any] | None:
-    """The unexpired, unrevoked token issued by this API, or None (looked up by hash)."""
+async def _live_doc(digest: str) -> dict[str, Any] | None:
     from api import deps
 
-    if not token or len(token) > 512 or deps.state.db is None:
+    if deps.state.db is None:
         return None
     db = deps.get_system_db()
-    doc = await db.api_tokens.find_one({"token_hash": hash_token(token)})
+    doc = await db.api_tokens.find_one({"token_hash": digest})
     if not doc or doc.get("revoked_at") or _expired(doc.get("expires_at"), datetime.now(UTC)):
         return None
     if not await _tenant_active(db, doc["tenant_id"]):
@@ -138,11 +146,20 @@ async def stored_token_doc(token: str | None) -> dict[str, Any] | None:
     return doc
 
 
-async def verify_stored_token(token: str | None) -> Principal | None:
-    doc = await stored_token_doc(token)
+async def stored_token_doc(token: str | None) -> dict[str, Any] | None:
+    """The unexpired, unrevoked token issued by this API, or None (looked up by hash)."""
+    if not token or len(token) > 512:
+        return None
+    return await _live_doc(hash_token(token))
+
+
+async def _stored_principal(digest: str) -> Principal | None:
+    from api import deps
+
+    doc = await _live_doc(digest)
     if doc is None or doc.get("kind") == "runner":  # runner secrets only enroll runners
         return None
-    return Principal(
+    principal = Principal(
         token_id=doc["_id"],
         kind=doc.get("kind", "api_token"),
         tenant_id=doc["tenant_id"],
@@ -151,18 +168,54 @@ async def verify_stored_token(token: str | None) -> Principal | None:
         scopes=frozenset(doc.get("scopes") or ()),
         user_id=doc.get("user_id"),
     )
+    if principal.user_id:
+        return await token_owner.check(deps.get_system_db(), principal, doc)
+    return principal
+
+
+async def verify_stored_token(token: str | None) -> Principal | None:
+    if not token or len(token) > 512:
+        return None
+    return await _stored_principal(hash_token(token))
 
 
 async def resolve_token(token: str | None) -> Principal | None:
     return verify_token(token) or await verify_stored_token(token)
 
 
-def _extract_token(request: Request) -> str | None:
+async def principal_for_digest(digest: str) -> Principal | None:
+    """The token a browser signed in with, looked up again on every request."""
+    return environment_principal(digest) or await _stored_principal(digest)
+
+
+def _bearer(request: Request) -> str | None:
     header = request.headers.get("authorization", "")
     scheme, _, value = header.partition(" ")
-    if scheme.lower() == "bearer" and value:
-        return value.strip()
-    return request.cookies.get(SESSION_COOKIE)
+    return value.strip() if scheme.lower() == "bearer" and value else None
+
+
+async def _by_token(request: Request, token: str) -> Principal | None:
+    async with throttled(request, token) as attempt:
+        principal = await resolve_token(token)
+        if principal is None:
+            attempt.reject()
+    return principal
+
+
+async def _by_cookie(request: Request) -> Principal | None:
+    value = cookies.read_session(request)
+    if not value:
+        return None
+    async with throttled(request, value) as attempt:
+        found = await session_auth.resolve(value, principal_for_digest)
+        if found is None:
+            attempt.reject()
+    if found is None:
+        return None
+    principal, session = found
+    csrf.check(request, session["csrf_token"])
+    request.state.session = session
+    return principal
 
 
 async def require_api_auth(request: Request) -> Principal:
@@ -174,12 +227,8 @@ async def require_api_auth(request: Request) -> Principal:
         principal = Principal(token_id="auth-disabled", kind="disabled", role=UserRole.ADMIN)  # noqa: S106
         request.state.principal = principal
         return principal
-    principal = None
-    if token := _extract_token(request):
-        async with throttled(request, token) as attempt:
-            principal = await resolve_token(token)
-            if principal is None:
-                attempt.reject()
+    token = _bearer(request)
+    principal = await _by_token(request, token) if token else await _by_cookie(request)
     if principal is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

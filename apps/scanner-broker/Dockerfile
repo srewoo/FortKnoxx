@@ -9,6 +9,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends docker-cli \
 WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY src ./src
+COPY seccomp/chromium.json ./seccomp/chromium.json
 RUN pip install --no-cache-dir .
 USER broker
 

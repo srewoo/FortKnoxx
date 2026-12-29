@@ -1,4 +1,4 @@
-.PHONY: up down logs build rebuild ps shell-backend shell-frontend benchmark benchmark-fetch benchmark-go benchmark-floors benchmark-test clean broker-token
+.PHONY: up down logs build rebuild ps shell-backend shell-frontend benchmark benchmark-fetch benchmark-go benchmark-floors benchmark-test clean broker-token browser-image browser-test
 
 up:
 	docker compose up -d --remove-orphans
@@ -54,6 +54,18 @@ benchmark-test:
 
 clean:
 	docker compose down -v
+
+# Builds the browser-login runner (ADR-025) and prints the ID the broker pins it by.
+browser-image:
+	docker build -t fkx-browser-runner:dev apps/browser-runner
+	@echo "BROKER_BROWSER_IMAGE=$$(docker image inspect --format '{{.Id}}' fkx-browser-runner:dev)"
+
+# The runner's tests in its own image: Chromium keeps its sandbox only under the broker's seccomp profile.
+browser-test:
+	docker run --rm --init --shm-size=1g --user 1000:1000 \
+		--security-opt seccomp=apps/scanner-broker/seccomp/chromium.json \
+		-v "$(CURDIR)/apps/browser-runner:/w:ro" --entrypoint sh fkx-browser-runner:dev -c \
+		'pip -q install --target /tmp/t pytest && cd /tmp && PYTHONPATH=/w/src:/tmp/t python -m pytest -q -p no:cacheprovider /w/tests'
 
 # Prints a fresh scanner-broker token and its sha256 for .env. The backend
 # keeps the token; the broker only ever sees the hash.

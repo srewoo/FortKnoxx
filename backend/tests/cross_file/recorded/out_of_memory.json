@@ -1,0 +1,23 @@
+{
+ "version": "2.2.0",
+ "results": [],
+ "errors": [
+  {
+   "code": 2,
+   "level": "warn",
+   "type": "Out of memory",
+   "rule_id": "rules.spike-java-sqli",
+   "message": "Out of memory when running rules.spike-java-sqli:\n Exceeded memory limit of 1 MiB"
+  }
+ ],
+ "paths": {
+  "scanned": [
+   "src/main/java/app/UserController.java",
+   "src/main/java/app/UserRepo.java",
+   "src/main/java/app/UserService.java",
+   "src/main/java/app/UserServiceImpl.java"
+  ]
+ },
+ "interfile_languages_used": [],
+ "skipped_rules": []
+}

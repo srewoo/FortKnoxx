@@ -20,6 +20,7 @@ CATEGORY_FLAGS: dict[str, frozenset[str]] = {
             "enable_eslint",
             "enable_brakeman",
             "enable_njsscan",
+            "enable_cross_file",
             "enable_codeql",
             "enable_gosec",
             "enable_spotbugs",

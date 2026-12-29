@@ -17,6 +17,7 @@ INDEXES: dict[str, list[tuple[list[tuple[str, int]], dict[str, Any]]]] = {
     "api_code_routes": [([("repo_id", 1), ("method", 1), ("template", 1)], {})],
     "api_spec_routes": [([("repo_id", 1), ("method", 1), ("template", 1)], {})],
     "api_harvested_routes": [([("repo_id", 1), ("template", 1)], {})],
+    "api_observed_routes": [([("repo_id", 1), ("method", 1), ("template", 1)], {})],
     "api_imported_routes": [([("repo_id", 1), ("method", 1), ("template", 1)], {"unique": True})],
     # The code stores matrices in "access_matrices"; this file used to index a collection nothing writes.
     "access_matrices": [([("repo_id", 1), ("scan_id", 1)], {}), ([("repo_id", 1), ("baseline", 1)], {})],

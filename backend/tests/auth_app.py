@@ -11,6 +11,7 @@ from api import deps
 from api.hardening import add_security_headers, docs_kwargs, install_hardening
 from api.routes import auth_session, runners
 from auth import api_auth
+from tests.api.memdb import MemDB
 
 GOOD = "good-token-0123456789"
 PROTECTED = "/api/things"
@@ -72,6 +73,8 @@ def auth_defaults(monkeypatch):
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("FORTKNOXX_API_TOKENS", GOOD)
+    # Signing in stores a session, so there has to be somewhere to store it.
+    monkeypatch.setattr(deps.state, "db", MemDB(), raising=False)
     api_auth.configured_token_hashes.cache_clear()
     yield
     api_auth.configured_token_hashes.cache_clear()

@@ -5,8 +5,8 @@ import AuthGate from "./AuthGate";
 jest.mock("axios", () => ({
   __esModule: true,
   default: {
-    defaults: {},
-    get: () => global.mockGet(),
+    defaults: { headers: { common: {} } },
+    get: (url) => (url.endsWith("/auth/config") ? global.mockConfig() : global.mockGet()),
     post: () => global.mockPost(),
     interceptors: { response: { use: () => 0, eject: () => {} } },
   },
@@ -35,6 +35,10 @@ describe("AuthGate", () => {
     await act(async () => container.querySelector("button[type=submit]").click());
   };
   const alert = () => container.querySelector('[role="alert"]')?.textContent;
+
+  beforeEach(() => {
+    global.mockConfig = () => Promise.resolve({ data: { sso: { enabled: false }, token_login: true } });
+  });
 
   afterEach(async () => {
     await act(async () => root.unmount());
@@ -65,5 +69,26 @@ describe("AuthGate", () => {
     global.mockGet = () => Promise.reject(new Error("Network Error"));
     await render();
     expect(alert()).toMatch(/Could not reach the FortKnoxx API/);
+  });
+
+  it("should still offer the token form when the sign-in settings cannot be read", async () => {
+    global.mockConfig = () => Promise.reject(new Error("Network Error"));
+    global.mockGet = () => refusal(401, "Authentication required");
+    await render();
+    expect(container.querySelector("#api-token")).not.toBeNull();
+  });
+
+  it("should explain a refused single sign-on and drop the code from the address", async () => {
+    window.history.replaceState(null, "", "/?signin_error=disabled");
+    global.mockGet = () => refusal(401, "Authentication required");
+    await render();
+    expect(alert()).toMatch(/disabled/);
+    expect(window.location.search).toBe("");
+  });
+
+  it("should keep the session's CSRF token for later requests", async () => {
+    global.mockGet = () => Promise.resolve({ data: { permissions: [], csrf_token: "tok" } });
+    await render();
+    expect(require("axios").default.defaults.headers.common["X-CSRF-Token"]).toBe("tok");
   });
 });

@@ -29,7 +29,7 @@ DATASETS = Path(__file__).resolve().parents[1] / "datasets"
 _DECLARED = {"target_environment": "staging", "allow_private_dast": True}
 
 
-async def scan(app: str, db: Any, *, zap: bool, active: bool = False) -> tuple[list[dict[str, Any]], dict[str, Any], float]:
+async def scan(app: str, db: Any, *, zap: bool, active: bool = False, browser: bool = False) -> tuple[list[dict[str, Any]], dict[str, Any], float]:
     from services.api_catalog import refresh_code_routes
     from services.dast_orchestrator import run_dast_scan
 
@@ -54,13 +54,14 @@ async def scan(app: str, db: Any, *, zap: bool, active: bool = False) -> tuple[l
         db, scan_id=scan_id, repo_id=repo_id, target_url=base, profile="active" if active else "safe", allow_private=True,
         auth_config=auth["primary"], secondary_auth_config=auth["secondary"], admin_auth_config=auth["admin"],
         enable_access_suite=True, enable_write_access=True, enable_nosql=True, enable_jwt_tampering=True,
-        enable_zap=zap, repo_path=source,
+        enable_zap=zap, enable_browser_crawl=browser, enable_client_xss=browser, repo_path=source,
     )  # fmt: skip
     elapsed = time.monotonic() - started
     findings = await db.vulnerabilities.find({"scan_id": scan_id}, {"_id": 0}).to_list(10_000)
     ledger = result.get("coverage_ledger") or {}
     not_run = [r for r in ledger.get("scanners_failed_or_skipped", []) if r]  # a scanner that didn't run isn't "clean"
-    return findings, {**{k: result.get(k) for k in ("status", "error")}, **counts, "not_run": not_run}, elapsed
+    used = {k: r[k] for r in ledger.get("scanners_executed", []) + not_run for k in ("crawl", "client_xss") if r.get(k)}
+    return findings, {**{k: result.get(k) for k in ("status", "error")}, **counts, **used, "not_run": not_run}, elapsed
 
 
 async def agent_scan(app: str, db: Any, args: argparse.Namespace) -> tuple[list[dict[str, Any]], dict[str, Any], float]:
@@ -108,6 +109,7 @@ async def main() -> None:
     ap.add_argument("app", choices=sorted(APPS))
     ap.add_argument("--zap", action="store_true")
     ap.add_argument("--active", action="store_true", help="let ZAP send attack requests (its full scan)")
+    ap.add_argument("--browser", action="store_true", help="add the browser crawl and the script proof (ADR-025)")
     ap.add_argument("--agent", action="store_true", help="run the agent-driven scan instead of the fixed one")
     ap.add_argument("--provider", choices=("anthropic", "openai"), default="anthropic")
     ap.add_argument("--model", default=None)
@@ -120,8 +122,8 @@ async def main() -> None:
     if args.agent:
         findings, meta, elapsed = await agent_scan(args.app, db, args)
     else:
-        findings, meta, elapsed = await scan(args.app, db, zap=args.zap, active=args.active)
-    report = {**score(args.app, findings), "scan": {**meta, "seconds": round(elapsed, 1), "zap": args.zap, "active": args.active}}
+        findings, meta, elapsed = await scan(args.app, db, zap=args.zap, active=args.active, browser=args.browser)
+    report = {**score(args.app, findings), "scan": {**meta, "seconds": round(elapsed, 1), "zap": args.zap, "active": args.active, "browser": args.browser}}
     # One JSON document on stdout (run.sh saves it); logs go to stderr.
     print(json.dumps({"score": report, "findings": findings}, default=str))
 

@@ -55,19 +55,20 @@ def tool_versions(languages: set[str]) -> dict[str, str]:
     return dict(sorted(versions.items()))
 
 
-def _scan_entry(entry: Entry, cache: Path) -> dict[str, Outcome]:
+def _scan_entry(entry: Entry, cache: Path, cross_file: bool = False) -> dict[str, Outcome]:
     """One entry's trouble, a full disk included, must not abort the others."""
     try:
-        return _measure(entry, cache)
+        return _measure(entry, cache, cross_file)
     except (FetchError, OSError) as exc:
         logger.error("%s: %s", entry.id, exc)
         return {scanner: Outcome(failure=f"fetch or checkout: {exc}"[:400]) for scanner in SCANNERS}
 
 
-def _measure(entry: Entry, cache: Path) -> dict[str, Outcome]:
+def _measure(entry: Entry, cache: Path, cross_file: bool) -> dict[str, Outcome]:
     trees = fetch_entry(entry, cache)
+    extra = {"cross_file": True} if cross_file else {}
     by_commit: dict[str, dict[str, Run]] = {
-        name: engines.scan_tree(entry.language, tree, entry.file, cache / "gocache")
+        name: engines.scan_tree(entry.language, tree, entry.file, cache / "gocache", **extra)
         for name, tree in (("vulnerable", trees.vulnerable), ("fixed", trees.fixed))
     }
     return {
@@ -86,11 +87,13 @@ def _measure(entry: Entry, cache: Path) -> dict[str, Outcome]:
 Scored = list[tuple[Entry, dict[str, Outcome]]]
 
 
-def run_corpus(entries: list[Entry], cache: Path, jobs: int, on_done: Callable[[Scored], object]) -> Scored:
+def run_corpus(
+    entries: list[Entry], cache: Path, jobs: int, on_done: Callable[[Scored], object], cross_file: bool = False
+) -> Scored:
     """``on_done`` gets everything finished so far, so an interrupted run keeps its work."""
     finished: dict[int, tuple[Entry, dict[str, Outcome]]] = {}
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        waiting = {pool.submit(_scan_entry, entry, cache): at for at, entry in enumerate(entries)}
+        waiting = {pool.submit(_scan_entry, entry, cache, cross_file): at for at, entry in enumerate(entries)}
         for future in as_completed(waiting):
             entry = entries[waiting[future]]
             finished[waiting[future]] = (entry, future.result())
@@ -129,6 +132,7 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--languages", default=",".join(LANGUAGES))
     parser.add_argument("--only", default="", help="comma-separated advisory ids")
     parser.add_argument("--jobs", type=int, default=2)
+    parser.add_argument("--cross-file", action="store_true", help="add the experimental cross-file engine")
     parser.add_argument("--allow-local", action="store_true", help="accept file:// repositories (tests)")
     return parser.parse_args(argv)
 
@@ -150,10 +154,11 @@ def main(argv: list[str] | None = None) -> int:
         **_header(manifest.revision, entries),
         "entries_expected": len(entries),
         "manifest_entries": len(manifest.entries),
+        "cross_file": args.cross_file,
     }
     out = args.output or REPO_ROOT / "benchmarks" / "results" / "cve_corpus" / header["timestamp"]
     save = partial(_save, out, header)
-    totals = save(run_corpus(entries, args.cache.resolve(), max(1, args.jobs), save))
+    totals = save(run_corpus(entries, args.cache.resolve(), max(1, args.jobs), save, args.cross_file))
     print(f"\n{report.table(totals)}\n\nResults: {out}")
     return 2 if any(t.failed for t in totals.values()) else 0
 

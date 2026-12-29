@@ -115,6 +115,35 @@ describe("TestReport", () => {
     expect(view.container.querySelector("script")).toBeNull();
   });
 
+  it("should offer the PDF of every version and show why one could not be made", async () => {
+    const asked = [];
+    const list = serve([row(1)]);
+    global.mockGet = (url, config) => {
+      if (!url.includes("format=pdf")) return list(url);
+      asked.push([url, config]);
+      const body = JSON.stringify({ detail: "PDF renderer unavailable: the Pango libraries are not installed" });
+      return Promise.reject({ response: { status: 503, data: { text: () => Promise.resolve(body) } }, message: "refused" });
+    };
+    view = await open();
+    await view.click("PDF");
+    expect(asked[0][0]).toContain("/test-reports/rep-1?format=pdf");
+    expect(asked[0][1].responseType).toBe("blob");
+    expect(view.byTestId("report-problems").textContent).toContain("Pango libraries are not installed");
+  });
+
+  it("should say so when a report was signed without a PDF", async () => {
+    global.mockGet = serve([row(1)]);
+    global.mockPost = () => Promise.resolve({ data: { id: "rep-2", version: 2, status: "signed", pdf_sha256: null, pdf_unavailable: "The PDF took longer than 120 seconds to make and was stopped." } });
+    view = await open();
+    await view.click("Review and sign");
+    const form = view.byTestId("report-sign-form");
+    for (const key of ["reviewer_name", "title", "organisation"]) await view.type(form.querySelector(`#sign-${key}`), "Dana Reviewer");
+    await view.click("Sign this report");
+    const note = view.byTestId("report-signed-without-pdf");
+    expect(note.textContent).toContain("Version 2 is signed");
+    expect(note.textContent).toContain("longer than 120 seconds");
+  });
+
   it("should ask for every critical and high finding, and list each reason when signing is refused", async () => {
     global.mockGet = serve([row(1)]);
     const sent = [];

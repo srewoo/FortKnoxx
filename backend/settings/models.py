@@ -9,6 +9,8 @@ from typing import Any, Optional
 
 from pydantic import BaseModel, Field
 
+from settings.experimental_scanners import ExperimentalScanners, ExperimentalScannerUpdates
+
 
 class SettingCategory(str, Enum):
     """Categories for different types of settings"""
@@ -187,7 +189,7 @@ class SettingsResponse(BaseModel):
         }
 
 
-class ScannerSettings(BaseModel):
+class ScannerSettings(ExperimentalScanners):
     """Settings for all security scanners - user can enable/disable each scanner"""
 
     # Core Security Scanners (SAST)
@@ -217,7 +219,7 @@ class ScannerSettings(BaseModel):
     enable_syft: bool = Field(default=True, description="Syft - SBOM generation")
 
     # Advanced Scanners
-    enable_nuclei: bool = Field(default=False, description="Nuclei on files (made for running apps; finds little here)")
+    enable_nuclei: bool = Field(default=False, description="Nuclei's file templates: private keys, credentials, risky code")
     enable_codeql: bool = Field(default=False, description="CodeQL - Semantic analysis (requires setup)")
 
     # High-Value Scanners
@@ -249,7 +251,6 @@ class ScannerSettings(BaseModel):
     enable_llm_security_scanner: bool = Field(default=False, description="LLM prompt injection testing (experimental, ADR-014)")
     enable_auth_scanner: bool = Field(default=True, description="Authentication vulnerability scanner")
 
-    # Extended Coverage (added 2026-05)
     enable_osv_scanner: bool = Field(default=True, description="osv-scanner - Multi-ecosystem CVE database")
     enable_cyclonedx: bool = Field(default=False, description="CycloneDX SBOM (experimental: not wired into scans; SBOMs come from Syft)")
     enable_license_scanner: bool = Field(default=False, description="License compliance (experimental: not wired into scans; Syft covers licences)")
@@ -317,7 +318,7 @@ class AIScannerSettings(BaseModel):
         }
 
 
-class UpdateScannerSettingsRequest(BaseModel):
+class UpdateScannerSettingsRequest(ExperimentalScannerUpdates):
     """Request model for updating scanner settings - any scanner can be enabled/disabled"""
     # Core Security Scanners
     enable_semgrep: bool | None = None
@@ -366,7 +367,6 @@ class UpdateScannerSettingsRequest(BaseModel):
     enable_llm_security_scanner: bool | None = None
     enable_auth_scanner: bool | None = None
 
-    # Extended Coverage
     enable_osv_scanner: bool | None = None
     enable_cyclonedx: bool | None = None
     enable_license_scanner: bool | None = None

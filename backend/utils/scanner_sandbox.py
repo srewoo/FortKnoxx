@@ -117,13 +117,34 @@ def _tool_directories(executable: str, env: Mapping[str, str]) -> Iterable[str]:
         yield from (p for p in env.get(name, "").split(os.pathsep) if os.path.isabs(p))
 
 
+def _uncovered(paths: Iterable[str]) -> list[str]:
+    """``paths`` without those a parent in the list already shows.
+
+    bubblewrap refuses to mount onto a symbolic link, such as the ``lib64`` of a
+    Python environment, that a mounted parent brings along. Where such a link
+    leads out of every mounted directory, its target is mounted instead.
+    """
+    wanted = list(dict.fromkeys(paths))
+    shown = set(wanted)
+
+    def covered(path: str) -> bool:
+        return any(str(parent) in shown for parent in Path(path).parents)
+
+    kept: dict[str, None] = {}
+    for path in wanted:
+        if not covered(path):
+            kept[path] = None
+        elif os.path.islink(path):
+            target = os.path.realpath(path)
+            if target not in shown and not covered(target) and not _exposes_secrets(target):
+                kept[target] = None
+    return list(kept)
+
+
 def _read_only(executable: str, env: Mapping[str, str]) -> list[str]:
-    args: list[str] = []
     candidates = [*_SYSTEM, *(f"/etc/{name}" for name in _ETC), *_tool_directories(executable, env)]
-    for path in dict.fromkeys(candidates):
-        if os.path.exists(path) and not _exposes_secrets(path):
-            args += ["--ro-bind-try", path, path]
-    return args
+    visible = [path for path in candidates if os.path.exists(path) and not _exposes_secrets(path)]
+    return [part for path in _uncovered(visible) for part in ("--ro-bind-try", path, path)]
 
 
 def _bind(flag: str, path: str) -> list[str]:

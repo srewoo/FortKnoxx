@@ -23,11 +23,13 @@ import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from engines.feature_tiers import experimental_enabled
 from services.api_specs import repository_operations
 from services.coverage_ledger import ROUTE_COLLECTION
 
 CODE, SPEC, HARVESTED = "api_code_routes", "api_spec_routes", "api_harvested_routes"
 IMPORTED = "api_imported_routes"  # HAR / Postman / listen-proxy captures (task 4.9)
+OBSERVED = "api_observed_routes"  # what a browser crawl saw the pages ask for (ADR-025)
 _PARAM = re.compile(r"\{[^}]+\}")
 
 
@@ -59,10 +61,14 @@ async def record_harvested(db: Any, repo_id: str, templates: list[str]) -> None:
     await _replace(db, HARVESTED, repo_id, [{"method": "GET", "template": t} for t in sorted(set(templates))])
 
 
+def _observed() -> tuple[str, ...]:
+    return (OBSERVED,) if experimental_enabled("browser_crawl") else ()
+
+
 async def known_routes(db: Any, repo_id: str) -> list[tuple[str, str]]:
     """Every (method, template) known for a repo, across code, spec and harvested sources."""
     out = []
-    for coll in (CODE, SPEC, HARVESTED, IMPORTED):
+    for coll in (CODE, SPEC, HARVESTED, IMPORTED, *_observed()):
         out += [(d["method"], d["template"]) for d in await db[coll].find({"repo_id": repo_id}, {"_id": 0})
                 .to_list(10_000)]
     return out
@@ -72,7 +78,8 @@ async def build_catalog(db: Any, repo_id: str, *, untested_days: int = 30,
                         now: datetime | None = None) -> dict[str, Any]:
     now = now or datetime.now(UTC)
     sources: dict[tuple[str, str], dict[str, Any]] = {}
-    for coll, label in ((CODE, "code"), (SPEC, "spec"), (HARVESTED, "harvested"), (IMPORTED, "imported")):
+    labelled = [(CODE, "code"), (SPEC, "spec"), (HARVESTED, "harvested"), (IMPORTED, "imported")]
+    for coll, label in labelled + [(c, "observed") for c in _observed()]:
         for doc in await db[coll].find({"repo_id": repo_id}, {"_id": 0}).to_list(10_000):
             key = (doc["method"], normalise(doc["template"]))
             entry = sources.setdefault(key, {"method": key[0], "template": doc["template"], "sources": set()})

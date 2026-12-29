@@ -29,6 +29,10 @@ class GuardedDastScanRequest(BaseModel):
     enable_jwt_tampering: bool = False
     enable_write_access: bool = False
     enable_access_suite: bool = False
+    # ADR-025, experimental: visit the application in a browser and record what its pages ask for.
+    enable_browser_crawl: bool = False
+    # ADR-025, experimental: run injected script in the pages the crawl found. Needs the crawl.
+    enable_client_xss: bool = False
     # ADR-026, experimental: proofs of injection flaws. They need profile "active"; None means every class.
     enable_injection_proofs: bool = False
     injection_classes: list[InjectionClass] | None = Field(default=None, max_length=8)

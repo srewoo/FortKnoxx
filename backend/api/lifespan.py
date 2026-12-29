@@ -129,6 +129,9 @@ def build_lifespan(client: Any, db: Any):
         review_mode()  # a typo must stop the boot, not surface at the first dismissal
         await require_database(db)
         await bind_services(client, db)
+        from api.sso_setup import check_sso_startup
+
+        await check_sso_startup(app, db)
         await _scanner_health()
         pg_loaded = _start_postgres()
         from services.finding_triage import run_expiry_sweeper

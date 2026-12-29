@@ -34,6 +34,8 @@ _STEPS: dict[str, tuple[str, frozenset[str]]] = {
     "enable_nuclei": ("Nuclei", frozenset({DAST_ACTIVE})),
     # ADR-026: attack payloads, though none that changes data.
     "injection_classes": ("InjectionProofs", frozenset({DAST_ACTIVE})),
+    # ADR-025: script payloads in parameters.
+    "enable_client_xss": ("ClientXss", frozenset({DAST_ACTIVE})),
 }
 _ZAP = ("ZAP active scan", frozenset({DAST_ACTIVE}))
 _RECON = ("Nuclei", frozenset({DAST_ACTIVE}))

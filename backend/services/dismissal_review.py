@@ -12,11 +12,14 @@ from __future__ import annotations
 
 import os
 import uuid
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
+from auth.identity import may_second
 from auth.permissions import allowed
 from auth.principal import Principal
+from auth.switches import sso_configured
 from services.finding_triage import TriageError, effective_status, pending_dismissal
 from services.finding_triage import TriageStatus as T
 from services.release_gate import would_fail_gate
@@ -58,6 +61,8 @@ def _record(state: str, target: T, current: T, principal: Principal, reason: str
         "requested_by": principal.token_id,
         "requested_by_user": principal.user_id,
         "requested_at": now,
+        # Without SSO a second token is all that can be shown, not a second person.
+        "identity": "person" if sso_configured() else "token",
         "reason": reason,
     }
     if state == "approved":
@@ -85,6 +90,17 @@ async def plan_dismissal(
     return {"dismissal": _record(state, target, current, principal, (reason or "").strip() or None)}
 
 
+def _require_second_person(record: Mapping[str, Any], principal: Principal) -> None:
+    requester = record.get("requested_by_user")
+    if not requester:
+        raise PermissionError(
+            "This request names no person, so nobody can be shown to be the second one. "
+            "Ask again: reopen the finding and mark it while signed in with single sign-on."
+        )
+    if not may_second(requester, principal):
+        raise PermissionError("Only a signed-in person, other than the requester, can approve")
+
+
 def check_decision(
     finding: dict[str, Any], request_id: str, principal: Principal, *, approve: bool, reason: str | None
 ) -> dict[str, Any]:
@@ -95,6 +111,8 @@ def check_decision(
     same_user = principal.user_id and principal.user_id == record.get("requested_by_user")
     if principal.token_id == record.get("requested_by") or same_user:
         raise PermissionError("Nobody can decide their own dismissal request")
+    if approve and sso_configured():
+        _require_second_person(record, principal)
     if not approve and len((reason or "").strip()) < MIN_REASON:
         raise TriageError(f"Rejecting requires a reason of at least {MIN_REASON} characters")
     return dict(record)

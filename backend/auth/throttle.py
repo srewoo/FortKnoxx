@@ -37,6 +37,8 @@ LIMIT_ENV = "FORTKNOXX_AUTH_RATE_LIMIT"
 _DEFAULT_LIMIT = 10
 _WINDOW_SECONDS = 60
 _DEVICE_COOKIE = "fk_device"
+# A second proof: a browser holds one for the token it pasted and one for its session.
+SESSION_DEVICE_COOKIE = "fk_device_session"
 _DEVICE_MAX_AGE = 30 * 24 * 3600
 _MAX_KEYS = 10_000
 
@@ -147,6 +149,12 @@ def _of(request: Request) -> AuthThrottle | None:
     return getattr(getattr(app, "state", None), "auth_throttle", None)
 
 
+def _proof_for(throttle: AuthThrottle, request: Request, credential: str) -> str:
+    expected = throttle.device_proof(credential)
+    sent = [request.cookies.get(n, "") for n in (_DEVICE_COOKIE, SESSION_DEVICE_COOKIE)]
+    return expected if expected in sent else ""
+
+
 @asynccontextmanager
 async def throttled(request: Request, credential: str) -> AsyncIterator[Attempt]:
     """Guard one credential check with the throttle of the app serving it, if any."""
@@ -155,17 +163,19 @@ async def throttled(request: Request, credential: str) -> AsyncIterator[Attempt]
         yield Attempt()
         return
     client = request.client.host if request.client else "unknown"
-    proof = request.cookies.get(_DEVICE_COOKIE, "")
+    proof = _proof_for(throttle, request, credential)
     async with throttle.attempt(client, credential, proof) as attempt:
         yield attempt
 
 
-def remember_device(request: Request, response: Response, credential: str, *, secure: bool) -> None:
+def remember_device(
+    request: Request, response: Response, credential: str, *, secure: bool, cookie: str = _DEVICE_COOKIE
+) -> None:
     """Let this browser keep using an accepted credential while its address is blocked."""
     # Not a truth test: a throttle with no failures recorded has length zero.
     if (throttle := _of(request)) is not None:
         response.set_cookie(
-            _DEVICE_COOKIE,
+            cookie,
             throttle.device_proof(credential),
             max_age=_DEVICE_MAX_AGE,
             httponly=True,

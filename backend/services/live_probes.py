@@ -13,7 +13,7 @@ from engines.api_testing.ledger import tagged
 from engines.api_testing.probe_confirm import confirm_probe_findings
 from engines.api_testing.scan_support import is_production, protected_candidates
 from engines.specialized.multi_role_probe import MultiRoleProber
-from services import live_injection
+from services import live_discovery, live_injection
 from services.api_catalog import record_harvested
 from services.live_context import LiveContext
 from services.live_outcome import StageOutcome, access_outcome, write_probe_outcome
@@ -144,6 +144,8 @@ async def _share_harvest(ctx: LiveContext) -> None:
 
 
 PROBES: tuple[tuple[str, str, Any], ...] = (
+    ("BrowserCrawl", "the browser crawl", live_discovery.plan),  # first: what it finds feeds the others
+    ("ClientXss", "the script proof", live_discovery.plan_xss),
     ("MultiRoleProber", "multi-role probing", multi_role),
     ("NoSqlProbe", "injection probes", nosql),
     ("JwtProbe", "the JWT probe", jwt),

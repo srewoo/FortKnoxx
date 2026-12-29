@@ -7,11 +7,17 @@ const ATTACKS = { enable_nosql: true, enable_jwt_tampering: true };
  * On a production application the body follows the two boxes, which start off:
  * asking for a step the approval does not name is refused by the server.
  * Elsewhere every check runs, as the line beside the button says.
+ * The browser is asked for only when its box is ticked: it is experimental and slow.
  */
-export function runRequest({ approvalId, isProduction, mayAttack, mayWrite }) {
-  if (!isProduction) return { ...READ, ...WRITES, ...ATTACKS };
+export function runRequest({ approvalId, isProduction, mayAttack, mayWrite, useBrowser = false, useScripts = false }) {
+  const browser = {
+    ...(useBrowser ? { enable_browser_crawl: true } : {}),
+    ...(useBrowser && useScripts && !isProduction ? { enable_client_xss: true } : {}),
+  };
+  if (!isProduction) return { ...READ, ...WRITES, ...ATTACKS, ...browser };
   return {
     ...READ,
+    ...browser,
     ...(mayWrite ? WRITES : {}),
     ...(mayAttack ? ATTACKS : {}),
     authorization_id: approvalId,

@@ -17,6 +17,8 @@ from typing import Any
 PATTERNS: dict[str, re.Pattern[str]] = {
     "semgrep": re.compile(r"(?:#|//|/\*|<!--|--|;)\s*nosem(?:grep)?\b.*"),
     "bandit": re.compile(r"#\s*nosec\b.*"),
+    # Opengrep also obeys its own spelling of Semgrep's comment.
+    "opengrep": re.compile(r"(?:#|//|/\*|<!--|--|;)\s*(?:nosem(?:grep)?|noopengrep)\b.*"),
     "gitleaks": re.compile(r"(?:(?:#|//|/\*|<!--|--|;)\s*)?gitleaks:allow\b"),
     "trufflehog": re.compile(r"(?:(?:#|//|/\*|<!--|--|;)\s*)?trufflehog:ignore\b"),
     "eslint": re.compile(r"(?://|/\*)\s*eslint(?:-disable(?:-next-line|-line)?)?(?![\w-])(?:.*?\*/|.*$)"),

@@ -5,6 +5,7 @@ import GitIntegrationsCard from "./GitIntegrationsCard";
 import NotificationsCard from "./integrations/NotificationsCard";
 import ScannersCard from "./ScannersCard";
 import TokensCard from "./TokensCard";
+import UsersCard from "./UsersCard";
 import { Can } from "@/lib/auth";
 
 // `s` is everything useSettings() returns; each card picks the props it declared.
@@ -90,6 +91,7 @@ export const SECTIONS = [
   { id: "scanning", label: "Scanning", Component: Scanning },
   { id: "connections", label: "Connections", Component: Connections },
   { id: "access", label: "Access", Component: Access, permission: "token:manage" },
+  { id: "users", label: "Users", Component: UsersCard, permission: "user:list" },
 ];
 
 export const sectionsFor = (can, sections = SECTIONS) => sections.filter((s) => !s.permission || can(s.permission));

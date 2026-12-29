@@ -1,0 +1,191 @@
+{
+ "version": "2.2.0",
+ "results": [
+  {
+   "check_id": "rules.spike-java-sqli",
+   "path": "src/main/java/app/UserRepo.java",
+   "start": {
+    "line": 13,
+    "col": 39,
+    "offset": 392
+   },
+   "end": {
+    "line": 13,
+    "col": 42,
+    "offset": 395
+   },
+   "extra": {
+    "message": "request data reaches SQL",
+    "metadata": {
+     "cwe": "CWE-89"
+    },
+    "severity": "ERROR",
+    "lines": "        return statement.executeQuery(sql).getString(1);",
+    "is_ignored": false,
+    "validation_state": "NO_VALIDATOR",
+    "dataflow_trace": [
+     {
+      "kind": "source",
+      "location": {
+       "path": "src/main/java/app/UserController.java",
+       "start": {
+        "line": 14,
+        "col": 45,
+        "offset": 430
+       },
+       "end": {
+        "line": 14,
+        "col": 49,
+        "offset": 434
+       }
+      },
+      "content": "name",
+      "children": []
+     },
+     {
+      "kind": "through",
+      "location": {
+       "path": "src/main/java/app/UserController.java",
+       "start": {
+        "line": 14,
+        "col": 45,
+        "offset": 430
+       },
+       "end": {
+        "line": 14,
+        "col": 49,
+        "offset": 434
+       }
+      },
+      "content": "name",
+      "children": []
+     },
+     {
+      "kind": "sink_in_call",
+      "location": {
+       "path": "src/main/java/app/UserController.java",
+       "start": {
+        "line": 15,
+        "col": 16,
+        "offset": 470
+       },
+       "end": {
+        "line": 15,
+        "col": 32,
+        "offset": 486
+       }
+      },
+      "content": "userService.find",
+      "children": [
+       {
+        "kind": "parameter",
+        "location": {
+         "path": "src/main/java/app/UserServiceImpl.java",
+         "start": {
+          "line": 11,
+          "col": 31,
+          "offset": 265
+         },
+         "end": {
+          "line": 11,
+          "col": 35,
+          "offset": 269
+         }
+        },
+        "content": "name",
+        "children": []
+       },
+       {
+        "kind": "sink_in_call",
+        "location": {
+         "path": "src/main/java/app/UserServiceImpl.java",
+         "start": {
+          "line": 12,
+          "col": 16,
+          "offset": 305
+         },
+         "end": {
+          "line": 12,
+          "col": 31,
+          "offset": 320
+         }
+        },
+        "content": "userRepo.byName",
+        "children": [
+         {
+          "kind": "parameter",
+          "location": {
+           "path": "src/main/java/app/UserRepo.java",
+           "start": {
+            "line": 10,
+            "col": 33,
+            "offset": 197
+           },
+           "end": {
+            "line": 10,
+            "col": 37,
+            "offset": 201
+           }
+          },
+          "content": "name",
+          "children": []
+         },
+         {
+          "kind": "through",
+          "location": {
+           "path": "src/main/java/app/UserRepo.java",
+           "start": {
+            "line": 11,
+            "col": 16,
+            "offset": 237
+           },
+           "end": {
+            "line": 11,
+            "col": 19,
+            "offset": 240
+           }
+          },
+          "content": "sql",
+          "children": []
+         },
+         {
+          "kind": "sink",
+          "location": {
+           "path": "src/main/java/app/UserRepo.java",
+           "start": {
+            "line": 13,
+            "col": 39,
+            "offset": 392
+           },
+           "end": {
+            "line": 13,
+            "col": 42,
+            "offset": 395
+           }
+          },
+          "content": "sql",
+          "children": []
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "engine_kind": "Opengrep"
+   }
+  }
+ ],
+ "errors": [],
+ "paths": {
+  "scanned": [
+   "src/main/java/app/UserController.java",
+   "src/main/java/app/UserRepo.java",
+   "src/main/java/app/UserService.java",
+   "src/main/java/app/UserServiceImpl.java"
+  ]
+ },
+ "interfile_languages_used": [
+  "Java"
+ ],
+ "skipped_rules": []
+}

@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { API } from "@/lib/api";
 import { getErrorMessage } from "@/lib/errors";
 import DiffView from "./DiffView";
+import OpenPullRequest from "./OpenPullRequest";
 import { headline, patchName, TONES } from "./fixText";
 import VerificationSteps from "./VerificationSteps";
 
@@ -74,13 +75,14 @@ export function FixResult({ finding, result }) {
       ) : (
         <p className="text-sm text-muted-foreground" data-testid="fix-no-diff">No patch was returned.</p>
       )}
+      {diff && result.patch_hash && <OpenPullRequest finding={finding} patchHash={result.patch_hash} />}
     </div>
   );
 }
 
 /**
  * Asks the server for a patch and shows what it checked about it. There is no
- * "apply": the patch is read, copied or downloaded by a person.
+ * "apply": a person reads the patch, and may copy it, download it or open a pull request with it.
  */
 export default function ProposedFix({ finding, model, provider, providerLabel }) {
   const [state, setState] = useState({ phase: "idle" });

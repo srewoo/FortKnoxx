@@ -67,6 +67,7 @@ DEEP_ONLY_SCANNERS: frozenset[str] = frozenset({
     "enable_pyre",                    # type-graph build
     "enable_horusec",                 # docker pull
     "enable_snyk",                    # cloud API
+    "enable_cross_file",              # builds a whole-project call graph
 })
 
 # Scanners that always run regardless of tier (cheap + universally useful).

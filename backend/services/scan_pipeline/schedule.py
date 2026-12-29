@@ -12,7 +12,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 _ENV = "FORTKNOXX_SCANNER_CONCURRENCY"
-_HEAVY = frozenset({"semgrep", "njsscan", "trivy", "grype", "checkov", "kics", "spotbugs"})
+_HEAVY = frozenset({"semgrep", "njsscan", "trivy", "grype", "checkov", "kics", "spotbugs", "cross_file"})
 # These write into the checkout (or, CodeQL, take the whole machine): nothing runs beside them.
 _ALONE = frozenset({"codeql", "eslint", "gosec", "horusec", "pyre"})
 

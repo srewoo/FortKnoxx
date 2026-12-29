@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from api import deps
 from auth.api_auth import Principal, require_api_auth
+from auth.identity import actor_id
 from auth.permissions import allowed
 from services.approvals import ApprovalError, require_approval
 from services.dismissal_review import AwaitingReview, guard_pending, plan_dismissal
@@ -113,7 +114,7 @@ async def _plan(
     update, event = plan_transition(
         finding,
         payload.status,
-        actor=principal.token_id,
+        actor=actor_id(principal),
         reason=payload.reason,
         owner=payload.owner,
         due_date=payload.due_date.isoformat() if payload.due_date else None,

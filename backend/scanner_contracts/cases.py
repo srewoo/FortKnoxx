@@ -31,10 +31,19 @@ class Case:
     network: bool = False  # needs a vulnerability database or registry
     bucket: str = "vulnerabilities"  # aggregator list the findings land in
     notes: str = field(default="", compare=False)
+    # "VARIABLE:name" for a scanner with no install probe: where its program is looked for.
+    binary: str = ""
 
 
 CASES: tuple[Case, ...] = (
     Case("semgrep", {"app.py": F.FLASK_SQLI}, "app.py", ("sql", "injection", "formatted")),
+    Case(
+        "cross_file",
+        {"views.py": F.CROSS_FILE_VIEWS, "repo.py": F.CROSS_FILE_REPO},
+        "repo.py",
+        ("sql",),
+        binary="FORTKNOXX_OPENGREP_BIN:opengrep",
+    ),
     Case("bandit", {"util.py": F.PY_SHELL}, "util.py", ("shell", "pickle", "yaml")),
     Case("gitleaks", {"config.env": F.SECRETS}, "config.env", ("secret", "token", "key")),
     Case("trufflehog", {"config.env": F.SECRETS}, "config.env", ("secret", "github", "aws"), git=True),

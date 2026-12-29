@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from api import deps
 from auth.api_auth import Principal, require_api_auth
+from auth.identity import actor_id
 from auth.permissions import allowed
 from services.approvals import Environment, build_approval, can_approve
 from services.audit_writer import record_audit
@@ -38,7 +39,7 @@ class ApprovalCreateRequest(BaseModel):
 def _require_approver(principal: Principal, permission: str = "approval:create") -> None:
     # Issued tokens: the role decides. Environment tokens are all admins, so
     # they still have to be named explicitly before they can approve anything.
-    if principal.kind == "api_token" and allowed(principal, permission):
+    if principal.kind in ("api_token", "user") and allowed(principal, permission):
         return
     if not can_approve(principal.token_id):
         raise HTTPException(
@@ -63,7 +64,7 @@ async def create_approval(
             actions=payload.actions,
             reason=payload.reason,
             ttl_hours=payload.ttl_hours,
-            approver=principal.token_id,
+            approver=actor_id(principal),
         )
     except ValueError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
@@ -104,7 +105,7 @@ async def revoke_approval(
         return {"id": approval_id, "revoked_at": approval["revoked_at"], "changed": False}
     revoked_at = datetime.now(UTC).isoformat()
     await db.approvals.update_one(
-        {"id": approval_id}, {"$set": {"revoked_at": revoked_at, "revoked_by": principal.token_id}}
+        {"id": approval_id}, {"$set": {"revoked_at": revoked_at, "revoked_by": actor_id(principal)}}
     )
     await record_audit(action="approval.revoked", target_type="approval", target_id=approval_id)
     await approval_changed(db, approval, revoked=True)

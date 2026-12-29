@@ -53,7 +53,7 @@ VALUES = {
 
 
 @pytest.fixture
-def db(monkeypatch):
+def db(monkeypatch, tmp_path):
     from api import deps
     from api.routes import autofix, live_scans, scan_start, scans
     from auth import api_auth
@@ -77,7 +77,10 @@ def db(monkeypatch):
     monkeypatch.setattr(scan_start, "is_same_commit", AsyncMock(return_value=False))  # asks the Git server
     # Risk scoring downloads the CISA KEV list.
     monkeypatch.setattr("services.contextual_risk.load_kev_catalog", AsyncMock(return_value=frozenset()))
-    monkeypatch.setattr(autofix, "clone_repository", AsyncMock(return_value="/nonexistent/checkout"))
+    # A folder that exists: the Linux sandbox refuses to start in one that doesn't.
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    monkeypatch.setattr(autofix, "clone_repository", AsyncMock(return_value=str(checkout)))
     monkeypatch.setattr(autofix, "clone_token", AsyncMock(return_value=None))
     mem = MemDB()
     mem.tenants.docs.append({"_id": "default", "active": True})

@@ -37,7 +37,44 @@ main list after collapsing duplicates, and anything the ground truth doesn't
 vouch for counts against it. Hardening findings (headers, cookie flags) are
 reported separately.
 
-## Latest run (2026-12-23, working tree after the agent and queue changes)
+## Latest run (2026-12-28, working tree with the browser and cross-file features)
+
+Development apps only; NodeGoat was not run. Every scan ended `partial`: the
+access checks list what they left out and why.
+
+| App and options | Tier A | Tier B | Main-list precision (with hardening) | Time |
+| --- | ---: | ---: | --- | ---: |
+| Juice Shop | 0/10 | 4/16 | 0.75 (1.00) | 300 s |
+| Juice Shop, `--browser` | 0/10 | 4/16 | not compared | 494 s |
+| Juice Shop, `--zap --active` | 4/10 | 4/16 | not compared | not compared |
+| crAPI | 0/3 | 5/10 | 0.73 (1.00) | 125 s |
+| VAmPI | 0/2 | 3/5 | not compared | not compared |
+
+- **Juice Shop fell from 7/16 to 4/16.** The last commit without this work scores
+  the same 4/16, so the browser and cross-file features did not cause it. It
+  comes from stricter safety and proof rules added since the 2026-12-23 run:
+  basket-access is still found but only as "needs review"; register-admin is not
+  attempted, because the app does not delete the test objects the scan creates;
+  feedback-delete needs proof that the scan created the object it deletes. The
+  hits are product-tamper, admin-user-list, api-users-list and jwt-forgery.
+- **The browser crawl did not raise the score.** It recorded 30 routes the
+  pages call and held back 4 writes, but every test user stopped at the page
+  budget (25 pages each). The script proof tried one parameter and confirmed
+  nothing.
+- VAmPI's scan was partial for its own reason: its deliberately slow e-mail check
+  hangs the app.
+- Times come from a busy machine and are not comparable with the runs below.
+- Test objects were left on Juice Shop and crAPI, which do not delete them; the
+  scan names them. Use a throwaway copy.
+
+`--browser` needs the runner image and starts the scanner broker:
+
+```bash
+make browser-image
+benchmarks/dast/run.sh out/ juice_shop --browser
+```
+
+## Run of 2026-12-23 (working tree after the agent and queue changes)
 
 Fixed scan, in-process probes only (no ZAP), `run.sh <out> <app>`:
 

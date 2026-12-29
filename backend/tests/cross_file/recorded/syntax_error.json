@@ -1,0 +1,164 @@
+{
+ "version": "2.2.0",
+ "results": [
+  {
+   "check_id": "rules.spike-python-sqli",
+   "path": "app/repo.py",
+   "start": {
+    "line": 6,
+    "col": 20,
+    "offset": 99
+   },
+   "end": {
+    "line": 6,
+    "col": 69,
+    "offset": 148
+   },
+   "extra": {
+    "message": "request data reaches SQL",
+    "metadata": {
+     "cwe": "CWE-89"
+    },
+    "severity": "ERROR",
+    "lines": "    cursor.execute(\"SELECT * FROM users WHERE name = '\" + name + \"'\")",
+    "is_ignored": false,
+    "validation_state": "NO_VALIDATOR",
+    "dataflow_trace": [
+     {
+      "kind": "source",
+      "location": {
+       "path": "app/views.py",
+       "start": {
+        "line": 10,
+        "col": 22,
+        "offset": 164
+       },
+       "end": {
+        "line": 10,
+        "col": 34,
+        "offset": 176
+       }
+      },
+      "content": "request.args",
+      "children": []
+     },
+     {
+      "kind": "sink_in_call",
+      "location": {
+       "path": "app/views.py",
+       "start": {
+        "line": 10,
+        "col": 12,
+        "offset": 154
+       },
+       "end": {
+        "line": 10,
+        "col": 21,
+        "offset": 163
+       }
+      },
+      "content": "find_user",
+      "children": [
+       {
+        "kind": "parameter",
+        "location": {
+         "path": "app/service.py",
+         "start": {
+          "line": 4,
+          "col": 15,
+          "offset": 59
+         },
+         "end": {
+          "line": 4,
+          "col": 19,
+          "offset": 63
+         }
+        },
+        "content": "name",
+        "children": []
+       },
+       {
+        "kind": "sink_in_call",
+        "location": {
+         "path": "app/service.py",
+         "start": {
+          "line": 5,
+          "col": 12,
+          "offset": 77
+         },
+         "end": {
+          "line": 5,
+          "col": 19,
+          "offset": 84
+         }
+        },
+        "content": "by_name",
+        "children": [
+         {
+          "kind": "parameter",
+          "location": {
+           "path": "app/repo.py",
+           "start": {
+            "line": 4,
+            "col": 13,
+            "offset": 29
+           },
+           "end": {
+            "line": 4,
+            "col": 17,
+            "offset": 33
+           }
+          },
+          "content": "name",
+          "children": []
+         },
+         {
+          "kind": "sink",
+          "location": {
+           "path": "app/repo.py",
+           "start": {
+            "line": 6,
+            "col": 20,
+            "offset": 99
+           },
+           "end": {
+            "line": 6,
+            "col": 69,
+            "offset": 148
+           }
+          },
+          "content": "\"SELECT * FROM users WHERE name = '\" + name + \"'\"",
+          "children": []
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "engine_kind": "Opengrep"
+   }
+  }
+ ],
+ "errors": [
+  {
+   "code": 3,
+   "level": "warn",
+   "type": "Syntax error",
+   "message": "Syntax error at line app/bad.py:1:\n `:` was unexpected",
+   "path": "app/bad.py"
+  }
+ ],
+ "paths": {
+  "scanned": [
+   "app/__init__.py",
+   "app/bad.py",
+   "app/repo.py",
+   "app/service.py",
+   "app/views.py"
+  ]
+ },
+ "interfile_languages_used": [
+  "Python"
+ ],
+ "skipped_rules": []
+}

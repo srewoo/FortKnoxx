@@ -8,6 +8,7 @@ from collections.abc import Callable
 from scanners import (
     api_fuzzer_scanner,
     brakeman_scanner,
+    cross_file,
     gosec_scanner,
     horusec_scanner,
     njsscan_scanner,
@@ -75,6 +76,12 @@ def _mod(name: str, flag: str, module, probe: str | Callable[[], bool] | None = 
     return ScannerSpec(name, flag, lambda ctx: module.scan(ctx.repo_path), available=available)
 
 
+async def _cross_file(ctx: ScanContext) -> list:
+    findings, summary = await cross_file.scan(ctx.repo_path)
+    ctx.cross_file = summary.model_dump()
+    return findings
+
+
 def _dependency_confusion(ctx: ScanContext):
     return DependencyConfusionScanner().scan(
         ctx.repo_path,
@@ -95,6 +102,15 @@ STATIC_SCANNERS: tuple[ScannerSpec, ...] = (
         timeout=1800,
         available=lambda: resolve_semgrep() is not None,
         installed=lambda: bool(semgrep_candidates()),
+    ),
+    ScannerSpec(
+        "cross_file",
+        "enable_cross_file",
+        _cross_file,
+        # Its own budget ends first, so it can still report what it got.
+        timeout=cross_file.budget_s() + 60,
+        # No install probe on purpose: switched on without its engine, it fails the scan.
+        precondition=lambda ctx: cross_file.skip_reason(ctx.repo_path),
     ),
     ScannerSpec(
         "gitleaks",

@@ -94,7 +94,8 @@ Option B, with these rules.
 - Not covered: ZAP, Schemathesis and Nuclei run outside the guarded HTTP client,
   so DNS pinning does not hold them to the address that was checked, and a
   redirect from a login address is followed by ZAP; GraphQL checks send read
-  queries by POST, on production too.
+  queries by POST, on production too. Nuclei follows redirects on the target's
+  own host only, and never registers with public callback servers.
 - Staging and production behind one load balancer or address are both treated
   as production.
 

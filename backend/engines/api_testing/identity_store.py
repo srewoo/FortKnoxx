@@ -6,6 +6,7 @@ Collection ``api_identities``: ``{id, repo_id, name, role, user_id, recipe
 
 from __future__ import annotations
 
+import os
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -16,6 +17,8 @@ from engines.api_testing.identities import Identity, parse_recipe
 
 COLLECTION = "api_identities"
 _URL_FIELDS = ("login_url", "token_url", "totp_url", "check_url")
+# Identity providers a browser login may type credentials into; only the operator can list them.
+IDP_HOSTS_ENV = "FORTKNOXX_LOGIN_IDP_HOSTS"
 
 
 class RecipeHostError(ValueError):
@@ -31,6 +34,10 @@ def check_recipe_hosts(recipe: dict[str, Any], allowed_hosts: set[str]) -> None:
         parsed = urlparse(str(url))
         if parsed.scheme not in ("http", "https") or (parsed.hostname or "").lower() not in allowed_hosts:
             raise RecipeHostError(f"{key} must use http(s) on the registered target host")
+    listed = {h.strip().lower() for h in os.environ.get(IDP_HOSTS_ENV, "").split(",") if h.strip()}
+    named = recipe.get("identity_hosts")
+    if isinstance(named, list) and not {str(h) for h in named} <= listed:
+        raise RecipeHostError(f"identity_hosts may only name hosts the operator listed in {IDP_HOSTS_ENV}")
 
 
 def to_public(doc: dict[str, Any]) -> dict[str, Any]:

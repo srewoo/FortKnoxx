@@ -9,11 +9,12 @@ not a request parameter.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 JOB_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{7,63}$")
-DIGEST_RE = re.compile(r"@sha256:[0-9a-f]{64}$")
+# A registry digest, or the ID of an image built on this host (which has no registry digest).
+DIGEST_RE = re.compile(r"(@|^)sha256:[0-9a-f]{64}$")
 MAX_ARGS = 32
 MAX_ARG_LEN = 512
 
@@ -44,6 +45,10 @@ class Profile:
     network: str = "bridge"
     tmpfs: tuple[str, ...] = ("/tmp:rw,size=512m",)  # noqa: S108 - container tmpfs, not host /tmp
     allowed_commands: tuple[str, ...] = field(default_factory=tuple)
+    seccomp: str | None = None  # a profile file; None keeps Docker's default
+    shm_size: str | None = None
+    init: bool = False
+    own_slots: int | None = None  # a queue of its own, apart from the scanners'
 
     @property
     def pinned(self) -> bool:
@@ -55,9 +60,32 @@ class Profile:
 ZAP_DIGEST = "sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c"
 
 
+def _browser_profiles(env: dict[str, str]) -> dict[str, Profile]:
+    """Chromium for test-user logins and crawls (ADR-025). No image or no seccomp file means no browser."""
+    image = (env.get("BROKER_BROWSER_IMAGE") or "").strip()
+    seccomp = env.get("BROKER_BROWSER_SECCOMP") or "/app/seccomp/chromium.json"
+    if not image or not Path(seccomp).is_file():
+        return {}
+    login = Profile(
+        name="browser",
+        image=image,
+        workdir_mount="/job",
+        memory=env.get("BROKER_BROWSER_MEMORY", "2g"),
+        network=env.get("BROKER_BROWSER_NETWORK", "bridge"),
+        max_timeout_s=330,
+        allowed_commands=("/job",),
+        seccomp=seccomp,
+        shm_size="1g",
+        init=True,
+        own_slots=1,
+    )
+    # A crawl runs far longer than a login, and must not make logins wait behind it.
+    return {"browser": login, "browser-scan": replace(login, name="browser-scan", max_timeout_s=1830)}
+
+
 def default_profiles(env: dict[str, str]) -> dict[str, Profile]:
     zap_image = env.get("BROKER_ZAP_IMAGE") or f"ghcr.io/zaproxy/zaproxy@{ZAP_DIGEST}"
-    return {
+    return _browser_profiles(env) | {
         "zap": Profile(
             name="zap",
             image=zap_image,
@@ -149,6 +177,12 @@ def build_run_argv(
         f"--pids-limit={profile.pids_limit}",
         f"--network={profile.network}",
     ]
+    if profile.seccomp:
+        argv.append(f"--security-opt=seccomp={profile.seccomp}")
+    if profile.shm_size:
+        argv.append(f"--shm-size={profile.shm_size}")
+    if profile.init:
+        argv.append("--init")
     for spec in profile.tmpfs:
         argv += ["--tmpfs", spec]
     argv += mount

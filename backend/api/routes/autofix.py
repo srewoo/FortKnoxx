@@ -22,6 +22,7 @@ from pydantic import BaseModel
 from api import deps
 from services.autofix import generate_autofix
 from services.finding_store import locate
+from services.fix_pr import proposals
 from services.git_tokens import clone_token
 from services.scan_pipeline import CloneError, clone_repository
 from services.scan_pipeline.persist import cleanup
@@ -88,9 +89,10 @@ async def create_autofix(
             provider=payload.provider or await orchestrator.default_provider(),
             model=payload.model,
         )
+        shown = await proposals.remember(db, finding, result, checkout)
     finally:
         cleanup(checkout)
     await db[located[0]].update_one(
         {"id": finding["id"]}, {"$set": {"fix_verification": result.verification}}
     )
-    return asdict(result)
+    return asdict(result) | (shown or {})

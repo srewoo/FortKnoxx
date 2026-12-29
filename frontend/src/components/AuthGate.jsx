@@ -1,13 +1,9 @@
 import React, { useCallback, useEffect, useState } from "react";
 import axios from "axios";
-import { Lock } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { AuthContext } from "@/lib/auth";
-
-const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
+import { API } from "@/lib/api";
+import { rememberCsrf, retryAfterCsrf } from "@/lib/session";
+import SignInCard from "./SignInCard";
 
 // Session lives in an HttpOnly cookie set by the backend; the browser must
 // send it on every cross-origin API call. The token itself is never stored
@@ -17,6 +13,18 @@ axios.defaults.withCredentials = true;
 // The server's message says how long to wait.
 const throttled = (err) => (err?.response?.status === 429 ? err.response.data?.detail : null);
 
+/** What the address bar says about a sign-in that came back, removed once read. */
+function takeSignInResult() {
+  const url = new URL(window.location.href);
+  const result = { signinError: url.searchParams.get("signin_error"), signedOut: url.searchParams.has("signed_out") };
+  if (result.signinError || result.signedOut) {
+    url.searchParams.delete("signin_error");
+    url.searchParams.delete("signed_out");
+    window.history.replaceState(null, "", `${url.pathname}${url.search}`);
+  }
+  return result;
+}
+
 /**
  * Blocks the app until the backend confirms an authenticated session.
  * A 401 from any later request drops back to the sign-in form.
@@ -24,13 +32,14 @@ const throttled = (err) => (err?.response?.status === 429 ? err.response.data?.d
 export default function AuthGate({ children }) {
   const [state, setState] = useState("checking"); // checking | signed-in | signed-out
   const [me, setMe] = useState({ permissions: [] });
-  const [token, setToken] = useState("");
+  const [config, setConfig] = useState(null);
   const [error, setError] = useState("");
-  const [submitting, setSubmitting] = useState(false);
+  const [result] = useState(takeSignInResult);
 
   const check = useCallback(async () => {
     try {
       const { data } = await axios.get(`${API}/auth/me`);
+      rememberCsrf(data.csrf_token);
       setMe(data);
       setState("signed-in");
     } catch (err) {
@@ -41,6 +50,16 @@ export default function AuthGate({ children }) {
     }
   }, []);
 
+  // Asked only when a form is about to be shown. Without an answer the token form is
+  // offered, which every version of the server accepts.
+  useEffect(() => {
+    if (state !== "signed-out") return;
+    axios.get(`${API}/auth/config`).then(
+      (resp) => setConfig(resp.data),
+      () => setConfig(null),
+    );
+  }, [state]);
+
   useEffect(() => {
     check();
     const id = axios.interceptors.response.use(
@@ -48,27 +67,25 @@ export default function AuthGate({ children }) {
       (err) => {
         const url = err?.config?.url || "";
         if (err?.response?.status === 401 && !url.endsWith("/auth/session")) {
+          rememberCsrf(null);
           setState("signed-out");
         }
-        return Promise.reject(err);
+        return err?.response?.status === 403 ? retryAfterCsrf(err) : Promise.reject(err);
       },
     );
     return () => axios.interceptors.response.eject(id);
   }, [check]);
 
-  const submit = async (event) => {
-    event.preventDefault();
-    setSubmitting(true);
+  const signInWithToken = async (token) => {
     setError("");
     try {
-      await axios.post(`${API}/auth/session`, { token: token.trim() });
-      setToken("");
+      await axios.post(`${API}/auth/session`, { token });
       await check(); // loads role and permissions
+      return true;
     } catch (err) {
       const rejected = err?.response?.status === 401 ? "That token was not accepted." : null;
       setError(throttled(err) || rejected || "Could not reach the FortKnoxx API.");
-    } finally {
-      setSubmitting(false);
+      return false;
     }
   };
 
@@ -80,46 +97,5 @@ export default function AuthGate({ children }) {
       </div>
     );
   }
-
-  return (
-    <div className="min-h-screen flex items-center justify-center bg-background px-4">
-      <Card className="w-full max-w-md">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Lock className="h-5 w-5" aria-hidden="true" /> Sign in to FortKnoxx
-          </CardTitle>
-          <CardDescription>
-            Paste an API token. On a fresh install the server writes one to{" "}
-            <code>backend/.fortknoxx_admin_token</code>.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={submit} className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="api-token">API token</Label>
-              <Input
-                id="api-token"
-                type="password"
-                autoComplete="current-password"
-                value={token}
-                onChange={(e) => setToken(e.target.value)}
-                aria-invalid={Boolean(error)}
-                aria-describedby={error ? "api-token-error" : undefined}
-                required
-                minLength={16}
-              />
-              {error && (
-                <p id="api-token-error" className="text-sm text-destructive" role="alert">
-                  {error}
-                </p>
-              )}
-            </div>
-            <Button type="submit" className="w-full" disabled={submitting || token.trim().length < 16}>
-              {submitting ? "Signing in…" : "Sign in"}
-            </Button>
-          </form>
-        </CardContent>
-      </Card>
-    </div>
-  );
+  return <SignInCard config={config} error={error} onToken={signInWithToken} {...result} />;
 }

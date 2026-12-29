@@ -149,6 +149,13 @@ class ProjectIndex:
             self._contexts[path] = flow.file_context()
         return self._contexts[path]
 
+    def open_context(self, path: str, context: tuple) -> None:
+        """Known before its constants are worked out: they can lead back to this same file.
+
+        A constant asked for too early is simply not there yet, which reads as unknown.
+        """
+        self._contexts.setdefault(path, context)
+
     def _index_calls(self, method: Any, parsed: ParsedFile) -> None:
         def text(node: Any) -> str:
             return parsed.src[node.start_byte : node.end_byte].decode("utf-8", "replace")

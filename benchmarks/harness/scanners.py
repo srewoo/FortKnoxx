@@ -32,6 +32,8 @@ from engines.triage.dataflow_gate import apply_dataflow_verification  # noqa: E4
 from scanners.problems import start_collecting  # noqa: E402
 from utils.scanner_env import scanner_env  # noqa: E402
 
+from .cross_file import analyse as analyse_cross_file  # noqa: E402, F401 - for cve_corpus
+from .cross_file import scan_cross_file  # noqa: E402
 from .engine_result import EngineResult, done, failed, not_run  # noqa: E402
 
 logger = logging.getLogger("benchmark.scanners")
@@ -215,6 +217,7 @@ SCANNERS: dict[str, Adapter] = {
     "semgrep": scan_semgrep,
     "bandit": scan_bandit,
     "gosec": scan_gosec,
+    "cross_file": scan_cross_file,
 }
 
 

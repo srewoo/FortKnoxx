@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from api import deps
 from auth.api_auth import Principal, require_api_auth
+from auth.identity import actor_id
 from services import access_matrix as mx
 from services.audit_writer import record_audit
 
@@ -47,7 +48,7 @@ async def approve_access_baseline(
     """Accept a scan's matrix as what access *should* be. Needs the approver permission."""
     try:
         doc = await mx.approve_baseline(
-            db, repo_id=repo_id, scan_id=payload.scan_id, approver=principal.token_id, reason=payload.reason
+            db, repo_id=repo_id, scan_id=payload.scan_id, approver=actor_id(principal), reason=payload.reason
         )
     except LookupError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc

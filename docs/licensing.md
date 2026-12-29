@@ -7,6 +7,7 @@ entries marked **check**.
 | Tool | Licence | What to know |
 | --- | --- | --- |
 | Semgrep engine | LGPL-2.1 | Run as a separate program |
+| Opengrep engine | LGPL-2.1 | **check** Run unmodified as a separate program, off by default. Shipping the image means shipping the licence text and offering the source |
 | Semgrep registry rules (`p/...`) | Semgrep Rules License | **check** For internal use; not for competing or hosted products. `FORTKNOXX_SEMGREP_REGISTRY=0` scans without them |
 | FortKnoxx rules (`backend/rules/fortknoxx`) | This repository | Always used |
 | CodeQL CLI | GitHub CodeQL Terms | **check** Private code and CI use need a paid GitHub licence. Off by default |

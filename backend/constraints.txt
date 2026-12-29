@@ -58,3 +58,15 @@ opentelemetry-exporter-otlp-proto-http<1.28
 # one and crashes at import (DEPRECATED_ALIASES_IDS). Cap at the series the
 # test suite runs on until both are bumped together.
 pydantic>=2.10.0,<2.13
+
+# --- WeasyPrint (test report PDF) and what it pulls in ---
+weasyprint==70.0
+pydyf==0.13.0
+tinyhtml5==2.1.0
+tinycss2==1.5.1
+cssselect2==0.10.1
+pyphen==0.19.0
+fonttools==4.62.1
+brotli==1.1.0
+zopfli==0.4.3
+webencodings==0.5.1

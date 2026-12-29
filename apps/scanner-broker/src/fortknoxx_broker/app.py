@@ -47,6 +47,7 @@ def _caller_id(token: str) -> str:
 def create_app(settings: Settings, runner: DockerRunner | None = None) -> FastAPI:
     runner = runner or DockerRunner(settings.docker_bin)
     slots = asyncio.Semaphore(settings.max_concurrent)
+    own = {n: asyncio.Semaphore(p.own_slots) for n, p in settings.profiles.items() if p.own_slots}
     jobs = Jobs()
     app = FastAPI(title="FortKnoxx scanner broker", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -99,8 +100,9 @@ def create_app(settings: Settings, runner: DockerRunner | None = None) -> FastAP
             raise HTTPException(403, str(exc)) from exc
 
         timeout = min(body.timeout_s, profile.max_timeout_s)
+        queue = own.get(profile.name, slots)
         try:
-            await asyncio.wait_for(slots.acquire(), timeout=settings.queue_wait_s)
+            await asyncio.wait_for(queue.acquire(), timeout=settings.queue_wait_s)
         except TimeoutError as exc:
             audit.warning("broker.run busy", extra={"audit": {**record, "decision": "busy"}})
             raise HTTPException(503, "broker busy", headers={"Retry-After": "30"}) from exc
@@ -114,7 +116,7 @@ def create_app(settings: Settings, runner: DockerRunner | None = None) -> FastAP
                 result = await runner.run(argv, name=name, timeout_s=timeout)
         finally:
             jobs.finished(name)
-            slots.release()
+            queue.release()
         audit.info(
             "broker.run done",
             extra={"audit": {**record, "returncode": result.returncode, "timed_out": result.timed_out,

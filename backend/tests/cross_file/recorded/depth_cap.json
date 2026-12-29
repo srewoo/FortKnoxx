@@ -1,0 +1,24 @@
+{
+ "version": "2.2.0",
+ "results": [],
+ "errors": [
+  {
+   "code": 2,
+   "level": "warn",
+   "type": "SemgrepWarning",
+   "message": "SemgrepWarning:\n rule rules.spike-java-sqli: the interfile search stopped at depth 1 with calls beyond it, so a longer chain of calls from a source to a sink is not followed; --interfile-depth raises the depth, --interfile-depth=-1 removes the limit"
+  }
+ ],
+ "paths": {
+  "scanned": [
+   "src/main/java/app/UserController.java",
+   "src/main/java/app/UserRepo.java",
+   "src/main/java/app/UserService.java",
+   "src/main/java/app/UserServiceImpl.java"
+  ]
+ },
+ "interfile_languages_used": [
+  "Java"
+ ],
+ "skipped_rules": []
+}

@@ -6,6 +6,7 @@ A recipe says how to obtain auth material for one test user:
 * ``cookie``        — a fixed ``Cookie`` string.
 * ``json_login``    — POST JSON credentials, read a token or keep the session cookie.
 * ``form_login``    — submit the login page's form with its hidden fields, keep cookies.
+* ``browser_login``  — a real browser fills the login page (ADR-025).
 * ``oauth2_client_credentials`` / ``oauth2_password`` — RFC 6749 token endpoint.
 
 Every request goes through the caller's (guarded) ``httpx.AsyncClient``.
@@ -21,10 +22,12 @@ from typing import Any
 import httpx
 
 from engines.api_testing.auth_material import AuthMaterial, LoginFailed, jwt_expiry
+from engines.api_testing.browser.login import browser_login
 from engines.api_testing.login_form import form_login
 from engines.api_testing.login_signals import csrf_headers
 from engines.api_testing.login_token import json_login, oauth2_login
 from engines.api_testing.recipe_models import (
+    BrowserLogin,
     CookieRecipe,
     FormLogin,
     JsonLogin,
@@ -35,7 +38,7 @@ from engines.api_testing.recipe_models import (
 )
 
 __all__ = [
-    "AuthMaterial", "CookieRecipe", "FormLogin", "JsonLogin", "LoginFailed", "OAuth2ClientCredentials",
+    "AuthMaterial", "BrowserLogin", "CookieRecipe", "FormLogin", "JsonLogin", "LoginFailed", "OAuth2ClientCredentials",
     "OAuth2Password", "Recipe", "StaticHeader", "jwt_expiry", "login",
 ]  # fmt: skip
 
@@ -54,6 +57,8 @@ async def _material(recipe: Any, client: httpx.AsyncClient) -> AuthMaterial:
         return await json_login(recipe, client)
     if isinstance(recipe, FormLogin):
         return await form_login(recipe, client)
+    if isinstance(recipe, BrowserLogin):
+        return await browser_login(recipe, client)
     if isinstance(recipe, OAuth2ClientCredentials | OAuth2Password):
         return await oauth2_login(recipe, client)
     raise LoginFailed(f"unknown recipe {type(recipe).__name__}")

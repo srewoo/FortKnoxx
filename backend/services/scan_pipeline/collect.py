@@ -45,6 +45,7 @@ AGGREGATION: tuple[tuple[str, tuple[str, ...]], ...] = (
         "add_enhanced_security",
         (
             "snyk",
+            "cross_file",
             "gosec",
             "spotbugs",
             "pyre",

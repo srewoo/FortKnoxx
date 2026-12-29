@@ -13,7 +13,7 @@ function Rule({ events, index, kind, onChange, onRemove, repositories, rule }) {
   return (
     <fieldset className="space-y-3 rounded-md border p-4" data-testid={id}>
       <legend className="px-1 text-sm font-medium">Rule {index + 1}</legend>
-      <div className="grid gap-3 md:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
         <div className="space-y-1">
           <Label htmlFor={`${id}-repo`}>Repository</Label>
           <select id={`${id}-repo`} className={SELECT} value={rule.repo_id} onChange={(e) => set({ repo_id: e.target.value })}>
@@ -53,7 +53,7 @@ function Rule({ events, index, kind, onChange, onRemove, repositories, rule }) {
         Also for pull request scans
       </label>
       {kind === "jira" && (
-        <div className="grid gap-3 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           <div className="space-y-1">
             <Label htmlFor={`${id}-project`}>Jira project key</Label>
             <Input id={`${id}-project`} className="font-mono" value={rule.project_key} onChange={(e) => set({ project_key: e.target.value })} placeholder="SEC" data-testid={`${id}-project`} />

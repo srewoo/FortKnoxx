@@ -39,15 +39,25 @@ gosec|amd64|3fcce2c4e802ff4169217874602a7df355e9a37bcb6ffaa34b08f3d5f336cdfb|$GH
 gosec|arm64|0867994920453070a5d6a713e35921a3058473e5c3bf777fdd5a2d6f95313fda|$GH/securego/gosec/releases/download/v2.30.0/gosec_2.30.0_linux_arm64.tar.gz|gosec
 shellcheck|amd64|11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294e|$GH/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.gz|shellcheck-v0.12.0/shellcheck
 shellcheck|arm64|67c620344c90f87fe229844d537bc45499c9e6bb93efeb136d0ccf05b6f51aed|$GH/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.aarch64.tar.gz|shellcheck-v0.12.0/shellcheck
+opengrep|amd64|c5c4eaa125fb86348107e90faedee4fb8dfcd69b02eede3d035a7dd798e73a74|$GH/opengrep/opengrep/releases/download/v2.2.0/opengrep_linux_x86|-
+opengrep|arm64|135a399a546e555f386dec49fd66ccd4a569245d0e304b0109974c98d97470ca|$GH/opengrep/opengrep/releases/download/v2.2.0/opengrep_linux_aarch64|-
+opengrep|osx-arm64|d7883ca87e3f6370cf3c86719ac478c688bbc91a6a959b52ed513b4e55f26618|$GH/opengrep/opengrep/releases/download/v2.2.0/opengrep_osx_arm64|-
 TABLE
 }
 
+sha256_check() {  # macOS has shasum, not always sha256sum
+    if command -v sha256sum >/dev/null; then sha256sum -c -; else shasum -a 256 -c -; fi
+}
+
 install_one() {
-    row="$(table | grep "^$1|$ARCH|")" || { echo "unknown tool: $1" >&2; exit 1; }
+    arch="$ARCH"
+    # Only Opengrep has a macOS build pinned here (for development machines).
+    [ "$(uname -s)" != Darwin ] || arch="osx-$ARCH"
+    row="$(table | grep "^$1|$arch|")" || { echo "no pinned build of $1 for $arch" >&2; exit 1; }
     sha="$(echo "$row" | cut -d'|' -f3)"; url="$(echo "$row" | cut -d'|' -f4)"; member="$(echo "$row" | cut -d'|' -f5)"
     tmp="$(mktemp -d)"
     curl -fsSL --retry 3 -o "$tmp/asset" "$url"
-    echo "$sha  $tmp/asset" | sha256sum -c - >/dev/null \
+    echo "$sha  $tmp/asset" | sha256_check >/dev/null 2>&1 \
         || { echo "checksum mismatch for $1: refusing to install" >&2; rm -rf "$tmp"; exit 1; }
     if [ "$member" = "-" ]; then
         mv "$tmp/asset" "$DEST/$1"

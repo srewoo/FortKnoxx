@@ -13,6 +13,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from api import deps
 from api.schemas.live_scans import ApiScanRequest, GuardedDastScanRequest, ReconScanRequest
 from engines.api_testing.injection_common import CLASSES as INJECTION_CLASSES
+from engines.feature_tiers import experimental_enabled
 from services import engagement, live_jobs
 from services.dast_orchestrator import run_dast_scan
 from services.live_authorization import (
@@ -31,7 +32,7 @@ from services.target_guard import TargetGuardError
 router = APIRouter(tags=["scans"])
 
 _DAST_FLAGS = ("enable_zap", "enable_nuclei", "enable_schemathesis", "enable_dom_xss", "enable_nosql",
-               "enable_jwt_tampering", "enable_write_access", "enable_access_suite")  # fmt: skip
+               "enable_jwt_tampering", "enable_write_access", "enable_access_suite", "enable_browser_crawl", "enable_client_xss")  # fmt: skip
 
 
 @contextmanager
@@ -76,6 +77,15 @@ def _queued(doc: dict[str, Any], **extra: Any) -> dict[str, Any]:
             "target_url": doc["target_url"], **extra}  # fmt: skip
 
 
+def _check_browser(payload: GuardedDastScanRequest) -> None:
+    """Asking for something switched off is refused, not quietly left out."""
+    for flag, feature in (("enable_browser_crawl", "browser_crawl"), ("enable_client_xss", "client_xss")):
+        if getattr(payload, flag) and not experimental_enabled(feature):
+            raise HTTPException(status_code=422, detail=f"{feature} is off (FORTKNOXX_EXPERIMENTAL).")
+    if payload.enable_client_xss and not payload.enable_browser_crawl:
+        raise HTTPException(status_code=422, detail="The script proof needs the browser crawl.")
+
+
 def _dast_options(payload: GuardedDastScanRequest, repo: dict[str, Any], url: str) -> dict[str, Any]:
     return {
         "scan_type": "dast", "profile": payload.profile, "max_crawl_pages": payload.max_crawl_pages,
@@ -104,7 +114,7 @@ async def _dast_users(
     users = dict(inline)
     if payload.use_saved_identities:
         try:
-            users |= await log_in(db, repo, url)
+            users |= await log_in(db, repo, url, later=live_jobs.queueable(inline))
         except LiveIdentityError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
     return users
@@ -121,6 +131,7 @@ async def start_guarded_dast_scan(
         repo, url = await registered_target(db, repo_id, payload.target_url)
         if payload.enable_nuclei:
             validate_nuclei_templates(payload.nuclei_templates)
+        _check_browser(payload)
         options = _dast_options(payload, repo, url)
         inline = _inline_users(repo, url, primary=payload.auth_config, secondary=payload.secondary_auth_config,
                                admin=payload.admin_auth_config)  # fmt: skip

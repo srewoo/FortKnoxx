@@ -12,9 +12,10 @@ const ROLES = [
 ];
 const NEEDS_REPOS = new Set(["auditor", "developer"]);
 
-export default function TokenForm({ busy, onCreate, repositories }) {
+export default function TokenForm({ busy, onCreate, repositories, roles }) {
   const [name, setName] = useState("");
-  const [role, setRole] = useState("developer");
+  const offered = roles ? ROLES.filter((r) => roles.includes(r.id)) : ROLES;
+  const [role, setRole] = useState(() => (offered.some((r) => r.id === "developer") ? "developer" : offered[0]?.id));
   const [repoIds, setRepoIds] = useState([]);
   const needsRepos = NEEDS_REPOS.has(role);
 
@@ -31,7 +32,7 @@ export default function TokenForm({ busy, onCreate, repositories }) {
 
   return (
     <form onSubmit={submit} className="space-y-4">
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <div className="space-y-2">
           <Label htmlFor="token-name">Name</Label>
           <Input id="token-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="CI pipeline" maxLength={100} required />
@@ -41,7 +42,7 @@ export default function TokenForm({ busy, onCreate, repositories }) {
           <Select value={role} onValueChange={setRole}>
             <SelectTrigger id="token-role"><SelectValue /></SelectTrigger>
             <SelectContent>
-              {ROLES.map((r) => <SelectItem key={r.id} value={r.id}>{r.label}</SelectItem>)}
+              {offered.map((r) => <SelectItem key={r.id} value={r.id}>{r.label}</SelectItem>)}
             </SelectContent>
           </Select>
         </div>

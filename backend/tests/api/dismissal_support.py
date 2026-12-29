@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 from auth.models import UserRole
@@ -21,6 +22,15 @@ def lead(db: Any) -> dict[str, str]:
 
 def agent(db: Any) -> dict[str, str]:
     return issue(db, "acme", UserRole.SECURITY_LEAD, kind="mcp")
+
+
+def owns_last_token(db: Any, user_id: str) -> None:
+    """A token naming an owner works only while that owner exists and could issue it."""
+    token = db.api_tokens.docs[-1]
+    token["user_id"] = user_id
+    if not any(u["_id"] == user_id for u in db.users.docs):
+        row = {"_id": user_id, "tenant_id": token["tenant_id"], "role": "admin"}
+        db.users.docs.append({**row, "last_login_at": datetime.now(UTC)})
 
 
 def gate(client: Any, headers: dict[str, str], scan_id: str = "scan-1") -> dict[str, Any]:

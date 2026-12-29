@@ -19,7 +19,7 @@ up() {
     net
     case "$1" in
         mongo) docker run -d --rm --name fkx-bench-mongo --network "$NET" mongo:7 >/dev/null ;;
-        broker)  # runs ZAP for `run.sh --zap`; the only container here that gets the Docker socket
+        broker)  # runs ZAP and the browser for `run.sh --zap|--browser`; the only container here that gets the Docker socket
             docker image inspect fortknoxx-broker:dev >/dev/null 2>&1 \
                 || docker build -q -t fortknoxx-broker:dev ../../apps/scanner-broker
             docker run --rm -v fkx-bench-work:/w alpine:3.20 chown 1000:1000 /w
@@ -32,7 +32,8 @@ up() {
                 --group-add 1000 --group-add "$sock_gid" \
                 -e BROKER_TOKEN_HASHES="$(printf %s "$token" | shasum -a 256 | cut -d' ' -f1)" \
                 -e BROKER_SCAN_WORK_ROOT=/scan_work -e BROKER_SCAN_WORK_VOLUME=fkx-bench-work \
-                -e BROKER_ZAP_NETWORK="$NET" \
+                -e BROKER_ZAP_NETWORK="$NET" -e BROKER_BROWSER_NETWORK="$NET" \
+                -e BROKER_BROWSER_IMAGE="$(docker image inspect -f '{{.Id}}' fkx-browser-runner:dev 2>/dev/null || true)" \
                 -v /var/run/docker.sock:/var/run/docker.sock -v fkx-bench-work:/scan_work:ro \
                 fortknoxx-broker:dev >/dev/null ;;
         juice_shop) docker run -d --rm --name fkx-juice --network "$NET" bkimminich/juice-shop:v19.1.1 >/dev/null ;;

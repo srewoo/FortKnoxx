@@ -14,6 +14,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from api.schemas.cross_file import TraceStep
+
 
 class Repository(BaseModel):
     model_config = ConfigDict(extra="ignore")
@@ -74,6 +76,11 @@ class Vulnerability(BaseModel):
     evidence: str | None = None
     runtime_verified: bool | None = None
     evidence_level: str | None = None  # engines/triage/evidence_level.py
+    # Cross-file analysis (ADR-029): the path from the source to this line.
+    taint_trace: list[TraceStep] | None = None
+    trace_elided: int = 0  # steps left out of the middle of a long path
+    cross_file: bool | None = None
+    verifier_note: str | None = None  # the verifier disagreed; the finding is kept
     evidence_bundle: dict[str, Any] | None = None  # masked requests that prove it
     # Human triage lifecycle (SIE §9.2) — owned by services.finding_triage.
     triage_status: str | None = None
@@ -161,6 +168,8 @@ class Scan(BaseModel):
     commit_sha: str | None = None
     pull_request: dict[str, Any] | None = None
     profile: str | None = None
+    # CrossFileSummary (api/schemas/cross_file.py): what the cross-file analysis did and did not read.
+    cross_file: dict[str, Any] | None = None
     started_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     completed_at: datetime | None = None
     total_files: int = 0

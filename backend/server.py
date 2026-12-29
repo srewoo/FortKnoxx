@@ -21,6 +21,7 @@ from starlette.middleware.cors import CORSMiddleware  # noqa: E402
 from api.hardening import add_security_headers, docs_kwargs, install_hardening  # noqa: E402
 from api.lifespan import build_lifespan, create_mongo  # noqa: E402
 from api.router_registry import build_routers  # noqa: E402
+from api.sso_setup import install_sso  # noqa: E402
 from api.versioning import ApiV1AliasMiddleware  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
@@ -52,6 +53,7 @@ app.include_router(public_router)
 app.include_router(api_router)
 
 install_hardening(app)
+install_sso(app)  # does nothing unless FORTKNOXX_OIDC_ISSUER is set
 
 # /api/v1/* is an alias of /api/* (SIE section 7): one route table, two prefixes.
 app.add_middleware(ApiV1AliasMiddleware)
@@ -76,6 +78,6 @@ app.add_middleware(
     allow_credentials=True,
     allow_origins=_cors_origins(),
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-Request-ID", "Idempotency-Key"],
+    allow_headers=["Authorization", "Content-Type", "X-Request-ID", "Idempotency-Key", "X-CSRF-Token"],
 )
 add_security_headers(app)

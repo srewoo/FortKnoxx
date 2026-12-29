@@ -10,6 +10,7 @@ src = ["."]
 extend-exclude = [
     "venv",
     ".venv",
+    "tests/cross_file/apps",  # deliberately vulnerable code the engine is tested on
 ]
 
 [tool.ruff.lint]

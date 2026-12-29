@@ -59,6 +59,8 @@ class JavaFlow(MethodsMixin, ConstantsMixin, SinkMixin, StmtMixin, FieldMixin, E
         self.imports, self.static_imports = names.imports, names.static_imports
         self.wildcards, self.types, self.fixed_fields = names.wildcards, names.types, names.fixed_fields
         self._index(root)
+        if project is not None and path is not None:
+            project.open_context(path, self.file_context())
         self._index_constant_fields()
 
     # ----------------------------------------------------------- utilities

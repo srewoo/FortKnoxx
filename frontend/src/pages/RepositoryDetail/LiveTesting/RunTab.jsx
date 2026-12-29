@@ -36,7 +36,30 @@ function ProductionChoices({ mayAttack, mayWrite, setMayAttack, setMayWrite }) {
   );
 }
 
-export default function RunTab({ approval, busy, choices, isProduction, isReady, isRunning, matrix, onApprove, onStart, refusal, repoId, setApproval, started }) {
+/** Extra steps in a real browser. Shown only when the server has them switched on. */
+function BrowserChoices({ browser, isProduction, setUseBrowser, setUseScripts, useBrowser, useScripts }) {
+  if (!browser?.crawl) return null;
+  return (
+    <fieldset className="mb-6 max-w-2xl space-y-2" data-testid="browser-choices">
+      <legend className="text-sm font-medium">Use a browser as well (experimental)</legend>
+      <div className="flex items-center gap-3">
+        <Checkbox id="live-use-browser" checked={useBrowser} onCheckedChange={(value) => setUseBrowser(value === true)} data-testid="live-use-browser" />
+        <Label htmlFor="live-use-browser" className="font-normal">Open the pages in a browser to find what only their scripts ask for</Label>
+      </div>
+      {browser.script_proof && !isProduction && (
+        <div className="flex items-center gap-3">
+          <Checkbox id="live-use-scripts" checked={useBrowser && useScripts} disabled={!useBrowser} onCheckedChange={(value) => setUseScripts(value === true)} data-testid="live-use-scripts" />
+          <Label htmlFor="live-use-scripts" className="font-normal">Try to run a harmless script through the addresses it finds</Label>
+        </div>
+      )}
+      <p className="text-xs text-muted-foreground">
+        The browser sends nothing that writes{isProduction ? " and clicks nothing on a production application" : ""}. It adds up to ten minutes.
+      </p>
+    </fieldset>
+  );
+}
+
+export default function RunTab({ approval, browser, busy, choices, isProduction, isReady, isRunning, matrix, onApprove, onStart, refusal, repoId, setApproval, started }) {
   const { mayAttack, mayWrite } = choices;
   return (
     <div className="space-y-6">
@@ -47,6 +70,7 @@ export default function RunTab({ approval, busy, choices, isProduction, isReady,
             <ProductionChoices {...choices} />
           </div>
         )}
+        <BrowserChoices {...choices} browser={browser} isProduction={isProduction} />
         <div className="flex flex-wrap items-center gap-4">
           <Button onClick={onStart} disabled={busy || isRunning || !isReady || (isProduction && !approval)}>Test the application</Button>
           <p className="text-sm text-muted-foreground" role="status" data-testid="live-run-status">

@@ -15,6 +15,8 @@ by an on-call engineer who has never seen the code**.
 | [postgres-down](./postgres-down.md)      | Postgres unreachable, migrations failing               |
 | [model-fallback](./model-fallback.md)    | AI scanners silently return 0 findings                 |
 | [mcp-pat-rotation](./mcp-pat-rotation.md)| MCP server PAT issuance, rotation, leak response       |
+| [browser-login](./browser-login.md)      | Turning on browser sign-in and crawling, or a browser job fails |
+| [sso](./sso.md)                          | Turning on single sign-on, or nobody can sign in       |
 
 ## Format rules
 

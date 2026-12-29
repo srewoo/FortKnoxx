@@ -18,7 +18,7 @@ from pathlib import Path
 
 from benchmarks.harness import scanners as harness
 
-from engines import sast_config  # noqa: E402 - the harness puts backend on sys.path
+from engines import sast_config  # noqa: E402, I001 - the harness puts backend on sys.path
 from engines.triage.cwe_map import normalise_cwe  # noqa: E402
 from engines.triage.dataflow import detector  # noqa: E402
 from engines.triage.dataflow.project import iter_java_files  # noqa: E402
@@ -160,23 +160,39 @@ def _gosec(binary: str, root: Path, flaw_file: str, go_cache: Path) -> list[dict
     return findings
 
 
+def _cross_file(root: Path, flaw_file: str) -> list[dict]:
+    findings, problems, summary = harness.analyse_cross_file(root)
+    if problems:
+        raise EngineError(problems[0])
+    # The engine counts the files it passed over without naming them.
+    if summary.files_not_analysed:
+        raise EngineError(f"passed over {summary.files_not_analysed} file(s), {flaw_file} may be one")
+    return findings
+
+
 def run_engine(name: str, root: Path, flaw_file: str, *, go_cache: Path | None = None) -> Run:
-    binary = find_engine(name)
-    if not binary:
+    binary = None if name == "cross_file" else find_engine(name)
+    if not binary and name != "cross_file":
         return Run([], f"{name}: not installed")
     try:
-        if name == "gosec":
+        if name == "cross_file":
+            findings = _cross_file(root, flaw_file)
+        elif name == "gosec":
             findings = _gosec(binary, root, flaw_file, go_cache or root.parent / "gocache")
         else:
             findings = (_semgrep if name == "semgrep" else _bandit)(binary, root, flaw_file)
-    except (EngineError, OSError, subprocess.TimeoutExpired, KeyError, ValueError) as exc:
+    except (EngineError, OSError, RuntimeError, subprocess.TimeoutExpired, KeyError, ValueError) as exc:
         return Run([], f"{name}: {exc}"[:400])
     return Run([{**f, "file": _relative(str(f["file"]), root), "engine": name} for f in findings])
 
 
-def scan_tree(language: str, root: Path, flaw_file: str, go_cache: Path) -> dict[str, Run]:
+def scan_tree(
+    language: str, root: Path, flaw_file: str, go_cache: Path, *, cross_file: bool = False
+) -> dict[str, Run]:
     """``semgrep`` is the raw engine; ``fortknoxx`` is the harness's pipeline over the same results."""
-    runs = {name: run_engine(name, root, flaw_file, go_cache=go_cache) for name in PIPELINE[language]}
+    # The cross-file rules cover no Go.
+    names = PIPELINE[language] + (("cross_file",) if cross_file and language != "go" else ())
+    runs = {name: run_engine(name, root, flaw_file, go_cache=go_cache) for name in names}
     failure = next((r.failure for r in runs.values() if r.failure), None)
     if failure:
         return {"semgrep": runs["semgrep"], "fortknoxx": Run([], failure)}

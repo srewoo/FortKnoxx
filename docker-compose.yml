@@ -67,6 +67,24 @@ services:
       FORTKNOXX_TRIAGE_MAX_FINDINGS: ${FORTKNOXX_TRIAGE_MAX_FINDINGS:-150}
       FORTKNOXX_SEMGREP_REGISTRY: ${FORTKNOXX_SEMGREP_REGISTRY:-1}
       FORTKNOXX_PUBLIC_URL: ${FORTKNOXX_PUBLIC_URL:-}
+      # Single sign-on (docs/runbooks/sso.md). Empty: off, and tokens work as before.
+      FORTKNOXX_OIDC_ISSUER: ${FORTKNOXX_OIDC_ISSUER:-}
+      FORTKNOXX_OIDC_CLIENT_ID: ${FORTKNOXX_OIDC_CLIENT_ID:-}
+      FORTKNOXX_OIDC_CLIENT_SECRET: ${FORTKNOXX_OIDC_CLIENT_SECRET:-}
+      FORTKNOXX_OIDC_REDIRECT_URI: ${FORTKNOXX_OIDC_REDIRECT_URI:-}
+      FORTKNOXX_OIDC_SCOPES: ${FORTKNOXX_OIDC_SCOPES:-}
+      FORTKNOXX_OIDC_DISPLAY_NAME: ${FORTKNOXX_OIDC_DISPLAY_NAME:-}
+      FORTKNOXX_OIDC_ROLE_CLAIM: ${FORTKNOXX_OIDC_ROLE_CLAIM:-}
+      FORTKNOXX_OIDC_ROLE_MAP: ${FORTKNOXX_OIDC_ROLE_MAP:-}
+      FORTKNOXX_OIDC_BOOTSTRAP_ADMINS: ${FORTKNOXX_OIDC_BOOTSTRAP_ADMINS:-}
+      FORTKNOXX_OIDC_REQUIRE_MFA: ${FORTKNOXX_OIDC_REQUIRE_MFA:-}
+      FORTKNOXX_OIDC_MFA_AMR: ${FORTKNOXX_OIDC_MFA_AMR:-}
+      FORTKNOXX_OIDC_ACR_VALUES: ${FORTKNOXX_OIDC_ACR_VALUES:-}
+      FORTKNOXX_UI_TOKEN_LOGIN: ${FORTKNOXX_UI_TOKEN_LOGIN:-}
+      FORTKNOXX_ENV_TOKENS: ${FORTKNOXX_ENV_TOKENS:-}
+      FORTKNOXX_SESSION_IDLE_MINUTES: ${FORTKNOXX_SESSION_IDLE_MINUTES:-}
+      FORTKNOXX_SESSION_ABSOLUTE_HOURS: ${FORTKNOXX_SESSION_ABSOLUTE_HOURS:-}
+      FORTKNOXX_TOKEN_OWNER_STALE_DAYS: ${FORTKNOXX_TOKEN_OWNER_STALE_DAYS:-}
       # Scans run in scan-worker, so parsing untrusted code can't slow or crash the API.
       FORTKNOXX_SCAN_WORKERS: "0"
       JWT_SECRET_KEY: ${JWT_SECRET_KEY}
@@ -90,6 +108,13 @@ services:
       # Image scans (ADR-032): registries a reference may name, and the largest image read. Empty: built-in defaults.
       FORTKNOXX_IMAGE_REGISTRIES: ${FORTKNOXX_IMAGE_REGISTRIES:-}
       FORTKNOXX_IMAGE_MAX_SIZE: ${FORTKNOXX_IMAGE_MAX_SIZE:-}
+      # Report PDF (ADR-028): seconds and megabytes one render may use. Empty: 120 and 1024.
+      FORTKNOXX_REPORT_PDF_TIMEOUT_S: ${FORTKNOXX_REPORT_PDF_TIMEOUT_S:-}
+      FORTKNOXX_REPORT_PDF_MAX_MB: ${FORTKNOXX_REPORT_PDF_MAX_MB:-}
+      # Browser login (ADR-025): seconds one login may take, and identity providers a recipe may name.
+      FORTKNOXX_BROWSER_LOGIN_TIMEOUT_S: ${FORTKNOXX_BROWSER_LOGIN_TIMEOUT_S:-}
+      FORTKNOXX_BROWSER_CRAWL_MAX_SECONDS: ${FORTKNOXX_BROWSER_CRAWL_MAX_SECONDS:-}
+      FORTKNOXX_LOGIN_IDP_HOSTS: ${FORTKNOXX_LOGIN_IDP_HOSTS:-}
     # Read the generated admin token with:
     #   docker compose exec backend cat /var/lib/fortknoxx/.fortknoxx_admin_token
     user: "1000:1000"
@@ -116,8 +141,14 @@ services:
     environment:
       <<: *backend-environment
       FORTKNOXX_SCAN_WORKERS: ${FORTKNOXX_SCAN_WORKERS:-2}
+      # The worker parses untrusted code and signs nobody in.
+      FORTKNOXX_OIDC_CLIENT_SECRET: ""
       # Empty: worked out from the cores and memory of the machine.
       FORTKNOXX_SCANNER_CONCURRENCY: ${FORTKNOXX_SCANNER_CONCURRENCY:-}
+      # Cross-file analysis (ADR-029, off unless switched on): seconds for all its engine runs.
+      FORTKNOXX_CROSSFILE_TIMEOUT: ${FORTKNOXX_CROSSFILE_TIMEOUT:-}
+    # One worker's scans must not take the machine down; the engine alone may use 4 GB per scan.
+    mem_limit: ${FORTKNOXX_SCAN_WORKER_MEMORY:-12g}
     ports: []
     healthcheck:
       disable: true  # the image's check asks the API
@@ -138,6 +169,9 @@ services:
       # place to attach firewall rules. The network still routes out (external
       # targets must be reachable): confine it further for your engagement.
       BROKER_ZAP_NETWORK: fortknoxx_scan_targets
+      # Browser login (ADR-025). No image named: no browser. `make browser-image` prints the value.
+      BROKER_BROWSER_IMAGE: ${BROKER_BROWSER_IMAGE:-}
+      BROKER_BROWSER_NETWORK: fortknoxx_scan_targets
       BROKER_REQUIRE_CONFINED_NETWORK: "1"
     # Group 1000 reads job directories the backend (uid 1000) creates;
     # DOCKER_SOCKET_GID is the group owning /var/run/docker.sock on the host.

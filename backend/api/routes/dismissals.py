@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from api import deps
 from auth.api_auth import Principal, require_api_auth
+from auth.identity import actor_id
 from services.dismissal_apply import settle
 from services.dismissal_review import AwaitingReview, check_decision, review_mode
 from services.finding_shape import public_row
@@ -87,7 +88,7 @@ async def review_dismissal(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
     settled = await settle(
         db, git, background_tasks, record["id"],
-        approve=approve, actor=principal.token_id, reason=payload.reason,
+        approve=approve, actor=actor_id(principal), reason=payload.reason,
     )  # fmt: skip
     if not settled:
         raise HTTPException(status.HTTP_409_CONFLICT, "This request is no longer waiting for review")

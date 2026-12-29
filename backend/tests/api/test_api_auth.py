@@ -6,10 +6,14 @@ import pytest
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
+from api import deps
 from auth import api_auth
+from tests.api.memdb import MemDB
 
 TOKEN = "unit-test-token-0123456789abcdef"
 PUBLIC_PATHS = {"/api/", "/api/health", "/api/live", "/api/ready", "/api/auth/session"}
+# What the sign-in page needs before anyone is signed in.
+PUBLIC_PATHS |= {"/api/auth/config", "/api/auth/oidc/login", "/api/auth/oidc/callback"}
 # per-runner tokens and webhook secrets, tested separately
 PUBLIC_PREFIXES = ("/api/runners/", "/api/hooks/")
 
@@ -66,13 +70,18 @@ def test_should_accept_valid_bearer_token(client):
     assert TOKEN not in resp.text  # identity handle is a hash prefix, never the secret
 
 
-def test_should_issue_httponly_strict_cookie_and_accept_it(client):
+def test_should_issue_httponly_strict_cookie_and_accept_it(client, monkeypatch):
+    monkeypatch.setattr(deps.state, "db", MemDB(), raising=False)
     resp = client.post("/api/auth/session", json={"token": TOKEN})
     assert resp.status_code == 204
     cookie = resp.headers["set-cookie"].lower()
     assert "httponly" in cookie and "samesite=strict" in cookie
-    assert client.get("/api/auth/me").status_code == 200
-    client.delete("/api/auth/session")
+    assert TOKEN not in cookie  # an opaque session id, never the token itself
+    me = client.get("/api/auth/me")
+    assert me.status_code == 200
+    assert client.delete("/api/auth/session").status_code == 403  # no CSRF token
+    signed_out = client.delete("/api/auth/session", headers={"X-CSRF-Token": me.json()["csrf_token"]})
+    assert signed_out.status_code == 204
     client.cookies.clear()
     assert client.get("/api/auth/me").status_code == 401
 

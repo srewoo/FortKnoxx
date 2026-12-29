@@ -50,6 +50,9 @@ export default function ReportVersions({ rows, total, onPreview, onDownload, onS
                   <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => onDownload(row, "html")}>
                     <Download className="mr-1 h-4 w-4" />HTML
                   </Button>
+                  <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => onDownload(row, "pdf")}>
+                    <Download className="mr-1 h-4 w-4" />PDF
+                  </Button>
                   <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => onDownload(row, "json")}>
                     <Download className="mr-1 h-4 w-4" />JSON
                   </Button>

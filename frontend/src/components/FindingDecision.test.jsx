@@ -69,6 +69,14 @@ describe("FindingDecision", () => {
     expect(sent[1][1]).toEqual({ status: "open" });
   });
 
+  it("should not claim two people when the requester is only known by a token", async () => {
+    await open({ dismissal: { state: "pending", identity: "token" } });
+    expect(container.textContent).toContain("a second token, not a second person");
+    await act(async () => root.unmount());
+    await open({ dismissal: { state: "pending", identity: "person" } });
+    expect(container.textContent).not.toContain("second token");
+  });
+
   it("should show why saving failed", async () => {
     global.mockPatch = () => Promise.reject(new Error("offline"));
     await open();

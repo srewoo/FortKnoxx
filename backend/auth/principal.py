@@ -22,12 +22,14 @@ class Principal:
     """
 
     token_id: str
-    kind: str = "api_token"  # api_token | service | mcp | disabled
+    kind: str = "api_token"  # api_token | service | mcp | env_token | user | disabled
     tenant_id: str = DEFAULT_TENANT
     role: UserRole = UserRole.AUDITOR
     repo_ids: frozenset[str] = frozenset()
     scopes: frozenset[str] = frozenset()  # empty = no extra restriction beyond the role
     user_id: str | None = None
+    session_id: str | None = None  # set when the caller came with a session cookie
+    mfa: bool = False  # the provider performed it, and we were told to require it
 
     @property
     def restricted(self) -> bool:

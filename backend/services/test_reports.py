@@ -15,19 +15,21 @@ import zlib
 from datetime import UTC, datetime
 from typing import Any
 
+from reporting.test_report import pdf
 from reporting.test_report.build import build_document, kind_of
 from reporting.test_report.limitations import sign_blockers
 from reporting.test_report.model import ReportDocument, SignOff
 from reporting.test_report.render import content_sha256, render_html
 from services.scan_state import is_terminal
 from services.scan_verdict import findings_of
+from services.test_report_pdf import signed_fields
 
 COLLECTION = "test_reports"
 FEATURE = "test_report"
 MAX_FINDINGS = 20_000
 MAX_BYTES = 15 * 1024 * 1024
 _LIST_FIELDS = ("id", "scan_id", "version", "status", "title", "created_at", "signed_at", "reviewer_name",
-                "content_sha256", "triage_state")  # fmt: skip
+                "content_sha256", "triage_state", "pdf_sha256")  # fmt: skip
 
 
 class Refused(Exception):
@@ -107,7 +109,7 @@ def _listed(doc: dict[str, Any]) -> dict[str, Any]:
 
 async def listed(db: Any, repo_id: str, scan_id: str | None, *, limit: int, offset: int) -> dict[str, Any]:
     query: dict[str, Any] = {"repo_id": repo_id, **({"scan_id": scan_id} if scan_id else {})}
-    docs = await db[COLLECTION].find(query, {"_id": 0, "document": 0, "html_gz": 0}).to_list(5000)
+    docs = await db[COLLECTION].find(query, {"_id": 0, "document": 0, "html_gz": 0, "pdf": 0}).to_list(5000)
     docs.sort(key=lambda d: (str(d.get("created_at")), int(d.get("version") or 0)), reverse=True)
     page = docs[offset : offset + limit]
     states: dict[str, str | None] = {}
@@ -145,6 +147,8 @@ async def sign(
     db: Any, repo_id: str, report_id: str, fields: dict[str, Any], *, signer: str
 ) -> dict[str, Any]:
     draft = await read(db, repo_id, report_id)
+    if draft.get("status") != "draft":
+        raise Refused(409, f"Only a draft can be signed; this version is {draft.get('status')}.")
     document = ReportDocument.model_validate(draft["document"])
     scan = await db.scans.find_one({"id": draft["scan_id"], "repo_id": repo_id}, {"_id": 0}) or {}
     blockers = sign_blockers(document, scan, signer=signer, reviewed=fields.get("reviewed_finding_ids"),
@@ -169,10 +173,28 @@ async def sign(
         "html_sha256": hashlib.sha256(html).hexdigest(), "created_by": draft.get("created_by"),
         "created_at": signed_at, "signed_at": signed_at, "reviewer_name": signed.sign_off.reviewer_name,  # type: ignore[union-attr]
     }  # fmt: skip
+    try:
+        stored |= await signed_fields(html.decode(), len(json.dumps(stored)))
+    except pdf.PdfBusy as exc:
+        raise Refused(429, f"Not signed. {exc}") from exc
+    await _replace_draft(db, repo_id, draft, stored)
+    answered = ("id", "version", "status", "content_sha256", "html_sha256", "pdf_sha256", "pdf_unavailable")
+    return {key: stored[key] for key in answered}
+
+
+async def _replace_draft(db: Any, repo_id: str, draft: dict[str, Any], stored: dict[str, Any]) -> None:
+    """Making the PDF takes a while: the draft may have been withdrawn or signed meanwhile."""
+    changed = Refused(
+        409, "The report changed while it was being signed. Look at the versions and try again."
+    )
+    if await _next_version(db, draft["scan_id"]) != stored["version"]:
+        raise changed
+    claimed = await db[COLLECTION].update_one(
+        {"id": draft["id"], "repo_id": repo_id, "status": "draft"}, {"$set": {"status": "superseded"}}
+    )
+    if not claimed.modified_count:
+        raise changed
     await db[COLLECTION].insert_one(dict(stored))
-    await db[COLLECTION].update_one({"id": report_id, "repo_id": repo_id}, {"$set": {"status": "superseded"}})
-    return {"id": new_id, "version": version, "status": "signed", "content_sha256": stored["content_sha256"],
-            "html_sha256": stored["html_sha256"]}  # fmt: skip
 
 
 async def void(db: Any, repo_id: str, report_id: str, reason: str, *, person: str) -> dict[str, Any]:
@@ -181,6 +203,6 @@ async def void(db: Any, repo_id: str, report_id: str, reason: str, *, person: st
     await db[COLLECTION].update_one(
         {"id": report_id, "repo_id": repo_id},
         {"$set": {"status": "void", "void_reason": reason, "voided_by": person, "voided_at": _now(),
-                  "document": None, "html_gz": None}},
+                  "document": None, "html_gz": None, "pdf": None}},
     )  # fmt: skip
     return {"id": report_id, "status": "void"}

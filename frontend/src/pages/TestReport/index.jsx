@@ -23,6 +23,7 @@ export default function TestReport() {
   const [made, setMade] = useState(null);
   const [preview, setPreview] = useState(null);
   const [signing, setSigning] = useState(null);
+  const [signed, setSigned] = useState(null);
 
   const run = async (work) => {
     setBusy(true);
@@ -81,6 +82,13 @@ export default function TestReport() {
         </Alert>
       )}
 
+      {signed?.pdf_unavailable && (
+        <Alert role="status" data-testid="report-signed-without-pdf">
+          <AlertTitle>Version {signed.version} is signed, but no PDF was stored with it</AlertTitle>
+          <AlertDescription>{signed.pdf_unavailable} The signed HTML is unchanged.</AlertDescription>
+        </Alert>
+      )}
+
       <PageState resource={scan} what="The scan" notClean="No report can be shown without it.">
         {() => (
           <PageState
@@ -102,7 +110,8 @@ export default function TestReport() {
           repoId={repoId}
           report={signing}
           onCancel={() => setSigning(null)}
-          onSigned={() => {
+          onSigned={(result) => {
+            setSigned(result);
             setSigning(null);
             setMade(null);
             reports.reload();

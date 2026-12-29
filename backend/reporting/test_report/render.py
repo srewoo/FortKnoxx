@@ -55,6 +55,4 @@ def content_sha256(document: ReportDocument) -> str:
 
 
 def render_html(document: ReportDocument) -> str:
-    return _ENV.get_template("report.html.j2").render(
-        d=document, csp=CSP, sha256=content_sha256(document), css=(_TEMPLATES / "report.css").read_text()
-    )
+    return _ENV.get_template("report.html.j2").render(d=document, csp=CSP, sha256=content_sha256(document))

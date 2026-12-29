@@ -27,6 +27,11 @@ function Waiting({ dismissal, finding, onDecided, onWithdraw, reviewActions, sav
         Waiting for a second person. Still counts in the release gate.
       </p>
       {dismissal.reason && <p className="text-muted-foreground">Reason given: {dismissal.reason}</p>}
+      {dismissal.identity === "token" && (
+        <p className="text-muted-foreground">
+          Requests here are told apart by API token only: approval shows a second token, not a second person.
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
         <Button type="button" variant="outline" size="sm" disabled={saving} onClick={onWithdraw}>Withdraw</Button>
       </div>

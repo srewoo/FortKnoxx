@@ -37,6 +37,9 @@ class LiveContext:
     enable_jwt_tampering: bool = False
     enable_write_access: bool = False
     enable_access_suite: bool = False
+    enable_browser_crawl: bool = False  # ADR-025
+    enable_client_xss: bool = False  # ADR-025
+    client_routes: list[Any] = field(default_factory=list)  # pages with parameters, from the crawl
     injection_classes: Sequence[str] | None = None  # ADR-026: which injection proofs were asked for
     repo_path: str | None = None
     zap_scanner: Any = None

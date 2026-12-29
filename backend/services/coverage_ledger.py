@@ -31,7 +31,7 @@ def _run_notes(run: dict[str, Any]) -> dict[str, Any]:
     return notes
 
 # What a stage did not check, and what it left on the target.
-_STAGE_DETAIL = ("inconclusive", "not_run", "tests_errored", "left_out", "test_data_left_at")
+_STAGE_DETAIL = ("inconclusive", "not_run", "tests_errored", "left_out", "test_data_left_at", "crawl", "client_xss")
 
 
 def build_coverage_ledger(

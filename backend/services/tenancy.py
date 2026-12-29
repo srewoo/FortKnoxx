@@ -36,7 +36,7 @@ def check_token_request(*, role: UserRole, kind: str, repo_ids: list[str]) -> No
 
 def build_token(
     *, tenant_id: str, name: str, role: UserRole, kind: str, repo_ids: list[str], scopes: list[str],
-    ttl_days: int, created_by: str, now: datetime | None = None,
+    ttl_days: int, created_by: str, now: datetime | None = None, user_id: str | None = None,
 ) -> tuple[str, dict[str, Any]]:  # fmt: skip
     """Return ``(secret, document)``; only the hash is ever stored."""
     check_token_request(role=role, kind=kind, repo_ids=repo_ids)
@@ -56,6 +56,7 @@ def build_token(
         "created_by": created_by,
         "expires_at": (now + timedelta(days=ttl_days)).isoformat(),
         "revoked_at": None,
+        "user_id": user_id,  # the owner; None: a service token
     }
 
 
@@ -70,6 +71,8 @@ async def ensure_indexes(db: Any) -> None:
     for name in ("vulnerabilities", "pull_request_findings"):  # requests waiting for review
         await db[name].create_index([("tenant_id", 1), ("dismissal.state", 1)])
     await db.settings.create_index([("tenant_id", 1), ("category", 1), ("key", 1)])
+    await db.fix_proposals.create_index([("tenant_id", 1), ("finding_id", 1), ("patch_hash", 1)])
+    await db.fix_pull_requests.create_index([("tenant_id", 1), ("record_id", 1)], unique=True)
     await db.hidden_findings.create_index([("tenant_id", 1), ("scan_id", 1), ("stage", 1), ("seq", 1)])
 
 

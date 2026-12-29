@@ -26,7 +26,9 @@ export const formatScannerName = (scanner) => {
     "auth_scanner": "Auth Scanner (AI)",
     "npm_audit": "NPM Audit",
     "pip_audit": "Pip Audit",
-    "cargo_audit": "Cargo Audit"
+    "cargo_audit": "Cargo Audit",
+    "BrowserCrawl": "Browser crawl",
+    "ClientXss": "Script proof in the browser"
   };
 
   return formattedNames[scanner] || scanner.split('_').map(word =>

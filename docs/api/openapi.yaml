@@ -115,6 +115,60 @@ paths:
       responses:
         '204':
           description: Successful Response
+  /api/auth/config:
+    get:
+      tags:
+      - auth
+      summary: Auth Config
+      operationId: auth_config_api_auth_config_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Auth Config Api Auth Config Get
+  /api/auth/oidc/login:
+    get:
+      tags:
+      - auth
+      summary: Oidc Login
+      operationId: oidc_login_api_auth_oidc_login_get
+      parameters:
+      - name: next
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/auth/oidc/callback:
+    get:
+      tags:
+      - auth
+      summary: Oidc Callback
+      operationId: oidc_callback_api_auth_oidc_callback_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
   /api/hooks/git/{hook_id}:
     post:
       tags:
@@ -1367,6 +1421,14 @@ paths:
         schema:
           type: string
           title: Identity Id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              anyOf:
+              - $ref: '#/components/schemas/IdentityTest'
+              - type: 'null'
+              title: Payload
       responses:
         '200':
           description: Successful Response
@@ -2963,6 +3025,130 @@ paths:
           content:
             application/json:
               schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/repositories/{repo_id}/fix-pull-requests:
+    get:
+      tags:
+      - fix pull requests
+      summary: Read Switch
+      operationId: read_switch_api_repositories__repo_id__fix_pull_requests_get
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties:
+                  type: boolean
+                title: Response Read Switch Api Repositories  Repo Id  Fix Pull Requests Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    put:
+      tags:
+      - fix pull requests
+      summary: Set Switch
+      operationId: set_switch_api_repositories__repo_id__fix_pull_requests_put
+      parameters:
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Repo Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SwitchRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties:
+                  type: boolean
+                title: Response Set Switch Api Repositories  Repo Id  Fix Pull Requests Put
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/findings/{finding_id}/pull-request:
+    get:
+      tags:
+      - fix pull requests
+      summary: Read Pull Request
+      operationId: read_pull_request_api_findings__finding_id__pull_request_get
+      parameters:
+      - name: finding_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Finding Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Read Pull Request Api Findings  Finding Id  Pull Request Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    post:
+      tags:
+      - fix pull requests
+      summary: Open Pull Request
+      operationId: open_pull_request_api_findings__finding_id__pull_request_post
+      parameters:
+      - name: finding_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Finding Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OpenRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Open Pull Request Api Findings  Finding Id  Pull Request Post
         '422':
           description: Validation Error
           content:
@@ -4598,6 +4784,256 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/users:
+    get:
+      tags:
+      - users
+      summary: List Users
+      operationId: list_users_api_users_get
+      parameters:
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 64
+          - type: 'null'
+          title: Cursor
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response List Users Api Users Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/users/{user_id}:
+    patch:
+      tags:
+      - users
+      summary: Update User
+      operationId: update_user_api_users__user_id__patch
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: User Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserUpdate'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Update User Api Users  User Id  Patch
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      tags:
+      - users
+      summary: Delete User
+      description: Disable and erase name and address. The id stays, so the audit trail still adds up.
+      operationId: delete_user_api_users__user_id__delete
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: User Id
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/me/tokens:
+    get:
+      tags:
+      - tokens
+      summary: List My Tokens
+      operationId: list_my_tokens_api_me_tokens_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response List My Tokens Api Me Tokens Get
+    post:
+      tags:
+      - tokens
+      summary: Create My Token
+      operationId: create_my_token_api_me_tokens_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MyTokenRequest'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Create My Token Api Me Tokens Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/me/tokens/{token_id}/revoke:
+    post:
+      tags:
+      - tokens
+      summary: Revoke My Token
+      operationId: revoke_my_token_api_me_tokens__token_id__revoke_post
+      parameters:
+      - name: token_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Token Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Revoke My Token Api Me Tokens  Token Id  Revoke Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/audit:
+    get:
+      tags:
+      - audit
+      summary: Read Audit
+      operationId: read_audit_api_audit_get
+      parameters:
+      - name: action
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 100
+          - type: 'null'
+          title: Action
+      - name: actor_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 100
+          - type: 'null'
+          title: Actor Id
+      - name: target_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 200
+          - type: 'null'
+          title: Target Id
+      - name: since
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Since
+      - name: until
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Until
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 300
+          - type: 'null'
+          title: Cursor
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Read Audit Api Audit Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
 components:
   schemas:
     AIFixRequest:
@@ -5557,6 +5993,14 @@ components:
           type: boolean
           title: Enable Access Suite
           default: false
+        enable_browser_crawl:
+          type: boolean
+          title: Enable Browser Crawl
+          default: false
+        enable_client_xss:
+          type: boolean
+          title: Enable Client Xss
+          default: false
         enable_injection_proofs:
           type: boolean
           title: Enable Injection Proofs
@@ -5656,6 +6100,17 @@ components:
       - name
       - recipe
       title: IdentityCreate
+    IdentityTest:
+      properties:
+        authorization_id:
+          anyOf:
+          - type: string
+            maxLength: 128
+          - type: 'null'
+          title: Authorization Id
+      additionalProperties: false
+      type: object
+      title: IdentityTest
     IdentityUpdate:
       properties:
         role:
@@ -5855,6 +6310,57 @@ components:
       required:
       - project_key
       title: JiraRule
+    MyTokenRequest:
+      properties:
+        name:
+          type: string
+          maxLength: 100
+          minLength: 1
+          title: Name
+        role:
+          $ref: '#/components/schemas/UserRole'
+        kind:
+          type: string
+          enum:
+          - api_token
+          - mcp
+          title: Kind
+          default: api_token
+        repo_ids:
+          items:
+            type: string
+          type: array
+          maxItems: 500
+          title: Repo Ids
+        scopes:
+          items:
+            type: string
+          type: array
+          maxItems: 10
+          title: Scopes
+        ttl_days:
+          type: integer
+          maximum: 90.0
+          minimum: 1.0
+          title: Ttl Days
+          default: 30
+      additionalProperties: false
+      type: object
+      required:
+      - name
+      - role
+      title: MyTokenRequest
+    OpenRequest:
+      properties:
+        patch_hash:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+          title: Patch Hash
+      additionalProperties: false
+      type: object
+      required:
+      - patch_hash
+      title: OpenRequest
     PentestScanRequest:
       properties:
         target_url:
@@ -6465,6 +6971,12 @@ components:
           - type: string
           - type: 'null'
           title: Profile
+        cross_file:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Cross File
         started_at:
           type: string
           format: date-time
@@ -6606,6 +7118,12 @@ components:
       title: ScanTickets
     ScannerSettings:
       properties:
+        enable_cross_file:
+          type: boolean
+          title: Enable Cross File
+          description: 'Cross-file analysis (experimental): follows request data between files in Java, Python and JavaScript/TypeScript.
+            Deep scans only; can add up to 15 minutes to a scan.'
+          default: false
         enable_semgrep:
           type: boolean
           title: Enable Semgrep
@@ -6709,7 +7227,7 @@ components:
         enable_nuclei:
           type: boolean
           title: Enable Nuclei
-          description: Nuclei on files (made for running apps; finds little here)
+          description: 'Nuclei''s file templates: private keys, credentials, risky code'
           default: false
         enable_codeql:
           type: boolean
@@ -7078,6 +7596,16 @@ components:
       - reason
       - count
       title: SkippedCount
+    SwitchRequest:
+      properties:
+        enabled:
+          type: boolean
+          title: Enabled
+      additionalProperties: false
+      type: object
+      required:
+      - enabled
+      title: SwitchRequest
     TenantCreateRequest:
       properties:
         id:
@@ -7273,6 +7801,36 @@ components:
       - name
       - role
       title: TokenCreateRequest
+    TraceStep:
+      properties:
+        kind:
+          type: string
+          enum:
+          - source
+          - source_in_call
+          - through
+          - through_call
+          - parameter
+          - return
+          - sink_in_call
+          - sink
+          title: Kind
+        file_path:
+          type: string
+          title: File Path
+        line:
+          type: integer
+          title: Line
+        code:
+          type: string
+          title: Code
+      type: object
+      required:
+      - kind
+      - file_path
+      - line
+      - code
+      title: TraceStep
     TriageStatus:
       type: string
       enum:
@@ -7392,6 +7950,11 @@ components:
         snyk_token: '...'
     UpdateScannerSettingsRequest:
       properties:
+        enable_cross_file:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Enable Cross File
         enable_semgrep:
           anyOf:
           - type: boolean
@@ -7680,6 +8243,28 @@ components:
       - developer
       - auditor
       title: UserRole
+    UserUpdate:
+      properties:
+        role:
+          anyOf:
+          - $ref: '#/components/schemas/UserRole'
+          - type: 'null'
+        repo_ids:
+          anyOf:
+          - items:
+              type: string
+            type: array
+            maxItems: 500
+          - type: 'null'
+          title: Repo Ids
+        disabled:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Disabled
+      additionalProperties: false
+      type: object
+      title: UserUpdate
     ValidationError:
       properties:
         loc:
@@ -7846,6 +8431,27 @@ components:
           - type: string
           - type: 'null'
           title: Evidence Level
+        taint_trace:
+          anyOf:
+          - items:
+              $ref: '#/components/schemas/TraceStep'
+            type: array
+          - type: 'null'
+          title: Taint Trace
+        trace_elided:
+          type: integer
+          title: Trace Elided
+          default: 0
+        cross_file:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Cross File
+        verifier_note:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Verifier Note
         evidence_bundle:
           anyOf:
           - additionalProperties: true

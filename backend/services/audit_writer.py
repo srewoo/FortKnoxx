@@ -4,16 +4,11 @@ WHY this is the first real Postgres write path: ADR-008 makes audit_log
 Postgres-native (RLS + ACID + per-tenant time-range queries). Routes
 should call ``record_audit(...)`` after any state-changing action.
 
-Operating modes:
-
-- **Postgres-disabled** (POSTGRES_DSN unset, the default): the event is
-  appended to the Mongo ``audit_log`` collection (ADR-015). Before
-  2026-12-22 this mode dropped every event, so default deployments kept
-  no audit trail at all.
-- **Postgres-enabled but transient failure**: we log the error and
-  swallow it. An audit write must never fail a user-visible request.
-  Production Phase 6 replaces this best-effort path with the Kafka
-  outbox (CLAUDE.md §7) so durability is guaranteed.
+Every event goes to the Mongo ``audit_log`` collection (ADR-015), which is
+what ``GET /api/audit`` reads; with POSTGRES_DSN set it is written to
+Postgres as well (ADR-030). Both writes are best effort: an audit write must
+never fail a user-visible request, so the trail can have gaps while a
+database is failing. It is not proof that nothing happened.
 
 The function never raises; it returns ``True`` if a row was written,
 ``False`` otherwise. Tests assert on the row contents via the session
@@ -42,28 +37,46 @@ def _postgres_enabled() -> bool:
     return bool(os.environ.get("POSTGRES_DSN"))
 
 
+def _uuid_or(value: uuid.UUID | str | None, fallback: uuid.UUID) -> uuid.UUID:
+    return value if isinstance(value, uuid.UUID) else fallback
+
+
 async def record_audit(
     *,
     action: str,
     target_type: str,
     target_id: str,
     diff: Mapping[str, Any] | None = None,
-    actor_id: uuid.UUID | None = None,
-    tenant_id: uuid.UUID | None = None,
+    actor_id: uuid.UUID | str | None = None,
+    tenant_id: uuid.UUID | str | None = None,
     trace_id: str | None = None,
     session_factory: Any | None = None,
+    actor_kind: str | None = None,
+    ip: str | None = None,
 ) -> bool:
-    """Best-effort audit-log write.
+    """Best-effort audit-log write; True if at least one store took it.
 
-    ``session_factory`` overrides the default ``db_client.get_session``
-    context manager — used by tests to inject an in-memory session.
+    ``session_factory`` replaces the Postgres session, and then only Postgres is
+    written: tests use it to inject an in-memory session.
     """
-    if not _postgres_enabled() and session_factory is None:
-        return await _record_mongo(
-            action=action, target_type=target_type, target_id=str(target_id), diff=dict(diff or {}),
-            actor_id=actor_id, tenant_id=tenant_id, trace_id=trace_id,
+    event: dict[str, Any] = {
+        "action": action, "target_type": target_type, "target_id": str(target_id),
+        "diff": dict(diff or {}), "trace_id": trace_id,
+    }  # fmt: skip
+    stored = False
+    if session_factory is None:
+        stored = await _record_mongo(
+            actor_id=actor_id, tenant_id=tenant_id, actor_kind=actor_kind, ip=ip, **event
         )
+    if session_factory is not None or _postgres_enabled():
+        event.update(
+            actor_id=_uuid_or(actor_id, _SYSTEM_ACTOR_ID), tenant_id=_uuid_or(tenant_id, _SYSTEM_TENANT_ID)
+        )
+        stored = await _record_postgres(event, session_factory) or stored
+    return stored
 
+
+async def _record_postgres(event: dict[str, Any], session_factory: Any | None) -> bool:
     try:
         from db_client.models import AuditLog
     except Exception as exc:  # noqa: BLE001
@@ -71,48 +84,53 @@ async def record_audit(
         return False
 
     if session_factory is None:
-        from db_client import get_session as _default_factory
-        session_factory = _default_factory
-
-    row = AuditLog(
-        tenant_id=tenant_id or _SYSTEM_TENANT_ID,
-        actor_id=actor_id or _SYSTEM_ACTOR_ID,
-        action=action,
-        target_type=target_type,
-        target_id=str(target_id),
-        diff=dict(diff or {}),
-        trace_id=trace_id,
-    )
+        from db_client import get_session as session_factory
 
     try:
         async with session_factory() as session:
-            session.add(row)
+            session.add(AuditLog(**event))
         return True
     except Exception as exc:  # noqa: BLE001 — must not fail the request.
         logger.error(
             "audit write failed: action=%s target=%s/%s err=%s",
-            action, target_type, target_id, exc,
+            event["action"],
+            event["target_type"],
+            event["target_id"],
+            exc,
         )
         return False
 
 
 async def _record_mongo(
-    *, actor_id: uuid.UUID | None, tenant_id: uuid.UUID | None, target_id: str, **fields: Any
+    *,
+    actor_id: uuid.UUID | str | None,
+    tenant_id: uuid.UUID | str | None,
+    actor_kind: str | None,
+    ip: str | None,
+    target_id: str,
+    **fields: Any,
 ) -> bool:
     """Append one event to Mongo ``audit_log``. Nothing updates or deletes these documents."""
     from datetime import datetime
 
     from api import deps
+    from auth import identity
     from auth.principal import current_principal, current_tenant
 
     principal = current_principal()
-    actor = str(actor_id) if actor_id else principal.token_id if principal else "system"
+    actor = str(actor_id) if actor_id else identity.actor_id(principal) if principal else "system"
     if deps.state.db is None:
         logger.warning("audit skipped (no database bound): action=%s", fields.get("action"))
         return False
     doc = {
-        "_id": str(uuid.uuid4()), "ts": datetime.now(UTC), "tenant_id": str(tenant_id) if tenant_id else current_tenant(),
-        "actor_id": actor, "target_id": target_id, **fields,
+        "_id": str(uuid.uuid4()),
+        "ts": datetime.now(UTC),
+        "tenant_id": str(tenant_id) if tenant_id else current_tenant(),
+        "actor_id": actor,
+        "actor_kind": actor_kind or (principal.kind if principal else "system"),
+        "ip": ip,
+        "target_id": target_id,
+        **fields,
     }
     try:
         await deps.state.db.audit_log.insert_one(doc)

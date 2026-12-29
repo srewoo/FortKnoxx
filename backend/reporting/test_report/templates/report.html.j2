@@ -5,9 +5,13 @@
 <meta http-equiv="Content-Security-Policy" content="{{ csp }}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{ d.header.title }}: {{ d.header.repo_name }}</title>
-<style>{{ css }}</style>
+{# Included, not passed as a value: escaping would turn the quotes of CSS strings into entities. #}
+<style>{% include "report.css" %}</style>
 </head>
 <body>
+{# Repeated at the foot of every printed page; not shown on screen. #}
+<p class="page-mark"><span class="mark">{{ d.header.classification }}. Version {{ d.header.version }}, {{ d.header.status }}. {{ d.header.notice }}</span>
+<span class="hash">SHA-256 {{ sha256 }}</span></p>
 <main>
 <p class="muted">{{ d.header.classification }} · version {{ d.header.version }} · {{ d.header.status }}</p>
 <h1>{{ d.header.title }}</h1>
@@ -25,6 +29,7 @@
 
 <h2>Summary</h2>
 <table>
+<colgroup><col class="w30"><col class="w70"></colgroup>
 <tr><th>Scan status</th><td>{{ d.summary.scan_status }}</td></tr>
 <tr><th>Findings in this report</th><td>{{ d.summary.findings_total }}</td></tr>
 {% for name, count in d.summary.by_class|dictsort %}
@@ -43,6 +48,7 @@
 <p class="banner">Engagement not recorded. This report cannot say who asked for the test or on what authority.</p>
 {% endif %}
 <table>
+<colgroup><col class="w24"><col class="w76"></colgroup>
 <tr><th>Requested by</th><td><pre>{{ d.engagement.requested_by|pretty if d.engagement.requested_by else "not recorded" }}</pre></td></tr>
 <tr><th>Requested at</th><td>{{ d.engagement.requested_at }}</td></tr>
 <tr><th>Target</th><td><pre>{{ d.engagement.target|pretty if d.engagement.target else "not recorded" }}</pre></td></tr>
@@ -67,7 +73,8 @@
 {% endif %}
 {% if d.method.checks %}
 <table>
-<tr><th>Check</th><th>How it ended</th><th>Detail</th><th class="num">Reported</th></tr>
+<colgroup><col class="w22"><col class="w18"><col class="w48"><col class="w12"></colgroup>
+<thead><tr><th>Check</th><th>How it ended</th><th>Detail</th><th class="num">Reported</th></tr></thead>
 {% for c in d.method.checks %}
 <tr><td>{{ c.name }}</td><td>{{ c.status }}</td><td>{{ c.detail if c.detail else "" }}</td><td class="num">{{ c.findings }}</td></tr>
 {% endfor %}
@@ -80,7 +87,8 @@
 <p class="muted">No row means "secure". "Tested, nothing found" covers only the test cases counted beside it.</p>
 {% if d.coverage %}
 <table>
-<tr><th>Area</th><th>Result</th><th>Extent</th><th>Why</th><th>Findings</th></tr>
+<colgroup><col class="w18"><col class="w24"><col class="w14"><col class="w24"><col class="w20"></colgroup>
+<thead><tr><th>Area</th><th>Result</th><th>Extent</th><th>Why</th><th>Findings</th></tr></thead>
 {% for a in d.coverage %}
 <tr><td>{{ a.title }}</td><td class="s-{{ a.status }}">{{ a.status_text }}</td><td>{{ a.extent if a.extent else "" }}</td>
 <td>{{ a.reason if a.reason else "" }}</td><td>{{ a.finding_refs|join(", ") }}</td></tr>
@@ -104,7 +112,8 @@
 {% if d.dismissed %}
 <p>{{ d.dismissed|length }} of {{ d.dismissed_total }} shown.</p>
 <table>
-<tr><th>Finding</th><th>Severity</th><th>Where</th><th>Status</th><th>Reason</th><th>By</th></tr>
+<colgroup><col class="w18"><col class="w12"><col class="w28"><col class="w16"><col class="w14"><col class="w12"></colgroup>
+<thead><tr><th>Finding</th><th>Severity</th><th>Where</th><th>Status</th><th>Reason</th><th>By</th></tr></thead>
 {% for x in d.dismissed %}
 <tr><td>{{ x.title }}</td><td>{{ x.severity }}</td><td>{{ x.location }}</td><td>{{ x.status }}</td><td>{{ x.reason }}</td><td>{{ x.by }}</td></tr>
 {% endfor %}
@@ -120,7 +129,8 @@
 <p>The run recorded nothing left behind. Tools whose requests FortKnoxx does not see are not covered by this.</p>
 {% else %}
 <table>
-<tr><th>What</th><th>Where</th><th>State</th></tr>
+<colgroup><col class="w24"><col class="w64"><col class="w12"></colgroup>
+<thead><tr><th>What</th><th>Where</th><th>State</th></tr></thead>
 {% for r in d.residue %}<tr><td>{{ r.what }}</td><td>{{ r.where }}</td><td>{{ r.state }}</td></tr>{% endfor %}
 </table>
 <p>Remove these by hand and check that they are gone.</p>
@@ -131,7 +141,8 @@
 
 <h2>Review and sign-off</h2>
 {% if d.sign_off %}
-<table>
+<table class="whole">
+<colgroup><col class="w24"><col class="w76"></colgroup>
 <tr><th>Reviewer</th><td>{{ d.sign_off.reviewer_name }}, {{ d.sign_off.title }}, {{ d.sign_off.organisation }}</td></tr>
 <tr><th>Qualifications</th><td>{{ d.sign_off.qualifications }}</td></tr>
 <tr><th>Independence</th><td>{{ d.sign_off.independence_statement }}</td></tr>

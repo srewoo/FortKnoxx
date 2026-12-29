@@ -1,0 +1,22 @@
+{
+ "version": "2.2.0",
+ "results": [],
+ "errors": [
+  {
+   "code": 2,
+   "level": "warn",
+   "type": "SemgrepWarning",
+   "message": "SemgrepWarning:\n 1 TypeScript target under /repo absent from the interfile graph: src/data/repo.ts; their interfile taint rules did not run on them"
+  }
+ ],
+ "paths": {
+  "scanned": [
+   "src/data/repo.ts",
+   "src/routes/users.ts"
+  ]
+ },
+ "interfile_languages_used": [
+  "TypeScript"
+ ],
+ "skipped_rules": []
+}

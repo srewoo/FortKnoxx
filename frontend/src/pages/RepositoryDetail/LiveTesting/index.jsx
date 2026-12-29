@@ -34,6 +34,8 @@ export default function LiveTestingTab({ onLoaded, repoId, scans = [] }) {
   const [approval, setApproval] = useState("");
   const [mayWrite, setMayWrite] = useState(false);
   const [mayAttack, setMayAttack] = useState(false);
+  const [useBrowser, setUseBrowser] = useState(false);
+  const [useScripts, setUseScripts] = useState(false);
   const [refusal, setRefusal] = useState("");
   const [section, setSection] = useState("target");
   const base = `${API}/repositories/${repoId}`;
@@ -97,7 +99,7 @@ export default function LiveTestingTab({ onLoaded, repoId, scans = [] }) {
     setBusy(true);
     setRefusal("");
     try {
-      const body = runRequest({ approvalId: approval, isProduction, mayAttack, mayWrite });
+      const body = runRequest({ approvalId: approval, isProduction, mayAttack, mayWrite, useBrowser, useScripts });
       const { data: answer } = await axios.post(`${API}/scans/${repoId}/dast`, body);
       setStarted(answer);
     } catch (error) {
@@ -118,7 +120,7 @@ export default function LiveTestingTab({ onLoaded, repoId, scans = [] }) {
       {problem && <p role="alert" className="text-sm text-destructive">Could not load this page: {problem}</p>}
       {data && (
         <Tabs value={section} onValueChange={setSection} data-testid="live-sections">
-          <TabsList>
+          <TabsList className="h-auto flex-wrap justify-start">
             <TabsTrigger value="target" data-testid="live-section-target">Target</TabsTrigger>
             {usersShown && <TabsTrigger value="users" data-testid="live-section-users">Test users</TabsTrigger>}
             <TabsTrigger value="expected" data-testid="live-section-expected">Expected access</TabsTrigger>
@@ -139,7 +141,7 @@ export default function LiveTestingTab({ onLoaded, repoId, scans = [] }) {
           {usersShown && (
             <TabsContent value="users">
               <Section title="Test users">
-                <TestUsers onChanged={load} targetUrl={data.target.target_url} url={`${base}/identities`} users={data.users} />
+                <TestUsers approvalId={isProduction ? approval : ""} browser={data.target.browser} onChanged={load} targetUrl={data.target.target_url} url={`${base}/identities`} users={data.users} />
               </Section>
             </TabsContent>
           )}
@@ -157,8 +159,9 @@ export default function LiveTestingTab({ onLoaded, repoId, scans = [] }) {
             <Section title="Who can reach what">
               <RunTab
                 approval={approval}
+                browser={data.target.browser}
                 busy={busy}
-                choices={{ mayAttack, mayWrite, setMayAttack, setMayWrite }}
+                choices={{ mayAttack, mayWrite, setMayAttack, setMayWrite, setUseBrowser, setUseScripts, useBrowser, useScripts }}
                 refusal={refusal}
                 repoId={repoId}
                 isProduction={isProduction}

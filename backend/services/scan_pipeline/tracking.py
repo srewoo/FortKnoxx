@@ -32,6 +32,7 @@ class ScanContext:
     custom_llm: Any = None  # EndpointConfig when a custom LLM API is saved
     categories: tuple[str, ...] = ()
     cyclonedx: bytes | None = None  # filled in by Syft
+    cross_file: dict | None = None  # what the cross-file analysis covered
     # Pull request scans only: was the comment muting a finding added by it, and
     # which file names it chose (those prove nothing about being test code).
     comment_added: Callable[[dict], bool] | None = None

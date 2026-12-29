@@ -9,6 +9,24 @@ from dataclasses import dataclass, field
 
 from engines.api_testing.login_signals import Signature
 
+# Header names that carry a login.
+AUTH_HEADERS = frozenset(
+    {
+        "authorization",
+        "cookie",
+        "proxy-authorization",
+        "x-api-key",
+        "api-key",
+        "x-auth-token",
+        "x-access-token",
+        "x-csrf-token",
+        "x-xsrf-token",
+        "x-csrftoken",
+        "csrf-token",
+        "x-session-token",
+    }
+)
+
 
 class LoginFailed(RuntimeError):
     """The recipe did not yield usable auth material. Message never contains secrets."""
@@ -29,6 +47,9 @@ class AuthMaterial:
     landing: str | None = None  # where the login sent the browser
     answer: Signature | None = field(default=None, compare=False)
     anonymous_cookies: dict[str, str] = field(default_factory=dict)  # held before signing in
+    anonymous_headers: dict[str, str] = field(
+        default_factory=dict
+    )  # sent before signing in, e.g. a public key
 
     def is_expired(self, now: float | None = None, skew_s: float = 30.0) -> bool:
         return self.expires_at is not None and (now or time.time()) >= self.expires_at - skew_s

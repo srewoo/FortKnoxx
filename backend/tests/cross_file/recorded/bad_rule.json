@@ -1,0 +1,17 @@
+{
+ "version": "2.2.0",
+ "results": [],
+ "errors": [
+  {
+   "code": 2,
+   "level": "error",
+   "type": "SemgrepError",
+   "message": "Error: Found unknown JSON field no_such_option while expecting type defined at: File \"./Rule_options.atd\", line 36, characters 9-8348"
+  }
+ ],
+ "paths": {
+  "scanned": []
+ },
+ "interfile_languages_used": [],
+ "skipped_rules": []
+}

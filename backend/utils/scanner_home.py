@@ -37,6 +37,8 @@ TOOL_SETTINGS: dict[str, tuple[str, ...]] = {
 }
 # Tools with no variable for it: a link inside the private HOME.
 HOME_LINKS: dict[str, str] = {"kubescape": ".kubescape", "codeql": ".codeql"}
+# Tools that stop with an error when their settings folder is not there.
+NEEDS_CONFIG_DIR = frozenset({"opengrep"})
 # Where toolchain shims find the programs they stand for. Read only.
 TOOLCHAINS = {"RUSTUP_HOME": ".rustup", "PYENV_ROOT": ".pyenv"}
 # An empty HOME has no memory of the last update check, so tools would ask on every
@@ -114,6 +116,8 @@ def _user_base(executable: str) -> str | None:
 def private_home(root: Path, tool: str) -> Path:
     home = root / tool
     home.mkdir(parents=True, exist_ok=True)
+    if tool in NEEDS_CONFIG_DIR:
+        (home / ".config").mkdir(exist_ok=True)
     if tool in HOME_LINKS and not (home / HOME_LINKS[tool]).exists():
         folder = HOME_LINKS[tool]
         # CodeQL keeps downloaded query packs there, Kubescape its frameworks and its account login.

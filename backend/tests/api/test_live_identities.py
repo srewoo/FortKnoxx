@@ -78,7 +78,7 @@ def test_the_scan_is_queued_and_stores_nothing_secret(client, db, monkeypatch):
     async def run(_db, **kwargs):
         ran.append(kwargs)
 
-    async def log_in(_db, repo, base):
+    async def log_in(_db, repo, base, **_):
         return {"primary": {"bearer_token": "t1"}, "secondary": {"bearer_token": "t2"}}
 
     monkeypatch.setattr("services.live_jobs.run_dast_scan", run)
@@ -95,7 +95,7 @@ def test_the_scan_is_queued_and_stores_nothing_secret(client, db, monkeypatch):
     )
     assert ran == [] and "t1" not in str(db.scans.docs)  # a worker runs it; no token is stored
 
-    async def refuse(*_):
+    async def refuse(*_, **__):
         raise live_identities.LiveIdentityError("Test user bob could not log in: HTTP 401")
 
     monkeypatch.setattr(scan_routes, "log_in", refuse)

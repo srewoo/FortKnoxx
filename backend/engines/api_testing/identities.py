@@ -23,15 +23,12 @@ import httpx
 from pydantic import TypeAdapter
 
 from engines.api_testing import session_health
+from engines.api_testing.auth_material import AUTH_HEADERS
 from engines.api_testing.ledger import attack_context
 from engines.api_testing.login_state import LoginRecord, SessionUnavailable, is_cleaning, note_use
 from engines.api_testing.recipes import AuthMaterial, LoginFailed, Recipe, login
 from engines.api_testing.session_probe import Probe
 
-AUTH_HEADERS = frozenset({
-    "authorization", "cookie", "proxy-authorization", "x-api-key", "api-key", "x-auth-token",
-    "x-access-token", "x-csrf-token", "x-xsrf-token", "x-csrftoken", "csrf-token", "x-session-token",
-})
 _RECIPE = TypeAdapter(Recipe)
 _ADMIN_ROLES = frozenset(("admin", "administrator", "superadmin", "superuser", "sysadmin", "root"))
 
@@ -60,6 +57,7 @@ class Exchange:
     cookies: dict[str, str] = field(default_factory=dict)
     json: Any = None
     content: bytes | None = None
+    secret_headers: frozenset[str] = frozenset()  # the identity's own header names, lower case
 
     def to_request_kwargs(self) -> dict[str, Any]:
         headers = dict(self.headers)
@@ -86,7 +84,8 @@ def anonymous(exchange: Exchange, source: AuthMaterial | None = None) -> Exchang
 def swap(exchange: Exchange, to: AuthMaterial, source: AuthMaterial | None = None) -> Exchange:
     """``exchange`` as identity ``to``; none of the source identity's material survives."""
     bare = _strip(exchange, set(source.headers) if source else set())
-    return replace(bare, headers={**bare.headers, **to.headers}, cookies=dict(to.cookies))
+    secret = frozenset(name.lower() for name in to.headers)
+    return replace(bare, headers={**bare.headers, **to.headers}, cookies=dict(to.cookies), secret_headers=secret)
 
 
 @dataclass

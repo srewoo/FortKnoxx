@@ -90,10 +90,17 @@ def _explain(stderr: str, ref: str | None) -> str:
 
 
 async def run_git(
-    args: list[str], *, cwd: str, url: str = "", token: str | None = None, ref: str | None = None
+    args: list[str],
+    *,
+    cwd: str,
+    url: str = "",
+    token: str | None = None,
+    ref: str | None = None,
+    env: dict[str, str] | None = None,
 ) -> str:
     """Run git off the event loop; raises CloneError with an explanation. Never logs the token."""
-    env = {"GIT_TERMINAL_PROMPT": "0", "GIT_LFS_SKIP_SMUDGE": "1", "LC_ALL": "C", **remote_env(url, token)}
+    fixed = {"GIT_TERMINAL_PROMPT": "0", "GIT_LFS_SKIP_SMUDGE": "1", "LC_ALL": "C"}
+    env = {**(env or {}), **fixed, **remote_env(url, token)}
     try:
         result = await asyncio.to_thread(
             scanner_proc.run,
@@ -101,7 +108,7 @@ async def run_git(
             cwd=cwd,
             checkout=cwd,
             repo_writable=True,
-            needs_network=args[0] == "fetch",
+            needs_network=args[0] in ("fetch", "ls-remote", "push"),
             extra_env=env,
             capture_output=True,
             timeout=GIT_TIMEOUT_S,

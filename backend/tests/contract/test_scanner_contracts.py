@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -54,7 +55,9 @@ def test_scanner_contract(case: Case, tmp_path: Path) -> None:
     if reason := _skip_reason(case):
         pytest.skip(reason)
     spec = SPECS[case.scanner]
-    if not asyncio.run(spec.is_available()):
+    variable, _, program = case.binary.partition(":")
+    found = not case.binary or shutil.which(os.environ.get(variable) or program)
+    if not found or not asyncio.run(spec.is_available()):
         allowed = {n.strip() for n in os.environ.get("FORTKNOXX_CONTRACT_ALLOW_MISSING", "").split(",")}
         if os.environ.get("FORTKNOXX_CONTRACT_STRICT") == "1" and case.scanner not in allowed:
             pytest.fail(f"{case.scanner} is not installed in the contract environment")

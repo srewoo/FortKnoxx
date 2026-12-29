@@ -105,6 +105,11 @@ detection still counts). A failed fix commit does not remove what was measured a
 the vulnerable commit. The figure is for the scanner as it stood before the other
 changes made that day, so treat it as a starting point.
 
+The two Java crashes are fixed (2026-12-28). A rerun of only those two entries
+scored both, with no failed run: `GHSA-fv42-mx39-6fpw` is found, and not reported on those lines after
+the fix, `GHSA-gc2r-ccfh-62v9` is missed. The table and `baseline.json` are
+unchanged, because results from different code must not be combined.
+
 ## How entries were chosen
 
 Candidates came from the OSV database dumps: GitHub advisories published since

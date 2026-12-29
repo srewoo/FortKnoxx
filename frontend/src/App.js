@@ -11,6 +11,7 @@ const Dashboard = lazy(() => import("@/pages/Dashboard"));
 const AddRepository = lazy(() => import("@/pages/AddRepository"));
 const Help = lazy(() => import("@/pages/Help"));
 const Images = lazy(() => import("@/pages/Images"));
+const MyTokens = lazy(() => import("@/pages/MyTokens"));
 const RepositoryDetail = lazy(() => import("@/pages/RepositoryDetail"));
 const ScanDetail = lazy(() => import("@/pages/ScanDetail"));
 const Reviews = lazy(() => import("@/pages/Reviews"));
@@ -37,6 +38,7 @@ function App() {
                 <Route path="/scan/:scanId/report" element={<TestReport />} />
                 <Route path="/reviews" element={<Reviews />} />
                 <Route path="/help" element={<Help />} />
+                <Route path="/my-tokens" element={<MyTokens />} />
                 <Route path="/settings" element={<SettingsPage />} />
                 <Route path="/settings/:section" element={<SettingsPage />} />
                 <Route path="*" element={<NotFound />} />

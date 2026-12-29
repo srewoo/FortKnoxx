@@ -23,9 +23,12 @@ from engines.api_testing.egress import EgressPolicy
 from engines.api_testing.expected.model import ROLE_NAME
 from engines.api_testing.http import build_client
 from engines.api_testing.identities import IdentitySession
+from engines.api_testing.recipe_models import BrowserLogin
 from engines.api_testing.verify_login import VerifyContext, verify
+from services import browser_identity
 from services.api_catalog import known_routes
 from services.audit_writer import record_audit
+from services.live_authorization import LiveScanRefused
 
 router = APIRouter(tags=["identities"])
 logger = logging.getLogger(__name__)
@@ -58,6 +61,12 @@ class IdentityUpdate(BaseModel):
     _not_reserved = field_validator("role")(IdentityCreate._not_reserved.__func__)  # type: ignore[attr-defined]
 
 
+class IdentityTest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    authorization_id: str | None = Field(default=None, max_length=128)  # needed for a browser login on production
+
+
 def _cipher() -> FernetCipher:
     try:
         return FernetCipher()
@@ -78,6 +87,8 @@ async def _repo_hosts(db: Any, repo_id: str) -> tuple[dict[str, Any], set[str]]:
 async def create_identity(repo_id: str, payload: IdentityCreate, db=Depends(deps.get_db)) -> dict[str, Any]:
     _repo, hosts = await _repo_hosts(db, repo_id)
     cipher = _cipher()
+    if payload.recipe.get("kind") == "browser_login" and not browser_identity.enabled():
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, browser_identity.OFF)
     try:
         store.check_recipe_hosts(payload.recipe, hosts)
         doc = await store.create_identity(db, repo_id, name=payload.name, role=payload.role,
@@ -126,7 +137,9 @@ async def delete_identity(repo_id: str, identity_id: str, db=Depends(deps.get_db
 
 
 @router.post("/repositories/{repo_id}/identities/{identity_id}/test")
-async def test_identity(repo_id: str, identity_id: str, db=Depends(deps.get_db)) -> dict[str, Any]:
+async def test_identity(
+    repo_id: str, identity_id: str, payload: IdentityTest | None = None, db=Depends(deps.get_db)
+) -> dict[str, Any]:
     repo, hosts = await _repo_hosts(db, repo_id)
     doc = await store.get_identity_doc(db, repo_id, identity_id)
     if not doc:
@@ -145,6 +158,9 @@ async def test_identity(repo_id: str, identity_id: str, db=Depends(deps.get_db))
         is_production=str(repo.get("target_environment") or "").lower() == "production",
     )
     async with build_client(policy) as client:
+        if isinstance(identity.recipe, BrowserLogin):
+            authorization = payload.authorization_id if payload else None
+            return await _browser_test(db, repo, identity_id, identity, client, context, authorization)
         session = IdentitySession(identity, client)
         record = await verify(session, context)
         outcome = {"ok": record.state == "verified", "login_state": record.state, "reason": record.reason}
@@ -159,6 +175,19 @@ async def test_identity(repo_id: str, identity_id: str, db=Depends(deps.get_db))
         "cookies": sorted(material.cookies),
         "expires_at": material.expires_at,
     }
+
+
+async def _browser_test(
+    db: Any, repo: dict[str, Any], identity_id: str, identity: Any, client: Any, context: VerifyContext,
+    authorization_id: str | None,
+) -> dict[str, Any]:  # fmt: skip
+    try:
+        return await browser_identity.test_login(db, repo, identity_id, identity, client, context,
+                                                 authorization_id=authorization_id)  # fmt: skip
+    except LiveScanRefused as exc:
+        raise HTTPException(exc.status_code, exc.detail) from exc
+    except browser_identity.TooMany as exc:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, str(exc)) from exc
 
 
 def _base_url(repo: dict[str, Any], recipe: Any) -> str:

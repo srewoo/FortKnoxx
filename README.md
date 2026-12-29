@@ -20,6 +20,10 @@ Shipped on top of the v1.0 scanner platform:
 | **LLM autofix** | Returns *unified diffs* validated by `git apply --check`, cached per `(fingerprint, file_hash)` | [`docs/autofix.md`](docs/autofix.md) |
 | **API authentication** | Every `/api` route requires a token (Bearer or HttpOnly session cookie); per-runner tokens for local runners; CORS allowlist | [Auth](#auth) |
 | **Dataflow verifier + detector** | Java, Python, JS/TS and Go engines that refute provably-safe SAST findings (fail open); the Java detector also finds cross-method/file taint flows Semgrep OSS can't | [`backend/engines/triage/dataflow/`](backend/engines/triage/dataflow/) |
+| **Single sign-on** (experimental, off by default) | OpenID Connect with roles from your provider; API tokens keep working. Run against Keycloak only so far | [`docs/runbooks/sso.md`](docs/runbooks/sso.md) |
+| **Browser sign-in and crawl** (experimental, off by default) | Test users sign in through a sandboxed Chromium; a live scan can open the pages and record which routes they call, holding back every write. Run on Juice Shop; not yet run against a real identity provider | [`docs/runbooks/browser-login.md`](docs/runbooks/browser-login.md) |
+| **Cross-file taint analysis** (experimental, off by default) | Opengrep with FortKnoxx's own rules follows a value from one file to another. Measured on synthetic suites and our own fixtures only | [`ADR-029`](docs/adr/ADR-029-cross-file-engine.md) |
+| **Fix pull requests** (experimental, off by default) | On a person's click, opens a pull request with a checked fix in a repository that allows it. Tested against a local Git server and stand-in host APIs, not yet against GitHub or GitLab | [`ADR-034`](docs/adr/ADR-034-fix-pull-requests.md) |
 | **Tenants, roles, scoped tokens** | Every route has a declared permission (default deny); the database handle itself is limited to the caller's tenant and repositories | [`ADR-016`](docs/adr/ADR-016-multi-tenancy-and-rbac.md) |
 | **Access matrix gate** | Records which role can call what, per scan; widening against an approved baseline fails the release gate | [`docs/access-matrix.md`](docs/access-matrix.md) |
 | **Scanner contracts** | Every default-on wrapper is tested nightly against a known-vulnerable fixture with the real tool; core scanners are re-checked at runtime and a silent zero marks the scan PARTIAL | [`docs/scanner-contracts.md`](docs/scanner-contracts.md) |
@@ -453,7 +457,8 @@ curl -X POST $API/scans/$REPO/dast -H "Authorization: Bearer $TOKEN" -d '{
   `scanners/schemathesis_scanner.py`) or set `FORTKNOXX_SCHEMATHESIS_BIN`.
 * Nuclei: `brew install nuclei`; templates from `~/nuclei-templates`
   (override `FORTKNOXX_NUCLEI_TEMPLATES`), restricted to the safe allowlist
-  in `services/recon_guard.py`.
+  in `services/recon_guard.py`. The backend image does not include Nuclei: a
+  scan that asks for it there lists it as not run.
 
 ---
 

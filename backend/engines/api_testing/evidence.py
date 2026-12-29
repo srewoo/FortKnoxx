@@ -13,7 +13,7 @@ import hashlib
 import json
 import re
 import shlex
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 from urllib.parse import parse_qsl, urlencode
 
@@ -66,9 +66,10 @@ def _scrub(page: str) -> str:
 
 
 def _masked(exchange: Exchange) -> Exchange:
-    headers = {k: (mask(v) if k.lower() in AUTH_HEADERS else v) for k, v in exchange.headers.items()}
+    secret = AUTH_HEADERS | exchange.secret_headers
+    headers = {k: (mask(v) if k.lower() in secret else v) for k, v in exchange.headers.items()}
     cookies = {k: mask(v) for k, v in exchange.cookies.items()}
-    return Exchange(exchange.method, exchange.url, headers, cookies, exchange.json, exchange.content)
+    return replace(exchange, headers=headers, cookies=cookies)
 
 
 def _without_tokens(content: bytes) -> str:
@@ -82,7 +83,7 @@ def curl_for(step: Step) -> str:
     ex, placeholder = step.exchange, f"$TOKEN_{step.identity.upper().replace('-', '_')}"
     parts = ["curl", "-sS", "-X", ex.method, shlex.quote(ex.url)]
     for name, value in ex.headers.items():
-        shown = placeholder if name.lower() in AUTH_HEADERS else value
+        shown = placeholder if name.lower() in AUTH_HEADERS | ex.secret_headers else value
         parts += ["-H", shlex.quote(f"{name}: {shown}")]
     if ex.cookies:
         parts += ["-H", shlex.quote(f"Cookie: {placeholder}_COOKIES")]

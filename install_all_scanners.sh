@@ -161,6 +161,12 @@ else
     [ "$MODE" != "minimal" ] && echo "  · kics: use the checkmarx/kics image or a release from github.com/Checkmarx/kics"
 fi
 
+if [ "$MODE" = "full" ]; then
+    # Cross-file analysis (experimental, ADR-029): pinned for Linux and Apple silicon, about 170 MB.
+    "$BACKEND/docker/install-scanner-binaries.sh" "$TOOLS_BIN" opengrep \
+        && ok "opengrep (pinned, checksum verified)" || warn opengrep "not installed; cross-file analysis will fail"
+fi
+
 if [ "$MODE" != "minimal" ]; then
     step "Go and Node scanners"
     if [ "$OS" = "linux" ]; then

@@ -206,3 +206,23 @@ spec:
       securityContext:
         privileged: true
 """
+
+CROSS_FILE_VIEWS = """\
+from flask import request
+
+from repo import by_name
+
+
+def users():
+    return by_name(request.args.get("name"))
+"""
+
+CROSS_FILE_REPO = """\
+import sqlite3
+
+
+def by_name(name):
+    cursor = sqlite3.connect("db").cursor()
+    cursor.execute("SELECT * FROM users WHERE name = '" + name + "'")
+    return cursor.fetchone()
+"""

@@ -114,3 +114,17 @@ a file path (`ProposedFix.jsx`, under the older free-text "Advice (not checked)"
 - `safety_warnings` are listed above the patch.
 - The patch is plain text in one `<pre>` (first 2,000 lines), with Copy and
   Download `.patch`. There is no "apply": FortKnoxx does not write to the repository.
+
+## Opening a pull request (experimental, ADR-034)
+
+For a `verified` patch the response also carries `patch_hash` and `base_commit`.
+An admin or security lead can then open a draft pull request (GitHub) or merge
+request (GitLab) with exactly that patch.
+
+1. Set `FORTKNOXX_EXPERIMENTAL=fix_pull_requests` on the backend.
+2. Switch it on for the repository, on its pull requests tab.
+3. Give the repository's Git token write access. GitHub: Contents and Pull
+   requests write. GitLab: `api` scope and the Developer role.
+
+It writes one new branch, never to an existing one, and merges nothing. No tests
+of the repository are run.

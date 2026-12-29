@@ -185,7 +185,9 @@ def test_only_built_in_analysers_running_is_not_a_scan(tmp_path, monkeypatch, se
 
 def test_every_scanner_without_an_install_check_counts_as_built_in():
     unchecked = {spec.name for spec in collect.ALL_SCANNERS if spec.available is None}
-    assert unchecked <= BUILTIN_ANALYSERS
+    # cross_file needs Opengrep and has no probe on purpose: a missing engine is a failure
+    # (tests/cross_file/test_scan.py). It is not built in, so its success counts as a scan.
+    assert unchecked - BUILTIN_ANALYSERS == {"cross_file"}
     assert {s.name for s in collect.ALL_SCANNERS} | {collect.DATAFLOW_DETECTOR} >= BUILTIN_ANALYSERS
 
 

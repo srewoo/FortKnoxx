@@ -14,13 +14,13 @@ const startedAt = (scan) => {
 export default function RepositoryHeader({ navigate, repository, scanning, scans, startScan }) {
   const { scan: latest, newerRunning } = Array.isArray(scans) ? gateScan(scans) : { scan: undefined, newerRunning: false };
   return (
-    <div className="flex justify-between items-start">
-      <div>
+    <div className="flex flex-col items-start gap-4 md:flex-row md:justify-between">
+      <div className="min-w-0 max-w-full">
         <Button variant="ghost" onClick={() => navigate("/")} className="mb-4" data-testid="back-btn">
           ← Back to Dashboard
         </Button>
-        <h1 className="text-4xl font-bold" data-testid="repo-detail-title">{repository.name}</h1>
-        <p className="text-muted-foreground mt-2">{repository.url}</p>
+        <h1 className="break-words text-4xl font-bold" data-testid="repo-detail-title">{repository.name}</h1>
+        <p className="mt-2 break-words text-muted-foreground">{repository.url}</p>
         {latest !== undefined && (
           <div className="mt-3" data-testid="repo-gate">
             <GateVerdict
@@ -34,7 +34,7 @@ export default function RepositoryHeader({ navigate, repository, scanning, scans
           </div>
         )}
       </div>
-      <div className="flex flex-wrap justify-end gap-3">
+      <div className="flex shrink-0 flex-wrap gap-3 md:justify-end">
         <Can permission="scan:start">
           <Button onClick={startScan} disabled={scanning || repository.scan_status === "scanning"} size="lg" data-testid="start-scan-btn">
             {scanning || repository.scan_status === "scanning" ? (

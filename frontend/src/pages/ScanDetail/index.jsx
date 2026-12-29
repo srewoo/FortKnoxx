@@ -5,6 +5,7 @@ import { LoadingState } from "@/components/states/PageState";
 import { Button } from "@/components/ui/button";
 import { Can } from "@/lib/auth";
 import { scanKindName } from "@/lib/scanType";
+import CrossFileCoverage from "./CrossFileCoverage";
 import ExportMenu from "./ExportMenu";
 import LoadProblem from "./LoadProblem";
 import RunNotes from "./RunNotes";
@@ -60,6 +61,8 @@ const ScanDetail = () => {
 
           {/* Live and agent scans say this, and more, in their Run tab. */}
           {!tabs.some((tab) => tab.id === "run") && <RunNotes scanId={scanId} />}
+
+          <CrossFileCoverage scan={scan} />
 
           <ScanSummaryCards complianceIssues={complianceIssues} qualityIssues={qualityIssues} scan={scan} />
 

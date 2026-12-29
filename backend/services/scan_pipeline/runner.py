@@ -179,6 +179,7 @@ async def _execute(db: Any, ctx: ScanContext, required_scanners: tuple[str, ...]
         total_files=persist.count_files(ctx.repo_path),
         removed_links=removed_count(ctx.repo_path),
     )
+    completion["cross_file"] = ctx.cross_file
     await sbom_store.save(db, ctx.repo_id, ctx.scan_id, ctx.cyclonedx)
     await persist.finish(db, ctx.repo_id, ctx.scan_id, completion)
     await checkpoints.delete(db, ctx.scan_id)

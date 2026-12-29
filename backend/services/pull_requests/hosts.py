@@ -11,7 +11,7 @@ from urllib.parse import quote
 
 import httpx
 
-from services.git_tokens import git_host
+from services.git_tokens import api_host, git_host
 
 logger = logging.getLogger(__name__)
 
@@ -91,7 +91,11 @@ class GitHub(Host):
     ) -> None:
         super().__init__(client, repo, pull)
         host = git_host(repo["url"])
-        self.api = "https://api.github.com" if host == "github.com" else f"https://{host}/api/v3"
+        self.api = (
+            "https://api.github.com"
+            if host == "github.com"
+            else f"https://{api_host(repo['url']) or host}/api/v3"
+        )
         self.token, self.root = token, f"/repos/{quote(full_name(repo))}"
 
     @property
@@ -132,7 +136,7 @@ class GitLab(Host):
         self, client: httpx.AsyncClient, repo: dict[str, Any], pull: dict[str, Any], token: str
     ) -> None:
         super().__init__(client, repo, pull)
-        self.api, self.token = f"https://{git_host(repo['url'])}/api/v4", token
+        self.api, self.token = f"https://{api_host(repo['url']) or git_host(repo['url'])}/api/v4", token
         self.root = f"/projects/{quote(full_name(repo), safe='')}"
         self.merge_request = f"{self.root}/merge_requests/{self.number}"
         self._diff: dict[str, str] | None = None

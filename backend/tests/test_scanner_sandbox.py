@@ -54,6 +54,33 @@ def test_private_tmp_comes_before_what_must_show_through_it(places):
     assert {"--unshare-pid", "--die-with-parent", "--new-session"} <= set(command)
 
 
+def _venv(tmp_path: Path) -> Path:
+    """Laid out like the image's Python environments: ``lib64`` is a link to ``lib``."""
+    venv = tmp_path / "venv"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "lib").mkdir()
+    (venv / "lib64").symlink_to("lib")
+    return venv
+
+
+def test_what_a_mounted_folder_already_shows_is_not_mounted_again(places, tmp_path, monkeypatch):
+    """bubblewrap refuses to mount onto a symbolic link, and then no scanner starts."""
+    venv = _venv(tmp_path)
+    monkeypatch.setattr(scanner_sandbox.sys, "prefix", str(venv))
+    binds = _binds(_command(places, path=f"{venv}/bin:/usr/bin"))
+    assert str(venv) in binds
+    assert not {f"{venv}/bin", f"{venv}/lib", f"{venv}/lib64"} & set(binds)
+
+
+def test_a_link_out_of_the_mounted_folders_has_its_target_mounted(places, tmp_path, monkeypatch):
+    venv, elsewhere = _venv(tmp_path), tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (venv / "libexec").symlink_to(elsewhere)
+    monkeypatch.setattr(scanner_sandbox.sys, "prefix", str(venv))
+    binds = _binds(_command(places, path=f"{venv}/bin"))
+    assert str(elsewhere.resolve()) in binds and f"{venv}/libexec" not in binds
+
+
 def test_no_network_unless_the_caller_needs_it(places):
     assert "--unshare-net" in _command(places)
     assert "--unshare-net" not in _command(places, needs_network=True)

@@ -13,8 +13,9 @@ from engines.api_testing.egress import EgressBlocked, EgressPolicy
 from engines.api_testing.http import build_client
 from engines.api_testing.identities import Identity
 from engines.api_testing.identity_store import load_identities
-from engines.api_testing.recipes import AuthMaterial, LoginFailed, login
+from engines.api_testing.recipes import AuthMaterial, BrowserLogin, LoginFailed, login
 from engines.api_testing.verify_login import failed_check
+from engines.feature_tiers import experimental_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -59,12 +60,28 @@ def auth_config(identity: Identity, material: AuthMaterial) -> dict[str, Any]:
     }
 
 
-async def log_in(db: Any, repo: dict[str, Any], base_url: str) -> dict[str, dict[str, Any]]:
-    """``{"primary": auth_config, "secondary": …, "admin": …}``. Kept in memory only."""
+def _left_to_the_worker(chosen: dict[str, Identity]) -> dict[str, dict[str, Any]] | None:
+    """A browser login takes too long, and may use a one-time code up, to be done twice."""
+    if not any(isinstance(i.recipe, BrowserLogin) for i in chosen.values()):
+        return None
+    if not experimental_enabled("browser_login"):
+        raise LiveIdentityError("A test user needs browser login, which is off (FORTKNOXX_EXPERIMENTAL).")
+    return {part: {"identity": identity} for part, identity in chosen.items()}
+
+
+async def log_in(
+    db: Any, repo: dict[str, Any], base_url: str, *, later: bool = False
+) -> dict[str, dict[str, Any]]:
+    """``{"primary": auth_config, "secondary": …, "admin": …}``. Kept in memory only.
+
+    ``later``: the scan is queued and its worker logs in; browser users are then only checked here.
+    """
     try:
         chosen = choose(await load_identities(db, repo["id"], FernetCipher()))
     except CredentialStoreUnavailable as exc:
         raise LiveIdentityError(str(exc)) from exc
+    if later and (unchecked := _left_to_the_worker(chosen)) is not None:
+        return unchecked
     policy = EgressPolicy(
         scan_id=f"login-{repo['id']}",
         allowed_hosts={(urlparse(base_url).hostname or "").lower()},
@@ -80,6 +97,8 @@ async def log_in(db: Any, repo: dict[str, Any], base_url: str) -> dict[str, dict
                 reason = await failed_check(identity, material, client)
                 if reason:
                     raise LoginFailed(reason)
+                if isinstance(identity.recipe, BrowserLogin):
+                    identity.login.renew(material)  # the scan's sessions use it instead of logging in again
                 configs[part] = auth_config(identity, material)
             except (LoginFailed, EgressBlocked) as exc:
                 raise LiveIdentityError(f"Test user {identity.name} could not log in: {exc}") from exc

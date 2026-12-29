@@ -69,7 +69,7 @@ def test_requests_without_a_credential_are_not_guesses():
     client = client_for()
     assert [client.get("/api/auth/me").status_code for _ in range(30)] == [401] * 30
     assert login(client, GOOD) == 204
-    assert client.get("/api/auth/me", headers={"Cookie": f"fk_session={GOOD}"}).status_code == 200
+    assert client.get("/api/auth/me").status_code == 200  # the session cookie the sign-in set
 
 
 def test_repeating_one_stale_credential_does_not_use_up_the_budget():

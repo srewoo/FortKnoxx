@@ -81,6 +81,16 @@ def _language_projects(findings: list[dict[str, Any]], repo_path: str | None) ->
     return projects
 
 
+def _engine_stands(finding: dict[str, Any], verdict: Any, counts: Counter[str]) -> bool:
+    """True where the engine followed the data across files, further than this verifier reads."""
+    if not finding.get("cross_file"):
+        return False
+    if verdict.status == "refuted":
+        finding["verifier_note"] = f"The single-file verifier disagrees: {verdict.reason}"
+        counts["disputed"] += 1
+    return True
+
+
 def apply_dataflow_verification(
     findings: list[dict[str, Any]], repo_path: str | None
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, int]]:
@@ -106,12 +116,16 @@ def apply_dataflow_verification(
         project = projects.get(adapter.language, java_project if adapter.language == "java" else None)
         verdict = verify_file(resolved, int(line), family, f.get("line_end") or None, project=project)
         counts[verdict.status] += 1
-        f["dataflow"] = {"status": verdict.status, "reason": verdict.reason, "engine": adapter.engine_id}
+        if f.get("taint_trace") and _engine_stands(f, verdict, counts):
+            kept.append(f)
+            continue
+        if not f.get("taint_trace"):
+            f["dataflow"] = {"status": verdict.status, "reason": verdict.reason, "engine": adapter.engine_id}
         if verdict.status == "refuted":
             f["suppressed_reason"] = f"dataflow: {verdict.reason}"
             suppressed.append(f)
         else:
-            if verdict.status == "confirmed":
+            if verdict.status == "confirmed" and not f.get("taint_trace"):
                 f["confidence"] = "high"
             kept.append(f)
     logger.info("Dataflow verification: %s", dict(counts))

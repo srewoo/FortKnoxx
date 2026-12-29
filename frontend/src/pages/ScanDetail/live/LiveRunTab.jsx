@@ -9,6 +9,7 @@ import { scanKind } from "@/lib/scanType";
 import useResource from "@/lib/useResource";
 import AccessTests from "./AccessTests";
 import AgentRun from "./AgentRun";
+import BrowserWork from "./BrowserWork";
 import Checks from "./Checks";
 import DataLeft from "./DataLeft";
 import InjectionProofs from "./InjectionProofs";
@@ -70,6 +71,7 @@ export function RunView({ ledger, onChanged, scan, scanId }) {
       {scanKind(scan) === "live" && <SignIns access={ledger.access} />}
       <Checks ledger={ledger} />
       {scanKind(scan) === "live" && <AccessTests access={ledger.access} />}
+      <BrowserWork ledger={ledger} />
       <InjectionProofs injection={ledger.injection} />
       <AgentRun agent={ledger.agent} />
       <Block testId="run-warnings" title="Warnings">

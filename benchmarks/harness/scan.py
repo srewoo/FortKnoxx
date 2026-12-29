@@ -16,6 +16,8 @@ logger = logging.getLogger("benchmark")
 
 PRODUCT = "fortknoxx"
 BASE_ENGINES = ("semgrep", "bandit", "gosec")
+# Part of the product only when named, because it is off by default there too.
+OPT_IN = ("cross_file",)
 
 
 @dataclass
@@ -48,7 +50,7 @@ def _product(base: dict[str, EngineResult], target: Path) -> tuple[EngineResult,
 
 def scan(target: Path, scanners: list[str]) -> ScanOutcome:
     """Run each base engine at most once; derive ``fortknoxx`` from them."""
-    needed = {s for s in scanners if s in BASE_ENGINES}
+    needed = {s for s in scanners if s in BASE_ENGINES + OPT_IN}
     if PRODUCT in scanners:
         needed |= set(BASE_ENGINES)
     base = {name: SCANNERS[name](target) for name in sorted(needed)}

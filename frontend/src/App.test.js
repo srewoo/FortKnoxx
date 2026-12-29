@@ -21,7 +21,7 @@ jest.mock("axios", () => {
       post: respond,
       put: respond,
       delete: respond,
-      defaults: {},
+      defaults: { headers: { common: {} } },
       interceptors: { response: { use: () => 1, eject: () => {} } },
     },
   };

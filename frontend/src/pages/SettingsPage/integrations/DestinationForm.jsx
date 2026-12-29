@@ -35,7 +35,7 @@ function KindFields({ draft, set }) {
   if (draft.kind === "webhook") return <Field {...common} name="url" label="Address that receives the messages" type="url" placeholder="https://example.com/hooks/fortknoxx" />;
   if (draft.kind === "email") {
     return (
-      <div className="grid gap-3 md:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
         <Field {...common} name="host" label="SMTP server" placeholder="smtp.example.com" />
         <Field {...common} name="port" label="Port" inputMode="numeric" className="font-mono" />
         <Choice {...common} name="security" label="Connection security" options={[["starttls", "STARTTLS"], ["tls", "TLS"], ["none", "None (not encrypted)"]]} />
@@ -47,7 +47,7 @@ function KindFields({ draft, set }) {
   }
   if (draft.kind === "jira") {
     return (
-      <div className="grid gap-3 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         <Choice {...common} name="flavour" label="Jira product" options={[["cloud", "Jira Cloud"], ["datacenter", "Jira Data Center"]]} />
         <Field {...common} name="email" label="Account e-mail (Cloud)" type="email" />
         <Field {...common} name="api_base" label="API address" type="url" placeholder="https://your-site.atlassian.net" />
@@ -80,7 +80,7 @@ export default function DestinationForm({ available, destination, onClose, onSav
 
   return (
     <form onSubmit={save} className="space-y-4 rounded-md border p-4" aria-label={draft.id ? "Change destination" : "New destination"} data-testid="destination-form">
-      <div className="grid gap-3 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         <Field draft={draft} set={set} name="name" label="Name" required maxLength={80} />
         {draft.id
           ? <div className="space-y-1"><div className="text-sm font-medium">Kind</div><p className="text-sm">{kind.label} (cannot be changed)</p></div>

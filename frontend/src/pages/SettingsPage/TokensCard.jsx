@@ -10,11 +10,16 @@ import TokenForm from "./TokenForm";
 
 const day = (iso) => (iso ? new Date(iso).toLocaleDateString() : "never");
 
-function TokenRow({ onRevoke, repoNames, token }) {
+function TokenRow({ onRevoke, owners, repoNames, token }) {
   const repos = token.repo_ids?.length ? token.repo_ids.map((id) => repoNames[id] ?? id).join(", ") : "All";
   return (
     <TableRow>
-      <TableCell className="font-medium">{token.name}</TableCell>
+      <TableCell className="font-medium">
+        {token.name}
+        {token.user_id && owners[token.user_id] && (
+          <div className="font-normal text-muted-foreground">Owned by {owners[token.user_id]}</div>
+        )}
+      </TableCell>
       <TableCell>{token.role.replace("_", " ")}</TableCell>
       <TableCell>{repos}</TableCell>
       <TableCell>{token.revoked_at ? "Revoked" : `Expires ${day(token.expires_at)}`}</TableCell>
@@ -39,7 +44,15 @@ function NewSecret({ onDismiss, secret }) {
   );
 }
 
-export default function TokensCard() {
+const names = (users) => Object.fromEntries(users.map((u) => [u.id, u.name || u.email]));
+
+export default function TokensCard({
+  endpoint = "/tokens",
+  title = "Access tokens",
+  description = "Give people, pipelines and agents their own token with only the access they need.",
+  roles,
+}) {
+  const [owners, setOwners] = useState({});
   const [tokens, setTokens] = useState([]);
   const [repositories, setRepositories] = useState([]);
   const [secret, setSecret] = useState("");
@@ -47,13 +60,18 @@ export default function TokensCard() {
 
   const load = useCallback(async () => {
     try {
-      const [t, r] = await Promise.all([axios.get(`${API}/tokens`), axios.get(`${API}/repositories`)]);
+      const [t, r] = await Promise.all([axios.get(`${API}${endpoint}`), axios.get(`${API}/repositories`)]);
       setTokens(t.data.data ?? []);
+      // Names are a courtesy: without them the list still says everything it must.
+      if (t.data.data?.some((row) => row.user_id) && endpoint === "/tokens") {
+        const users = await axios.get(`${API}/users`).catch(() => null);
+        setOwners(names(users?.data?.data ?? []));
+      }
       setRepositories(Array.isArray(r.data) ? r.data : []);
     } catch (error) {
       toast.error(`Could not load tokens: ${getErrorMessage(error)}`);
     }
-  }, []);
+  }, [endpoint]);
 
   useEffect(() => {
     load();
@@ -62,7 +80,7 @@ export default function TokensCard() {
   const create = async (body) => {
     setBusy(true);
     try {
-      const { data } = await axios.post(`${API}/tokens`, body);
+      const { data } = await axios.post(`${API}${endpoint}`, body);
       setSecret(data.token);
       await load();
       return true;
@@ -77,7 +95,7 @@ export default function TokensCard() {
   const revoke = async (token) => {
     if (!window.confirm(`Revoke "${token.name}"? Anything using it stops working immediately.`)) return;
     try {
-      await axios.post(`${API}/tokens/${token.id}/revoke`);
+      await axios.post(`${API}${endpoint}/${token.id}/revoke`);
       await load();
     } catch (error) {
       toast.error(`Could not revoke the token: ${getErrorMessage(error)}`);
@@ -88,12 +106,12 @@ export default function TokensCard() {
   return (
     <Card data-testid="tokens-card">
       <CardHeader>
-        <CardTitle>Access tokens</CardTitle>
-        <CardDescription>Give people, pipelines and agents their own token with only the access they need.</CardDescription>
+        <CardTitle>{title}</CardTitle>
+        <CardDescription>{description}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
         {secret && <NewSecret secret={secret} onDismiss={() => setSecret("")} />}
-        <TokenForm busy={busy} onCreate={create} repositories={repositories} />
+        <TokenForm busy={busy} onCreate={create} repositories={repositories} roles={roles} />
         {tokens.length === 0 ? (
           <p className="text-sm text-muted-foreground">No tokens issued yet.</p>
         ) : (
@@ -105,7 +123,7 @@ export default function TokensCard() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {tokens.map((t) => <TokenRow key={t.id} token={t} repoNames={repoNames} onRevoke={revoke} />)}
+              {tokens.map((t) => <TokenRow key={t.id} token={t} owners={owners} repoNames={repoNames} onRevoke={revoke} />)}
             </TableBody>
           </Table>
         )}

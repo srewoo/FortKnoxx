@@ -78,6 +78,8 @@ async def run_dast_scan(
     enable_jwt_tampering: bool = False,
     enable_write_access: bool = False,
     enable_access_suite: bool = False,
+    enable_browser_crawl: bool = False,
+    enable_client_xss: bool = False,
     injection_classes: Sequence[str] | None = None,
     repo_path: str | None = None,
     admin_auth_config: dict[str, Any] | None = None,
@@ -90,10 +92,7 @@ async def run_dast_scan(
     skipped_runs: Sequence[dict[str, Any]] = (),
 ) -> dict[str, Any]:
     """Execute endpoint discovery + authenticated probes + optional ZAP/Schemathesis.
-
-    The scan stops at its next stage boundary when an operator cancels it or it
-    runs out of wall-clock budget (``services.scan_control``); its own terminal
-    write never overwrites that verdict.
+    A cancel or deadline stops it between stages (``services.scan_control``) and is never overwritten.
     """
     options = {k: v for k, v in locals().items() if k not in ("db", "control")}
     return await _claim_and_scan(db, options, control)

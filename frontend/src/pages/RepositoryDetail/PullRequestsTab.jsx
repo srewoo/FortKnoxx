@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { TabsContent } from "@/components/ui/tabs";
 import { API } from "@/lib/api";
 import { getErrorMessage } from "@/lib/errors";
+import FixPullRequestSwitch from "./FixPullRequestSwitch";
 import PullRequestChecks from "./PullRequestChecks";
 import PullRequestScans from "./PullRequestScans";
 
@@ -66,6 +67,7 @@ export default function PullRequestsTab({ provider, repoId }) {
             />
           )}
           {checks && (checks.enabled || scans.length > 0) && <PullRequestScans scans={scans} />}
+          <FixPullRequestSwitch repoId={repoId} />
         </CardContent>
       </Card>
     </TabsContent>

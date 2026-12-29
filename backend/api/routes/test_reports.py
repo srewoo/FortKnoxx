@@ -16,13 +16,14 @@ from api.routes.approvals import _require_approver
 from auth.api_auth import require_api_auth
 from auth.principal import Principal
 from engines.feature_tiers import require_experimental
+from reporting.test_report import pdf
 from reporting.test_report.render import RESPONSE_CSP
+from services import test_report_pdf
 from services import test_reports as store
 from services.audit_writer import record_audit
 
 router = APIRouter(tags=["test-reports"], dependencies=[Depends(require_experimental(store.FEATURE))])
 BASE = "/repositories/{repo_id}/test-reports"
-PDF_UNAVAILABLE = "PDF renderer unavailable: this build renders HTML and JSON only. Print the HTML to PDF."
 _NOT_PEOPLE = ("disabled", "service", "mcp")
 
 
@@ -57,6 +58,25 @@ class VoidRequest(BaseModel):
 
 def _person(principal: Principal) -> str:
     return f"user:{principal.user_id}" if principal.user_id else f"token:{principal.token_id}"
+
+
+def _download(doc: dict[str, Any], body: str | bytes, suffix: str, **headers: str) -> Response:
+    name = f"fortknoxx-report-{doc['scan_id'][:8]}-v{doc['version']}.{suffix}"
+    kinds = {"html": "text/html; charset=utf-8", "pdf": "application/pdf"}
+    return Response(
+        body,
+        media_type=kinds[suffix],
+        headers={"Content-Security-Policy": RESPONSE_CSP, "Content-Disposition": f'attachment; filename="{name}"',
+                 "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store", **headers},
+    )  # fmt: skip
+
+
+async def _pdf(doc: dict[str, Any]) -> Response:
+    try:
+        body, source = await test_report_pdf.pdf_of(doc, store.html_of)
+    except pdf.PdfError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    return _download(doc, body, "pdf", **{"X-Report-Pdf": source})
 
 
 def _http(exc: store.Refused) -> HTTPException:
@@ -108,19 +128,12 @@ async def read_report(
         doc = await store.read(db, repo_id, report_id)
     except store.Refused as exc:
         raise _http(exc) from exc
-    if format == "pdf":
-        raise HTTPException(status_code=503, detail=PDF_UNAVAILABLE)
+    answer = await _pdf(doc) if format == "pdf" else None
     await _audit("downloaded", report_id, repo_id=repo_id, format=format)
     if format == "json":
         return {"id": doc["id"], "version": doc["version"], "status": doc["status"],
                 "content_sha256": doc["content_sha256"], "document": doc["document"]}  # fmt: skip
-    name = f"fortknoxx-report-{doc['scan_id'][:8]}-v{doc['version']}.html"
-    return Response(
-        store.html_of(doc),
-        media_type="text/html; charset=utf-8",
-        headers={"Content-Security-Policy": RESPONSE_CSP, "Content-Disposition": f'attachment; filename="{name}"',
-                 "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"},
-    )  # fmt: skip
+    return answer or _download(doc, store.html_of(doc), "html")
 
 
 @router.post(f"{BASE}/{{report_id}}/sign-off")

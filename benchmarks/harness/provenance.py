@@ -15,6 +15,7 @@ from . import scanners
 
 # scanners puts backend/ on the path, so these resolve outside the backend venv too.
 from engines.sast_config import SEMGREP_REGISTRY_PACKS, semgrep_configs, uses_registry  # noqa: E402
+from scanners.cross_file import command as cross_file_command  # noqa: E402
 from utils.scanner_env import scanner_env  # noqa: E402
 
 _REGISTRY = "https://semgrep.dev"
@@ -50,6 +51,9 @@ def tool_versions(engines: set[str]) -> dict[str, str]:
         # Locally built gosec calls itself "dev"; the digest is what identifies it.
         found["gosec"] = f"{_output([binary, '-version'])} sha256:{_file_sha256(Path(binary))}"
         found["go"] = _output(["go", "version"])
+    if "cross_file" in engines:
+        version = _output([cross_file_command.binary(), "--version"])
+        found["opengrep"] = f"{version} rules-sha256:{cross_file_command.ruleset_digest()}"
     return found
 
 

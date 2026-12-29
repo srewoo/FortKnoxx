@@ -6,6 +6,7 @@ from typing import Any
 
 from .advisories import is_dependency, scanners_of, worst_severity
 from .cwe_map import canonical_cwe_family
+from .evidence_level import evidence_level
 from .hidden import record_merge
 from .placeholder_secrets import is_secret_finding
 
@@ -37,9 +38,13 @@ def combine_evidence(kept: dict[str, Any], other: dict[str, Any]) -> None:
             kept[name] = other[name]
     if (other.get("dataflow") or {}).get("status") == "confirmed":
         kept["dataflow"] = other["dataflow"]
+    if other.get("taint_trace") and not kept.get("taint_trace"):
+        kept.update({name: other.get(name) for name in ("taint_trace", "trace_elided", "cross_file")})
     for name in ("cwe", "rule_id", "code_snippet"):
         if not kept.get(name) and other.get(name):
             kept[name] = other[name]
+    # Computed once when findings are read in, so a merge has to say it again.
+    kept["evidence_level"] = evidence_level(kept)
 
 
 def _key(finding: dict[str, Any]) -> tuple[str, int, str] | None:

@@ -50,6 +50,10 @@ psycopg2-binary>=2.9   # used by alembic env (sync driver)
 alembic>=1.13
 
 # ---- Auth / crypto ----
+# Single sign-on (ADR-030). Exact pins: these verify who somebody is.
+authlib==1.9.12
+joserfc==1.8.0
+itsdangerous==2.2.0  # signs the short-lived sign-in transaction cookie
 PyJWT==2.10.1
 python-jose[cryptography]>=3.3.0
 passlib[bcrypt]>=1.7.4
@@ -221,6 +225,9 @@ license-expression>=30.0.0
 
 # ---- Reporting ----
 reportlab>=4.0.0
+# PDF of the test report (ADR-028). Needs the Pango libraries of the system.
+# Below 70 it has fetch and Ghostscript advisories.
+weasyprint>=70,<71
 matplotlib>=3.8.0
 
 # ---- Dev / test ----

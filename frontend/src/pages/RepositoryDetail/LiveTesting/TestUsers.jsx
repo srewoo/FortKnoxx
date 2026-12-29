@@ -27,8 +27,12 @@ function UserRow({ onDelete, onTest, result, user }) {
   );
 }
 
-// ``onChanged`` reloads the list after a change.
-export default function TestUsers({ onChanged, targetUrl, url, users }) {
+// A browser drives a real login, so on production the server wants an approval for it.
+export const tryBody = (user, approvalId) =>
+  user.recipe?.kind === "browser_login" && approvalId ? { authorization_id: approvalId } : undefined;
+
+// ``onChanged`` reloads the list after a change. ``approvalId``: the approval picked on the Run tab, if any.
+export default function TestUsers({ approvalId, browser, onChanged, targetUrl, url, users }) {
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState({});
 
@@ -50,7 +54,7 @@ export default function TestUsers({ onChanged, targetUrl, url, users }) {
     const show = (result) => setResults((all) => ({ ...all, [user.id]: result }));
     show({ busy: true });
     try {
-      show((await axios.post(`${url}/${user.id}/test`)).data);
+      show((await axios.post(`${url}/${user.id}/test`, tryBody(user, approvalId))).data);
     } catch (error) {
       show({ ok: false, error: getErrorMessage(error) });
     }
@@ -85,7 +89,7 @@ export default function TestUsers({ onChanged, targetUrl, url, users }) {
           </TableBody>
         </Table>
       )}
-      <TestUserForm busy={busy} onCreate={create} targetUrl={targetUrl} />
+      <TestUserForm browser={browser} busy={busy} onCreate={create} targetUrl={targetUrl} />
     </div>
   );
 }

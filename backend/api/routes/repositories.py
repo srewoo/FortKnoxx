@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field
 
 from api import deps
 from api.schemas import Repository
-from services import target_ownership
+from services import browser_identity, target_ownership
 from services.audit_writer import record_audit
 from services.git_tokens import connection_for_url, git_host
 from services.live_authorization import LiveScanRefused
@@ -111,6 +111,7 @@ async def get_dast_target(repo_id: str, db=Depends(deps.get_db)) -> dict:
         "allow_private_dast": bool(repo.get("allow_private_dast")),
         "openapi_url": repo.get("openapi_url"),
         "target_environment": repo.get("target_environment"),
+        "browser": browser_identity.switched_on(),
         # Resolves the host, so it runs off the event loop.
         "verification": await asyncio.to_thread(target_ownership.view, repo, repo.get("target_url")),
     }
@@ -184,7 +185,7 @@ async def delete_repository(
     await delete_request_data(db, repo_id)
     await forget_repository(db, repo_id)
     for name in ("hidden_findings", "access_policies", "access_policy_drafts", "access_results",
-                 "test_reports", "pentest_requests"):
+                 "test_reports", "pentest_requests", "fix_proposals", "fix_pull_requests"):
         await db[name].delete_many({"repo_id": repo_id})
 
     logger.info("Deleted repository %s and all associated data", repo_id)
